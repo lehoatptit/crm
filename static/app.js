@@ -20,6 +20,7 @@ function ago(v) {
 
 /* ------------------------------------------------------------ icons */
 const IC = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
   logo: '<path d="M4 17l5-5 4 4 7-8" stroke-width="2.6"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -138,6 +139,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
     const r = await api("POST", "/auth/login", { email: f.get("email"), password: f.get("password") });
     S.token = r.token; localStorage.setItem("token", r.token);
     $("#loginErr").textContent = "";
+    if (location.hash !== "#/home") history.replaceState(null, "", "#/home"); // luôn mở Bảng điều khiển sau khi đăng nhập
     await boot();
   } catch (err) { $("#loginErr").textContent = err.message; }
 });
@@ -211,7 +213,7 @@ const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.rol
 
 /* ------------------------------------------------------------ router */
 const ROUTES = {
-  dashboard: ["Tổng quan", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
+  home: ["Bảng điều khiển", viewHome], dashboard: ["Tổng quan kinh doanh", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
   routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
   assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
@@ -236,8 +238,8 @@ applyTheme();
 function route() {
   clearTimers();
   if (!S.me) return;
-  const [r, qs] = (location.hash.replace("#/", "") || "dashboard").split("?");
-  const [title, fn] = ROUTES[r] || ROUTES.dashboard;
+  const [r, qs] = (location.hash.replace("#/", "") || "home").split("?");
+  const [title, fn] = ROUTES[r] || ROUTES.home;
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === r));
   $("#crumb").textContent = title;
   const view = $("#view");

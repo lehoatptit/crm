@@ -7,6 +7,9 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
 Bộ nhận diện nằm trong `static/brand/`: `logo.svg` (biểu tượng), `logo-full.svg` (biểu tượng + chữ), `favicon.svg`. Tên dịch vụ / thư mục trên máy chủ (`saleflow-crm`, `/opt/saleflow-crm`, lệnh `saleflow-logs`) giữ nguyên để không ảnh hưởng bản đã cài.
 
 ## Tính năng
+- **Bảng điều khiển** (màn hình đầu tiên sau khi đăng nhập, tự cập nhật 30 giây):
+  - *Nhân viên*: trạng thái làm việc & thời gian Sẵn sàng/Bận hôm nay, xếp hạng trong ngày, KPI của tôi (case, đã đóng, phản hồi đầu, đạt SLA, tỷ lệ giải quyết, CSAT — so với hôm qua cùng giờ), khách của tôi kèm đồng hồ chờ & hạn SLA, hàng chờ để nhận xử lý, lưu lượng theo giờ, đánh giá của khách, xu hướng 7 ngày, việc cần làm.
+  - *Quản lý*: số nhân viên Sẵn sàng / Bận / Ngoại tuyến, hàng chờ, quá SLA, tải so với năng lực; cảnh báo vận hành (khách quá SLA, không ai trực, nhân viên Bận quá 30 phút, đánh giá 1–2 sao, tin gửi lỗi); bảng hiệu suất từng nhân viên; KPI cả đội; lưu lượng theo giờ & theo kênh; xu hướng 7 ngày; doanh số.
 - **Khách tiềm năng**: thu từ mọi kênh (tay, nhập CSV, API từ website, tự tạo khi có người mới liên hệ), trạng thái, **AI chấm điểm 0–100 và gợi ý bước tiếp theo**, chuyển thành khách hàng + cơ hội chỉ bằng 1 click.
 - **Khách hàng**: cá nhân và doanh nghiệp, khách VIP, thẻ, nguồn, người phụ trách, **lịch sử tương tác đa kênh** (tin nhắn mọi kênh, bình luận, ghi chú, cuộc gọi, email, cuộc họp), nhập/xuất CSV.
 - **Cơ hội bán hàng**: bảng Kanban kéo-thả 5 giai đoạn, tổng giá trị từng cột, lịch sử thay đổi tự động.

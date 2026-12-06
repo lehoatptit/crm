@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, cases, channels, chatlog, fbposts, files, omni, reports, routing, sessions
+from . import ai, cases, channels, chatlog, fbposts, files, home, omni, reports, routing, sessions
 from .auth import (create_token, current_user, hash_password, require_admin,
                    sees_all, verify_password)
 from .db import (Activity, CaseTicket, Conversation, ConversationSession, Customer, Deal, Lead, Message,
@@ -1100,7 +1100,7 @@ static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 def _asset_version() -> str:
     """Changes whenever a front-end file changes, so browsers never run stale JS/CSS after an update."""
     m = 0.0
-    for f in ("app.js", "omni.js", "style.css", "index.html"):
+    for f in ("app.js", "omni.js", "home.js", "style.css", "index.html"):
         try:
             m = max(m, os.path.getmtime(os.path.join(static_dir, f)))
         except OSError:
@@ -1114,7 +1114,7 @@ def index_page():
     v = _asset_version()
     with open(os.path.join(static_dir, "index.html"), encoding="utf-8") as f:
         html = f.read()
-    for asset in ("/style.css", "/omni.js", "/app.js"):
+    for asset in ("/style.css", "/omni.js", "/home.js", "/app.js"):
         html = html.replace(f'"{asset}"', f'"{asset}?v={v}"')
     return HTMLResponse(html, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
@@ -1157,4 +1157,5 @@ def survey_page(token: str):
 
 
 app.include_router(reports.router)
+app.include_router(home.router)
 app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
