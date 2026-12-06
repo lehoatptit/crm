@@ -53,6 +53,19 @@ else
   sed "s/DOMAIN_HERE/$DOMAIN/" "$APP_DIR/deploy/nginx.conf" > "$NGX"
 fi
 sed -i 's/client_max_body_size [0-9]*m;/client_max_body_size 30m;/' "$NGX"   # gửi ảnh / tệp tới 25 MB
+# Bổ sung khối /api/stream (thông báo thời gian thực) vào cấu hình đã có, kể cả cấu hình HTTPS do certbot sửa
+cp "$NGX" "$NGX.bak"
+python3 - "$NGX" "$APP_DIR/deploy/nginx.conf" <<'PY'
+import re, sys
+conf, tpl = sys.argv[1], open(sys.argv[2]).read()
+s = open(conf).read()
+if "location /api/stream" not in s:
+    blk = tpl[tpl.index("    # >>> realtime"):tpl.index("    # <<< realtime")] + "    # <<< realtime" + chr(10) * 2
+    s = re.sub(r"(?m)^[ \t]*location / \{", lambda m: blk + m.group(0), s)
+    open(conf, "w").write(s)
+    print("Đã thêm cấu hình Nginx cho thông báo thời gian thực")
+PY
+nginx -t || { echo "Cấu hình Nginx lỗi — khôi phục bản cũ"; cp "$NGX.bak" "$NGX"; }
 ln -sf /etc/nginx/sites-available/saleflow-crm /etc/nginx/sites-enabled/saleflow-crm
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx

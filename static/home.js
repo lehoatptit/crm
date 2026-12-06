@@ -248,10 +248,11 @@ async function viewHome(params) {
     </div>`;
   }
   const scroll = v.scrollTop;
-  v.innerHTML = `<div class="hm">${hmHero(d)}${body}<div class="hm-foot">${icon("refresh", "sm")}Tự cập nhật mỗi 30 giây · cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")}</div></div>`;
+  v.innerHTML = `<div class="hm">${hmHero(d)}${body}<div class="hm-foot">${icon("refresh", "sm")}${S.rtLive ? '<span class="rt-dot on"></span>Cập nhật trực tiếp' : 'Tự cập nhật mỗi 30 giây'} · cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")}</div></div>`;
   v.scrollTop = scroll;
   $("#hmPres")?.addEventListener("click", (e) => { e.stopPropagation(); $("#presBtn")?.click(); });
   if (params) { // gọi từ route (timers vừa được xóa) — đăng ký đồng hồ & tự làm mới
+    S.onRt = () => rtThrottle(viewHome, 2000);
     S.timers.push(setInterval(() => {
       if (!$(".hm")) return;
       const c = $("#hmClock"); if (c) c.textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });

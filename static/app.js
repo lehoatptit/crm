@@ -146,9 +146,10 @@ $("#loginForm").addEventListener("submit", async (e) => {
 $("#logout").onclick = logout;
 $("#brandHome").addEventListener("click", (e) => { if (location.hash === "#/home") { e.preventDefault(); route(); } }); // đang ở Bảng điều khiển: tải lại
 function logout() {
+  const tok = S.token;
   S.token = null; localStorage.removeItem("token");
-  clearTimers(); clearInterval(S.unreadTimer); clearInterval(S.hbTimer);
-  if (S.token && S.me) fetch("/api/me/presence", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.token }, body: '{"status":"offline","source":"logout"}' }).catch(() => {});
+  clearTimers(); clearInterval(S.unreadTimer); clearInterval(S.hbTimer); rtClose();
+  if (tok && S.me) fetch("/api/me/presence", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok }, body: '{"status":"offline","source":"logout"}' }).catch(() => {});
   S.me = null;
   $("#shell").classList.add("hidden"); $("#login").classList.remove("hidden");
 }
@@ -164,7 +165,8 @@ async function boot() {
   $$(".admin-only").forEach((el) => el.classList.toggle("hidden", S.me.role !== "admin"));
   $$(".lead-only").forEach((el) => el.classList.toggle("hidden", !isManager()));
   await heartbeat(); renderPresence();
-  pollUnread(); clearInterval(S.unreadTimer); S.unreadTimer = setInterval(pollUnread, 15000);
+  pollUnread(); clearInterval(S.unreadTimer); S.unreadTimer = setInterval(() => { if (!S.rtLive) pollUnread(); }, 15000);
+  rtConnect();
   clearInterval(S.hbTimer); S.hbTimer = setInterval(heartbeat, 60000);
   route();
 }
@@ -219,7 +221,38 @@ const ROUTES = {
   routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
   assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
 };
-const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; };
+const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; S.onRt = null; };
+
+/* ------------------------------------------------------------ realtime (Server-Sent Events)
+   Máy chủ đẩy sự kiện "change" ngay khi có tin nhắn / khách mới / đổi trạng thái... (trễ < 1 giây).
+   Màn hình đang mở đăng ký S.onRt(keys) để tự làm mới; số trên menu + thông báo cập nhật ở mọi màn hình. */
+function rtClose() { if (S.es) { S.es.close(); S.es = null; } S.rtLive = false; rtBadge(); }
+function rtBadge() {
+  const el = $("#rtDot"); if (!el) return;
+  el.className = "rt-dot " + (S.rtLive ? "on" : S.token ? "wait" : "");
+  el.title = S.rtLive ? "Đang nhận thông báo thời gian thực" : "Đang kết nối lại thông báo thời gian thực... (vẫn tự cập nhật định kỳ)";
+}
+function rtConnect() {
+  rtClose();
+  if (!S.token || !window.EventSource) return;
+  const es = (S.es = new EventSource("/api/stream?token=" + encodeURIComponent(S.token)));
+  let keys = new Set(), t = null, fails = 0;
+  es.addEventListener("hello", () => { fails = 0; S.rtLive = true; rtBadge(); pollUnread(); S.onRt?.(new Set(["msg"])); });
+  es.addEventListener("change", (e) => {
+    try { JSON.parse(e.data).keys.forEach((k) => keys.add(k)); } catch { return; }
+    clearTimeout(t);
+    t = setTimeout(() => { // gom các thay đổi liên tiếp trong 200 ms thành một lần làm mới
+      const k = keys; keys = new Set();
+      pollUnread();
+      try { S.onRt?.(k); } catch (err) { console.error(err); }
+    }, 200);
+  });
+  es.onerror = () => {
+    S.rtLive = false; rtBadge();
+    if (++fails > 5 && es.readyState === EventSource.CLOSED) setTimeout(() => S.token && S.es === es && rtConnect(), 15000);
+  };
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.token && S.me && (!S.es || S.es.readyState === EventSource.CLOSED)) rtConnect(); });
 window.addEventListener("hashchange", route);
 /* ------------------------------------------------------------ theme (sáng / tối) */
 const THEME_KEY = "sf_theme";
@@ -715,6 +748,7 @@ async function viewPosts(params) {
   $("#pf").onchange = (e) => { st.filter = e.target.value; loadList(); };
   await loadList();
   if (st.active) openPost(); else $("#pdetail").innerHTML = `<div class="empty">${icon("post", "lg")}<div>Chọn một bài viết để xem bình luận</div></div>`;
+  S.onRt = (k) => { if (k.has("fb")) { loadList(); if (st.active) openPost(); } };
   S.timers.push(setInterval(loadList, 20000));
 }
 
@@ -801,6 +835,7 @@ async function drawQueue() {
   }));
   $("#qdist")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/fb/comments/distribute"); toast(r.assigned ? `Đã chia ${r.assigned} bình luận cho nhân viên` : "Không còn bình luận chưa giao"); load(); pollUnread(); }));
   await load();
+  S.onRt = (k) => { if (k.has("fb") && !$(".rbox form") && !$$(".qchk:checked").length) load(); };
   S.timers.push(setInterval(() => { if (!$(".rbox form") && !$$(".qchk:checked").length) load(); }, 20000));
 }
 

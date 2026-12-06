@@ -7,6 +7,7 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
 Bộ nhận diện nằm trong `static/brand/`: `logo.svg` (biểu tượng), `logo-full.svg` (biểu tượng + chữ), `favicon.svg`. Tên dịch vụ / thư mục trên máy chủ (`saleflow-crm`, `/opt/saleflow-crm`, lệnh `saleflow-logs`) giữ nguyên để không ảnh hưởng bản đã cài.
 
 ## Tính năng
+- **Thông báo thời gian thực**: tin nhắn / khách mới, khách vào hàng chờ, nhân viên đổi trạng thái, bình luận Facebook, chat nội bộ... hiện ngay (dưới 1–2 giây) trên menu, chuông, âm báo, Hộp thư, Bảng điều khiển, Giám sát, Điều phối — không cần F5 (Server-Sent Events; chấm xanh cạnh chuông = đang kết nối trực tiếp).
 - **Bảng điều khiển** (màn hình đầu tiên sau khi đăng nhập, tự cập nhật 30 giây):
   - *Nhân viên*: trạng thái làm việc & thời gian Sẵn sàng/Bận hôm nay, xếp hạng trong ngày, KPI của tôi (case, đã đóng, phản hồi đầu, đạt SLA, tỷ lệ giải quyết, CSAT — so với hôm qua cùng giờ), khách của tôi kèm đồng hồ chờ & hạn SLA, hàng chờ để nhận xử lý, lưu lượng theo giờ, đánh giá của khách, xu hướng 7 ngày, việc cần làm.
   - *Quản lý*: số nhân viên Sẵn sàng / Bận / Ngoại tuyến, hàng chờ, quá SLA, tải so với năng lực; cảnh báo vận hành (khách quá SLA, không ai trực, nhân viên Bận quá 30 phút, đánh giá 1–2 sao, tin gửi lỗi); bảng hiệu suất từng nhân viên; KPI cả đội; lưu lượng theo giờ & theo kênh; xu hướng 7 ngày; doanh số.

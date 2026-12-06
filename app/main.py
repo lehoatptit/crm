@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, cases, channels, chatlog, fbposts, files, home, omni, reports, routing, sessions
+from . import ai, cases, channels, chatlog, fbposts, files, home, omni, realtime, reports, routing, sessions
 from .auth import (create_token, current_user, hash_password, require_admin,
                    sees_all, verify_password)
 from .db import (Activity, CaseTicket, Conversation, ConversationSession, Customer, Deal, Lead, Message,
@@ -966,6 +966,7 @@ def _process(handler, body: dict):
     t0 = time.monotonic()
     try:
         handler(db, body)
+        realtime.poke()  # báo ngay cho trình duyệt đang mở CRM
         chatlog.webhook_event("webhook.processed", handler=handler.__name__, ms=int((time.monotonic() - t0) * 1000))
     except Exception as e:
         log.exception("webhook processing failed")
@@ -1158,4 +1159,5 @@ def survey_page(token: str):
 
 app.include_router(reports.router)
 app.include_router(home.router)
+app.include_router(realtime.router)
 app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

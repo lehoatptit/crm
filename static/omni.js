@@ -14,6 +14,12 @@ const CHN = {
 const PRIO = { 0: "Thấp", 1: "Bình thường", 2: "Cao", 3: "Khẩn cấp" };
 const PRIO_PILL = { 0: "low", 1: "normal", 2: "qualified", 3: "lost" };
 const PRESENCE = { online: "Sẵn sàng", busy: "Bận", offline: "Ngoại tuyến", away: "Bận" };
+/* làm mới tối đa 1 lần / 1,5 giây khi nhiều sự kiện dồn dập */
+function rtThrottle(fn, gap = 1500) {
+  const now = Date.now(), last = fn._rtAt || 0;
+  clearTimeout(fn._rtT);
+  if (now - last >= gap) { fn._rtAt = now; fn(); } else fn._rtT = setTimeout(() => { fn._rtAt = Date.now(); fn(); }, gap - (now - last));
+}
 const presLabel = (p, reason) => (PRESENCE[p] || p) + (p === "busy" && reason ? " · " + reason : "");
 const VIEWS = { mine: "Của tôi", queue: "Hàng đợi", waiting: "Chờ phản hồi", overdue: "Quá hạn SLA", open: "Đang mở", closed: "Đã đóng", all: "Tất cả" };
 const dur = (sec) => { sec = Math.abs(Math.round(sec)); return sec < 60 ? sec + " giây" : sec < 3600 ? Math.round(sec / 60) + " phút" : sec < 86400 ? (sec / 3600).toFixed(1).replace(".0", "") + " giờ" : Math.round(sec / 86400) + " ngày"; };
@@ -378,9 +384,16 @@ async function viewInbox(params) {
   $("#ibCh").onchange = (e) => { st.channel = e.target.value; loadList(); };
   await loadList();
   openConv();
-  S.timers.push(setInterval(loadList, 7000));
-  S.timers.push(setInterval(async () => {
-    if (!chatData || chatData.id !== st.active || !$("#thread")) return;
+  let threadBusy = false;
+  const pollThread = async () => {
+    if (!chatData || chatData.id !== st.active || !$("#thread") || threadBusy) return;
+    threadBusy = true;
+    try { await pollThread2(); } finally { threadBusy = false; }
+  };
+  S.onRt = (k) => { if (["msg", "conv", "assign", "queue", "open", "closed", "survey"].some((x) => k.has(x))) { loadList(); pollThread(); } };
+  S.timers.push(setInterval(() => { if (!S.rtLive) loadList(); }, 7000), setInterval(loadList, 30000));
+  S.timers.push(setInterval(() => { if (!S.rtLive) pollThread(); }, 3000));
+  async function pollThread2() {
     const c = await api("GET", `/conversations/${st.active}?after=${lastMsgId}`).catch(() => null);
     if (!c) return;
     if (c.owner_id !== chatData.owner_id || c.status !== chatData.status) {
@@ -390,7 +403,7 @@ async function viewInbox(params) {
       return;
     }
     if (c.messages.length) renderMsgs(c.messages, true);
-  }, 3000));
+  }
 }
 
 function composeEmail(pre, done) {
@@ -476,6 +489,7 @@ async function routingMonitor(body) {
     $$("[data-agent]").forEach((b) => (b.onclick = () => editAgent(o.agents.find((a) => a.id === +b.dataset.agent), draw)));
   };
   await draw();
+  S.onRt = (k) => { if (["presence", "queue", "open", "assign", "closed", "session", "msg"].some((x) => k.has(x))) rtThrottle(draw); };
   S.timers.push(setInterval(draw, 10000));
 }
 
@@ -643,7 +657,8 @@ async function viewInternal(params) {
   $("#itext").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#icomp").requestSubmit(); } };
   $("#icomp").onsubmit = async (e) => { e.preventDefault(); const t = $("#itext").value.trim(); if (!t) return; $("#itext").value = ""; await api("POST", "/internal/messages", { room: st.room, text: t }).catch(fail); poll(); drawRooms(); };
   await drawRooms(); await openRoom();
-  S.timers.push(setInterval(poll, 3000), setInterval(drawRooms, 10000));
+  S.onRt = (k) => { if (k.has("internal")) { poll(); drawRooms(); } };
+  S.timers.push(setInterval(() => { if (!S.rtLive) poll(); }, 3000), setInterval(drawRooms, 10000));
 }
 
 /* ------------------------------------------------------------ quick replies */
@@ -831,6 +846,7 @@ async function viewMonitor(params) {
     }));
   };
   await draw();
+  S.onRt = (k) => { if (["presence", "queue", "open", "assign", "closed", "session", "msg"].some((x) => k.has(x))) rtThrottle(draw); };
   S.timers.push(setInterval(draw, 10000));
 }
 

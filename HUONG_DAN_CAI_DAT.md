@@ -182,6 +182,7 @@ Nên tải định kỳ thư mục `/var/backups/saleflow-crm` về máy khác �
 - **Khách báo không được trả lời / nhân viên báo gửi lỗi**: lấy mã phiên ở đầu khung chat → `saleflow-logs -s <mã> --summary` để xem ai nhận lúc nào, tin nào gửi lỗi và lý do.
 - **Messenger / WhatsApp báo lỗi khi gửi ảnh, tệp**: kiểm tra `PUBLIC_URL=https://ten-mien` trong `/opt/saleflow-crm/.env` và tên miền đã có HTTPS; xem `saleflow-logs --api --errors`.
 - **Tải tệp lên báo lỗi 413**: Nginx giới hạn dung lượng — chạy lại `sudo bash deploy/update.sh` (tự nâng lên 30 MB).
+- **Tin nhắn mới không hiện ngay, chấm cạnh chuông màu vàng** (thông báo thời gian thực không kết nối được): chạy lại `sudo bash deploy/update.sh` để Nginx có khối `location /api/stream` (tắt đệm). Kiểm tra: `curl -N "https://ten-mien/api/stream?token=..."` phải nhận dòng `event: hello` ngay. Nếu dùng Cloudflare / proxy khác, tắt đệm phản hồi cho đường dẫn `/api/stream`. Khi mất kết nối, CRM vẫn tự cập nhật định kỳ như cũ.
 - **Quên mật khẩu admin**:
   ```bash
   cd /opt/saleflow-crm && sudo -u crm .venv/bin/python -c "from app.db import *; from app.auth import hash_password; s=SessionLocal(); u=s.query(User).filter_by(role='admin').first(); u.password_hash=hash_password('MatKhauMoi123'); s.commit(); print(u.email)"
