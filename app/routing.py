@@ -26,6 +26,7 @@ from .db import Conversation, Customer, Message, RoutingRule, Setting, Team, Use
 log = logging.getLogger("crm.routing")
 
 DEFAULTS = {
+    "routing_mode": "claim",         # claim = mọi nhân viên cùng thấy, ai bấm Nhận trước thì xử lý; auto = Digital ACD
     "routing_enabled": "1",          # Digital ACD on; off = manual assignment only
     "routing_strategy": "least_active",
     "routing_skills": "1",
@@ -101,8 +102,12 @@ def in_business_hours(c: dict, at: datetime | None = None) -> bool:
     return (c.get("bh_start") or "00:00") <= hm < (c.get("bh_end") or "23:59")
 
 
+def claim_mode(c: dict) -> bool:
+    return c.get("routing_mode", "claim") == "claim"
+
+
 def may_dispatch(c: dict) -> bool:
-    return c.get("routing_enabled") == "1" and (in_business_hours(c) or c.get("bh_offhours_route") == "1")
+    return not claim_mode(c) and c.get("routing_enabled") == "1" and (in_business_hours(c) or c.get("bh_offhours_route") == "1")
 
 
 # ---------------------------------------------------------------- helpers
@@ -255,7 +260,9 @@ def on_inbound(db: Session, conv: Conversation, text: str | None, when: datetime
     if conv.status == "closed":
         conv.status = "open"
         sys_note(db, conv, "Khách nhắn lại — mở lại tương tác")
-        if conv.owner_id and c.get("routing_enabled") == "1":
+        if conv.owner_id and claim_mode(c):
+            requeue(db, conv, "Chờ nhân viên tiếp nhận")
+        elif conv.owner_id and c.get("routing_enabled") == "1":
             requeue(db, conv, "Đưa vào hàng đợi (ưu tiên nhân viên đã hỗ trợ trước đó)")
     if not conv.waiting_since:
         conv.waiting_since = when
@@ -324,7 +331,7 @@ def tick(db: Session) -> dict:
     for u in db.scalars(select(User).where(User.presence != "offline", (User.presence_at.is_(None)) | (User.presence_at < limit))):
         u.presence = "offline"
         out["offline"] += 1
-        if c.get("reassign_offline") == "1" and c.get("routing_enabled") == "1":
+        if c.get("reassign_offline") == "1" and (c.get("routing_enabled") == "1" or claim_mode(c)):
             for conv in db.scalars(select(Conversation).where(Conversation.owner_id == u.id, Conversation.status == "open",
                                                               Conversation.waiting_since.is_not(None))):
                 requeue(db, conv, f"{u.name} đã ngoại tuyến — đưa về hàng đợi", skip=u.id)
@@ -332,11 +339,16 @@ def tick(db: Session) -> dict:
     db.flush()
     # 2. auto reassignment when the agent doesn't respond in time
     mins = _int(c, "reassign_minutes")
-    if mins and c.get("routing_enabled") == "1":
+    if mins and (c.get("routing_enabled") == "1" or claim_mode(c)):
         for conv in db.scalars(select(Conversation).where(Conversation.status == "open", Conversation.owner_id.is_not(None),
                                                           Conversation.waiting_since.is_not(None))):
             since = max(conv.waiting_since, conv.assigned_at or conv.waiting_since)
             if now - since < timedelta(minutes=mins):
+                continue
+            if claim_mode(c):
+                old = db.get(User, conv.owner_id)
+                requeue(db, conv, f"{old.name if old else '?'} quá {mins} phút chưa phản hồi — đưa về chờ tiếp nhận", skip=conv.owner_id)
+                out["reassigned"] += 1
                 continue
             agent = pick_agent(db, conv, exclude=conv.owner_id, prefer=0, c=c)
             if agent:
@@ -377,6 +389,7 @@ def stats(db: Session) -> dict:
         "avg_first_response_sec": round(avg) if avg is not None else None,
         "in_business_hours": in_business_hours(c),
         "routing_enabled": c.get("routing_enabled") == "1",
+        "claim_mode": claim_mode(c),
     }
 
 

@@ -162,6 +162,36 @@ async function boot() {
   clearInterval(S.hbTimer); S.hbTimer = setInterval(heartbeat, 60000);
   route();
 }
+/* thông báo tin nhắn mới: âm thanh + toast + thông báo trình duyệt */
+function beep() {
+  try {
+    const ctx = (beep.ctx ||= new (window.AudioContext || window.webkitAudioContext)());
+    [0, 0.16].forEach((t, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "sine"; o.frequency.value = i ? 1046 : 784;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t); g.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.22);
+      o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.25);
+    });
+  } catch {}
+}
+function notifyAlerts(alerts) {
+  const first = !S.seenAlerts;
+  S.seenAlerts ||= new Set();
+  const fresh = alerts.filter((a) => !S.seenAlerts.has(a.key));
+  alerts.forEach((a) => S.seenAlerts.add(a.key));
+  if (first || !fresh.length) return;
+  const a = fresh[0], label = CHN[a.channel]?.label || a.channel;
+  const title = a.mine ? `${a.name} vừa nhắn (${label})` : `Khách mới chờ tiếp nhận: ${a.name} (${label})`;
+  beep();
+  if (!(location.hash.startsWith("#/inbox") && viewInbox.st?.active === a.id)) toast(title + (a.text ? " — " + a.text.slice(0, 60) : ""));
+  if (document.hidden && window.Notification && Notification.permission === "granted") {
+    const n = new Notification(title, { body: a.text || "", tag: "sf-" + a.id });
+    n.onclick = () => { window.focus(); location.hash = "#/inbox?c=" + a.id; n.close(); };
+  }
+}
+document.addEventListener("click", () => { if (window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {}); }, { once: true });
+
 async function pollUnread() {
   try {
     const [c, fb, ic] = await Promise.all([api("GET", "/conversations/unread"), api("GET", "/fb/counts").catch(() => ({ badge: 0 })), api("GET", "/internal/unread").catch(() => ({ count: 0 }))]);
@@ -170,6 +200,7 @@ async function pollUnread() {
     if (c.presence && S.me && c.presence !== S.me.presence) { S.me.presence = c.presence; renderPresence(); }
     $("#bellDot").classList.toggle("hidden", !c.count && !fb.badge && !ic.count);
     document.title = (c.count + ic.count ? `(${c.count + ic.count}) ` : "") + "SaleFlow CRM";
+    notifyAlerts(c.alerts || []);
   } catch {}
 }
 const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.role);

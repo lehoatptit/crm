@@ -50,14 +50,15 @@ async function heartbeat() {
 
 /* ------------------------------------------------------------ unified inbox / agent workspace */
 async function viewInbox(params) {
-  const st = (viewInbox.st ||= { q: "", channel: "", view: "mine", active: null, mode: "reply" });
+  const claimMode = !!S.me.claim_mode;
+  const st = (viewInbox.st ||= { q: "", channel: "", view: claimMode ? "open" : "mine", active: null, mode: "reply" });
   if (params.get("c")) { st.active = +params.get("c"); st.view = "all"; }
   if (params.get("view")) st.view = params.get("view");
   await Promise.all([loadTeams(), loadQuick()]);
   const lead = isManager();
   const v = $("#view");
   v.innerHTML = `<div class="ib-bar">
-      <div class="seg" id="ibView">${Object.entries(VIEWS).map(([k, l]) => `<button data-v="${k}" class="${st.view === k ? "on" : ""}">${l}<span class="n" data-n="${k}"></span></button>`).join("")}</div>
+      <div class="seg" id="ibView">${Object.entries(claimMode ? { open: "Đang mở", queue: "Chờ tiếp nhận", mine: "Của tôi", waiting: VIEWS.waiting, overdue: VIEWS.overdue, closed: VIEWS.closed, all: VIEWS.all } : VIEWS).map(([k, l]) => `<button data-v="${k}" class="${st.view === k ? "on" : ""}">${l}<span class="n" data-n="${k}"></span></button>`).join("")}</div>
       <select id="ibCh" class="ib-ch"><option value="">Tất cả kênh</option>${Object.entries(CHN).map(([k, c]) => `<option value="${k}" ${st.channel === k ? "selected" : ""}>${c.label}</option>`).join("")}</select>
       <a class="btn sm" href="#/posts" title="Bình luận trên bài viết Fanpage">${icon("post", "sm")}Bình luận Facebook<span class="count hidden" id="ibFb"></span></a>
       <button class="btn sm" id="compose">${icon("mail", "sm")}Soạn email</button>
@@ -84,9 +85,9 @@ async function viewInbox(params) {
     $("#convs").innerHTML = convs.length ? convs.map((c) => `<div class="conv ${c.id === st.active ? "on" : ""} ${c.unread ? "unread" : ""} ${c.status === "closed" ? "closed" : ""}" data-id="${c.id}">
       ${avatar(c.name, c.avatar, "", c.channel)}<div class="grow"><div class="top"><b>${c.vip ? '<span class="vip" title="Khách VIP">★</span>' : ""}${esc(c.name)}</b><small>${ago(c.last_message_at)}</small></div>
       <div style="display:flex;gap:6px"><div class="last" style="flex:1">${esc(c.last_text || "")}</div>${c.unread ? `<span class="badge-n">${c.unread}</span>` : ""}</div>
-      <div class="cmeta2">${c.priority >= 2 ? pill(PRIO_PILL[c.priority], PRIO[c.priority]) : ""}${slaChip(c)}${c.owner_name ? `<span>${icon("users", "sm")}${esc(c.owner_name)}</span>` : c.status === "open" ? '<span class="q">Hàng đợi</span>' : ""}${c.team_name ? `<span>${esc(c.team_name)}</span>` : ""}${c.status === "closed" ? "<span>Đã đóng</span>" : ""}</div></div></div>`).join("")
+      <div class="cmeta2">${c.priority >= 2 ? pill(PRIO_PILL[c.priority], PRIO[c.priority]) : ""}${slaChip(c)}${c.status !== "open" ? "" : !c.owner_id ? `<span class="st-wait">${claimMode ? "Chờ tiếp nhận" : "Hàng đợi"}</span>` : c.owner_id === S.me.id ? `<span class="st-me">${icon("users", "sm")}Bạn đang xử lý</span>` : `<span class="st-busy">${icon("users", "sm")}${esc(c.owner_name)} đang xử lý</span>`}${c.team_name ? `<span>${esc(c.team_name)}</span>` : ""}${c.status === "closed" ? "<span>Đã đóng</span>" : ""}</div></div></div>`).join("")
       : `<div class="empty"><div class="ic">${icon("inbox", "lg")}</div>${{ mine: "Bạn chưa có tương tác nào đang mở", queue: "Hàng đợi trống — mọi tương tác đã được phân bổ", waiting: "Không có khách nào đang chờ phản hồi", overdue: "Không có tương tác quá hạn SLA" }[st.view] || "Không có tương tác phù hợp"}
-         ${st.view === "mine" ? `<div style="margin-top:6px;font-size:12px">Tương tác mới sẽ tự phân bổ cho bạn khi trạng thái là <b>Sẵn sàng</b>.</div>` : ""}</div>`;
+         ${st.view === "mine" ? `<div style="margin-top:6px;font-size:12px">${claimMode ? "Tin nhắn mới hiện ở mục <b>Đang mở</b> / <b>Hàng đợi</b> — bấm «Nhận xử lý» để tiếp nhận." : "Tương tác mới sẽ tự phân bổ cho bạn khi trạng thái là <b>Sẵn sàng</b>."}</div>` : ""}</div>`;
     $$(".conv", $("#convs")).forEach((el) => (el.onclick = () => { st.active = +el.dataset.id; history.replaceState(null, "", "#/inbox"); openConv(); drawList(); }));
   };
   const attHtml = (a) => (a.type === "image" || a.type === "sticker" || a.type === "gif") && a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith('[Hình ảnh]')"></a>`
@@ -123,24 +124,30 @@ async function viewInbox(params) {
     let c;
     try { c = await api("GET", `/conversations/${st.active}`); } catch (e) { st.active = null; openConv(); return fail(e); }
     chatData = c; lastMsgId = 0;
-    const canSend = !c.owner_id || c.owner_id === S.me.id || lead;
-    $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.owner_name ? " · Phụ trách: " + esc(c.owner_name) : c.status === "open" ? " · Đang ở hàng đợi" : ""}</div></div>
+    const canSend = claimMode ? c.owner_id === S.me.id && c.status === "open" : !c.owner_id || c.owner_id === S.me.id || lead;
+    const lockMsg = !claimMode ? "" : c.status !== "open" ? "Tương tác đã đóng. Bấm «Nhận xử lý» để mở lại và nhắn cho khách."
+      : !c.owner_id ? "Khách đang chờ tiếp nhận. Bấm «Nhận xử lý» để trả lời — các nhân viên khác sẽ thấy bạn đang xử lý."
+      : c.owner_id !== S.me.id ? `${c.owner_name} đang xử lý tương tác này. Bạn chỉ có thể xem và ghi chú nội bộ.` : "";
+    const canClaim = claimMode ? (!c.owner_id || c.status !== "open" || (lead && c.owner_id !== S.me.id)) : !c.owner_id && c.status === "open";
+    $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
         ${slaChip(c)}
-        ${!c.owner_id && c.status === "open" ? `<button class="btn sm primary" id="claim">${icon("check", "sm")}Nhận xử lý</button>` : ""}
-        ${c.status === "open" ? `<button class="btn sm" id="closeC" title="Đóng tương tác khi đã xử lý xong">${icon("check", "sm")}Đóng</button>` : `<button class="btn sm" id="reopen">Mở lại</button>`}
+        ${canClaim ? `<button class="btn sm primary" id="claim">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}
+        ${c.status === "open" ? (!claimMode || c.owner_id === S.me.id || lead ? `<button class="btn sm" id="closeC" title="Đóng tương tác khi đã xử lý xong">${icon("check", "sm")}Đóng</button>` : "")
+          : claimMode ? "" : `<button class="btn sm" id="reopen">Mở lại</button>`}
         <button class="btn sm ai" id="aiReply" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý</button></div>
       <div class="thread" id="thread"></div>
+      ${lockMsg ? `<div class="claim-bar ${c.owner_id && c.status === "open" ? "busy" : ""}">${icon(c.owner_id && c.status === "open" ? "shield" : "info", "sm")}<span>${esc(lockMsg)}</span>${canClaim ? `<button class="btn sm primary" id="claim2">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}</div>` : ""}
       <form class="composer ${st.mode === "note" ? "is-note" : ""}" id="composer">
         <div class="ctabs"><button type="button" data-m="reply" class="${st.mode === "reply" ? "on" : ""}">Trả lời khách</button><button type="button" data-m="note" class="${st.mode === "note" ? "on" : ""}">${icon("note", "sm")}Ghi chú nội bộ</button>
           <span style="flex:1"></span><button type="button" class="btn sm ghost" id="qrBtn">${icon("copy", "sm")}Mẫu trả lời nhanh</button></div>
         <div class="qr-pop hidden" id="qrPop"></div>
-        <textarea id="msgText" placeholder="${canSend ? "Nhập tin nhắn... Gõ / để chèn mẫu trả lời nhanh. Enter để gửi, Shift+Enter xuống dòng" : "Tương tác này đang do " + esc(c.owner_name) + " xử lý — bạn chỉ có thể ghi chú nội bộ"}"></textarea>
+        <textarea id="msgText" placeholder="${st.mode === "note" ? "Ghi chú nội bộ cho đồng nghiệp (khách không nhìn thấy)..." : "Nhập tin nhắn... Gõ / để chèn mẫu trả lời nhanh. Enter để gửi, Shift+Enter xuống dòng"}"></textarea>
         <div class="row"><small class="muted" style="flex:1" id="cHint">${icon("info", "sm")} ${st.mode === "note" ? "Ghi chú chỉ hiển thị cho nhân viên, không gửi tới khách." : HINT[c.channel] || ""}</small><button class="btn primary" id="sendBtn">${icon("send", "sm")}${st.mode === "note" ? "Lưu ghi chú" : "Gửi"}</button></div></form>`;
     renderMsgs(c.messages);
     drawInfo(c);
     const ta = $("#msgText");
     if (!canSend && st.mode === "reply") { st.mode = "note"; return openConv(); }
-    $$(".ctabs [data-m]").forEach((b) => (b.onclick = () => { if (b.dataset.m === "reply" && !canSend) return toast("Tương tác đang do người khác xử lý", true); st.mode = b.dataset.m; openConv(); }));
+    $$(".ctabs [data-m]").forEach((b) => (b.onclick = () => { if (b.dataset.m === "reply" && !canSend) return toast(lockMsg || "Tương tác đang do người khác xử lý", true); st.mode = b.dataset.m; openConv(); }));
     const pop = $("#qrPop");
     const showQr = (filter) => {
       const list = (S.quick || []).filter((q) => !filter || q.shortcut.includes(filter) || q.title.toLowerCase().includes(filter));
@@ -180,7 +187,15 @@ async function viewInbox(params) {
         loadList();
       });
     };
-    $("#claim")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("POST", `/conversations/${c.id}/claim`); toast("Bạn đã nhận xử lý tương tác"); st.mode = "reply"; openConv(); loadList(); }));
+    const doClaim = (e) => busy(e.currentTarget, async () => {
+      try {
+        if (c.owner_id && c.status === "open") await api("PATCH", `/conversations/${c.id}`, { owner_id: S.me.id });
+        else await api("POST", `/conversations/${c.id}/claim`);
+        toast("Bạn đã nhận xử lý tương tác"); st.mode = "reply";
+      } catch (err) { toast(err.message, true); }
+      openConv(); loadList();
+    });
+    $("#claim")?.addEventListener("click", doClaim); $("#claim2")?.addEventListener("click", doClaim);
     $("#closeC")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("PATCH", `/conversations/${c.id}`, { status: "closed" }); toast("Đã đóng tương tác"); openConv(); loadList(); }));
     $("#reopen")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("PATCH", `/conversations/${c.id}`, { status: "open" }); openConv(); loadList(); }));
     $("#aiReply").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", `/ai/reply/${c.id}`); if (st.mode !== "reply") { st.mode = "reply"; await openConv(); } $("#msgText").value = r.text; $("#msgText").oninput(); $("#msgText").focus(); });
@@ -189,7 +204,7 @@ async function viewInbox(params) {
   function drawInfo(c) {
     const box = $("#cinfo");
     const mineOrLead = lead || c.owner_id === S.me.id;
-    const ownerSel = mineOrLead ? `<select id="cOwner">${agentOpts(c.owner_id)}</select>` : `<div class="t2">${esc(c.owner_name || "Hàng đợi")}</div>`;
+    const ownerSel = mineOrLead ? `<select id="cOwner">${agentOpts(c.owner_id)}</select>` : `<div class="t2">${esc(c.owner_name || (claimMode ? "Chờ tiếp nhận" : "Hàng đợi"))}</div>`;
     box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + esc(c.contact) : ""}</div></div>
       <section><h3>Phân công</h3><div class="mini-form">
         <label>Người xử lý${ownerSel}</label>
@@ -234,7 +249,14 @@ async function viewInbox(params) {
   S.timers.push(setInterval(async () => {
     if (!chatData || chatData.id !== st.active || !$("#thread")) return;
     const c = await api("GET", `/conversations/${st.active}?after=${lastMsgId}`).catch(() => null);
-    if (c && c.messages.length) renderMsgs(c.messages, true);
+    if (!c) return;
+    if (c.owner_id !== chatData.owner_id || c.status !== chatData.status) {
+      const ta = $("#msgText"), draft = ta && ta.value;
+      await openConv();
+      if (draft && $("#msgText")) $("#msgText").value = draft;
+      return;
+    }
+    if (c.messages.length) renderMsgs(c.messages, true);
   }, 3000));
 }
 
@@ -344,7 +366,9 @@ async function routingConfig(body, tab) {
   const DAYS = { 1: "T2", 2: "T3", 3: "T4", 4: "T5", 5: "T6", 6: "T7", 7: "CN" };
   const days = (c.bh_days || "").split(",");
   body.innerHTML = tab === "config" ? `<form class="card" id="rcf"><div class="card-b rc-grid">
-      <div><h3 class="sec">Phân bổ tự động</h3>${chk("routing_enabled", "Bật phân bổ tự động (Digital ACD)", "Tắt: mọi tương tác vào hàng đợi, quản lý phân công thủ công hoặc nhân viên tự nhận")}
+      <div><h3 class="sec">Cách tiếp nhận tương tác</h3><div class="radios">${Object.entries({ claim: ["Nhân viên tự nhận (mọi người cùng thấy)", "Tin nhắn mới báo cho tất cả nhân viên. Ai bấm «Nhận xử lý» trước thì người đó trả lời, người khác thấy «đang xử lý». Đóng xong, khách nhắn lại sẽ quay về chờ tiếp nhận."], auto: ["Tự động phân bổ (Digital ACD)", "Hệ thống tự giao tương tác cho nhân viên theo các quy tắc bên dưới."] })
+          .map(([k, [l, s2]]) => `<label class="radio"><input type="radio" name="routing_mode" value="${k}" ${(c.routing_mode || "claim") === k ? "checked" : ""}><div><b>${l}</b><small>${s2}</small></div></label>`).join("")}</div>
+        <h3 class="sec">Phân bổ tự động</h3>${chk("routing_enabled", "Bật phân bổ tự động (Digital ACD)", "Chỉ áp dụng khi chọn «Tự động phân bổ». Tắt: quản lý phân công thủ công")}
         <h3 class="sec">Cách chọn nhân viên</h3><div class="radios">${Object.entries({ round_robin: ["Luân phiên (Round Robin)", "Lần lượt từng nhân viên"], least_active: ["Ít tương tác nhất (Least Active)", "Ưu tiên người đang xử lý ít tương tác nhất"], longest_idle: ["Rảnh lâu nhất (Longest Idle)", "Ưu tiên người lâu nhất chưa nhận / chưa trả lời"] })
           .map(([k, [l, s]]) => `<label class="radio"><input type="radio" name="routing_strategy" value="${k}" ${c.routing_strategy === k ? "checked" : ""}><div><b>${l}</b><small>${s}</small></div></label>`).join("")}</div>
         <h3 class="sec">Điều kiện & ưu tiên</h3>
@@ -355,7 +379,7 @@ async function routingConfig(body, tab) {
       <div><h3 class="sec">Cam kết thời gian phản hồi (SLA)</h3><div class="form">
         ${num("sla_minutes", "SLA phản hồi (phút)", "Tương tác sắp quá hạn được ưu tiên phân bổ")}${num("sla_vip_minutes", "SLA cho khách VIP (phút)")}</div>
         <h3 class="sec">Tự động phân bổ lại</h3><div class="form">
-        ${num("reassign_minutes", "Chuyển người khác nếu quá … phút chưa trả lời", "0 = tắt")}${num("presence_timeout", "Tự chuyển Ngoại tuyến khi đóng CRM quá … phút")}</div>
+        ${num("reassign_minutes", "Chuyển người khác nếu quá … phút chưa trả lời", "0 = tắt. Chế độ tự nhận: đưa về chờ tiếp nhận")}${num("presence_timeout", "Tự chuyển Ngoại tuyến khi đóng CRM quá … phút")}</div>
         ${chk("reassign_offline", "Khi nhân viên ngoại tuyến, đưa khách đang chờ của họ về hàng đợi")}
         <h3 class="sec">Tự đóng tương tác</h3><div class="form">${num("auto_close_hours", "Đóng tương tác không hoạt động sau … giờ", "0 = tắt")}</div></div>
     </div><div class="m-foot"><button class="btn primary">Lưu cấu hình</button></div></form>`
@@ -373,8 +397,9 @@ async function routingConfig(body, tab) {
     $$("input[type=checkbox][name]:not([name=day])", f).forEach((i) => (data[i.name] = i.checked ? "1" : "0"));
     $$("input[type=number], input[type=time], textarea", f).forEach((i) => (data[i.name] = i.value));
     const r = $("input[name=routing_strategy]:checked", f); if (r) data.routing_strategy = r.value;
+    const md = $("input[name=routing_mode]:checked", f); if (md) data.routing_mode = md.value;
     if (tab === "hours") data.bh_days = $$("input[name=day]:checked", f).map((i) => i.value).join(",");
-    busy(e.submitter, async () => { await api("PUT", "/routing/settings", data); toast("Đã lưu cấu hình"); });
+    busy(e.submitter, async () => { await api("PUT", "/routing/settings", data); toast("Đã lưu cấu hình"); S.me.claim_mode = data.routing_mode ? data.routing_mode === "claim" : S.me.claim_mode; viewInbox.st = null; });
   };
 }
 

@@ -101,6 +101,10 @@ Tất cả cấu hình ở **Kênh kết nối**, mỗi thẻ có hướng dẫn
 - **SMS**: chọn Twilio, hoặc *Cổng SMS khác* nếu nhà cung cấp của bạn hỗ trợ gọi API qua HTTP.
 
 ## 10d. Điều phối tương tác (phân bổ tự động)
+**Cách tiếp nhận** (Điều phối tương tác → Cấu hình phân bổ):
+- **Nhân viên tự nhận (mặc định)**: tin nhắn mới báo cho *tất cả* nhân viên (chuông + âm thanh + thông báo trình duyệt), hiện nhãn **Chờ tiếp nhận**. Nhân viên phải bấm **Nhận xử lý** mới trả lời được; người khác thấy «*Tên* đang xử lý» và chỉ xem / ghi chú nội bộ. Khi đóng hội thoại, lần sau khách nhắn lại sẽ quay về **Chờ tiếp nhận** cho mọi người. Quản lý / trưởng nhóm có nút **Chuyển cho tôi** hoặc giao cho người khác.
+- **Tự động phân bổ (Digital ACD)**: hệ thống tự giao theo các quy tắc bên dưới.
+
 Menu **Điều phối tương tác** (Quản trị / Quản lý / Trưởng nhóm):
 1. **Nhóm & nhân viên**: tạo nhóm (vd CSKH, Kinh doanh), gán nhân viên, kỹ năng, số tương tác tối đa cùng lúc; chọn nhóm dự phòng khi quá tải.
 2. **Cấu hình phân bổ**: bật/tắt phân bổ tự động, chọn cách chia (Luân phiên / Ít tương tác nhất / Rảnh lâu nhất), SLA phản hồi, tự chuyển người khi quá … phút chưa trả lời.

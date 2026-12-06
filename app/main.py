@@ -66,8 +66,8 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
 
 
 @api.get("/auth/me")
-def me(user: User = Depends(current_user)):
-    return {**to_dict(user), "ai_enabled": ai.enabled()}
+def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {**to_dict(user), "ai_enabled": ai.enabled(), "claim_mode": routing.claim_mode(routing.cfg(db))}
 
 
 @api.post("/auth/password")
@@ -497,17 +497,26 @@ def msg_dict(m: Message, names: dict) -> dict:
     return d
 
 
+def is_claim(db: Session) -> bool:
+    return routing.claim_mode(routing.cfg(db))
+
+
 def get_conv(cid: int, user: User, db: Session) -> Conversation:
     c = db.get(Conversation, cid)
+    if c is not None and c.status == "open" and is_claim(db):
+        return c  # claim mode: every agent sees every open interaction (read-only unless they claim it)
     check_access(c, user)
     return c
 
 
-def conv_scope(user: User):
+def conv_scope(user: User, db: Session):
     s = select(Conversation)
-    if not sees_all(user):  # own interactions + the shared queue
-        s = s.where(or_(Conversation.owner_id == user.id,
-                        (Conversation.owner_id.is_(None)) & (Conversation.status == "open")))
+    if not sees_all(user):
+        if is_claim(db):  # own interactions + every open interaction
+            s = s.where(or_(Conversation.owner_id == user.id, Conversation.status == "open"))
+        else:  # own interactions + the shared queue
+            s = s.where(or_(Conversation.owner_id == user.id,
+                            (Conversation.owner_id.is_(None)) & (Conversation.status == "open")))
     return s
 
 
@@ -515,7 +524,7 @@ def conv_scope(user: User):
 def list_conversations(q: str = "", channel: str = "", unread: bool = False, mine: bool = False, view: str = "",
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     """view: mine | queue | waiting | overdue | open | closed | all"""
-    s = conv_scope(user)
+    s = conv_scope(user, db)
     if q:
         s = s.where(or_(Conversation.name.ilike(f"%{q}%"), Conversation.last_text.ilike(f"%{q}%"),
                         Conversation.contact.ilike(f"%{q}%"), Conversation.external_user_id.ilike(f"%{q}%")))
@@ -541,12 +550,22 @@ def list_conversations(q: str = "", channel: str = "", unread: bool = False, min
 
 @api.get("/conversations/unread")
 def unread_count(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    s = conv_scope(user).where(Conversation.unread > 0)
+    claim = is_claim(db)
+    s = conv_scope(user, db).where(Conversation.unread > 0)
+    if claim and not sees_all(user):  # others' interactions don't count as new for me
+        s = s.where(or_(Conversation.owner_id.is_(None), Conversation.owner_id == user.id))
     base = select(func.count()).select_from(Conversation).where(Conversation.status == "open")
+    # alerts: customers waiting for someone to pick them up, and new messages in my own interactions
+    alerts = db.scalars(select(Conversation).where(
+        Conversation.status == "open", Conversation.unread > 0,
+        or_(Conversation.owner_id.is_(None), Conversation.owner_id == user.id))
+        .order_by(Conversation.last_message_at.desc()).limit(10))
     return {"count": db.scalar(select(func.count()).select_from(s.subquery())) or 0,
             "mine": db.scalar(base.where(Conversation.owner_id == user.id)) or 0,
             "queue": db.scalar(base.where(Conversation.owner_id.is_(None))) or 0,
-            "presence": user.presence}
+            "presence": user.presence, "claim_mode": claim,
+            "alerts": [{"id": c.id, "name": c.name, "channel": c.channel, "text": c.last_text, "mine": c.owner_id == user.id,
+                        "key": f"{c.id}:{c.last_message_at}"} for c in alerts]}
 
 
 @api.get("/conversations/{cid}")
@@ -555,7 +574,7 @@ def get_conversation(cid: int, after: int = 0, user: User = Depends(current_user
     names = user_names(db)
     msgs = db.scalars(select(Message).where(Message.conversation_id == cid, Message.id > after)
                       .order_by(Message.id.desc()).limit(500))
-    if c.unread and (c.owner_id == user.id or sees_all(user) or c.owner_id is None):
+    if c.unread and (c.owner_id == user.id or (not is_claim(db) and (sees_all(user) or c.owner_id is None))):
         c.unread = 0
         db.commit()
     d = conv_dict(c, names, team_names(db))
@@ -582,7 +601,12 @@ def get_conversation(cid: int, after: int = 0, user: User = Depends(current_user
 @api.post("/conversations/{cid}/messages")
 def send_message(cid: int, data: SendIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
-    if c.owner_id and c.owner_id != user.id and not sees_all(user):
+    if is_claim(db):
+        if c.owner_id is None:
+            raise HTTPException(409, "Hãy bấm «Nhận xử lý» trước khi trả lời khách")
+        if c.owner_id != user.id:
+            raise HTTPException(403, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} đang xử lý tương tác này")
+    elif c.owner_id and c.owner_id != user.id and not sees_all(user):
         raise HTTPException(403, "Tương tác này đã giao cho nhân viên khác")
     m = Message(conversation_id=c.id, direction="out", text=data.text, sender_user_id=user.id)
     try:
@@ -610,11 +634,21 @@ def add_note(cid: int, data: SendIn, user: User = Depends(current_user), db: Ses
 @api.post("/conversations/{cid}/claim")
 def claim(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
-    if c.owner_id and c.owner_id != user.id:
-        raise HTTPException(400, "Tương tác đã có người nhận")
+    if c.owner_id == user.id and c.status == "open":
+        return conv_dict(c, user_names(db), team_names(db))
+    if c.owner_id and c.status == "open":
+        raise HTTPException(409, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} đã nhận xử lý tương tác này")
     if c.status == "closed":
         c.status = "open"
-    routing.set_owner(db, c, user.id, user)
+        if c.owner_id:
+            c.last_owner_id, c.owner_id = c.owner_id, None
+    if not routing.assign(db, c, user, f"{user.name} đã nhận xử lý"):  # someone else was faster
+        db.rollback()
+        c = db.get(Conversation, cid)
+        raise HTTPException(409, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} vừa nhận xử lý tương tác này")
+    c.skip_agent_id = None
+    if c.unread:
+        c.unread = 0
     db.commit()
     return conv_dict(c, user_names(db), team_names(db))
 

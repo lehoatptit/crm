@@ -13,6 +13,7 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
   - Lọc theo Của tôi / Hàng đợi / Chờ phản hồi / Quá hạn SLA / Đã đóng; nhận xử lý, chuyển người, chuyển nhóm, đóng / mở lại; mức ưu tiên, khách VIP, thẻ.
   - Ghi chú nội bộ trong hội thoại, mẫu trả lời nhanh (gõ `/`), AI gợi ý trả lời, lịch sử tương tác đa kênh của khách ngay bên cạnh.
   - Tự nhận diện khách cũ qua số điện thoại / email để gộp lịch sử.
+- **Tiếp nhận tương tác kiểu «ai nhận trước xử lý»** (mặc định): mọi nhân viên cùng thấy và được báo tin mới, phải bấm *Nhận xử lý* mới trả lời được, người khác thấy *đang xử lý*; đóng xong khách nhắn lại thì quay về chờ tiếp nhận.
 - **Điều phối tương tác (Digital ACD)** — phân bổ tự động không cần tổng đài:
   - Chiến lược: Luân phiên (Round Robin), Ít tương tác nhất (Least Active), Rảnh lâu nhất (Longest Idle).
   - Phân bổ theo kỹ năng, theo nhóm, ưu tiên nhân viên đã hỗ trợ trước đó, ưu tiên khách VIP, theo mức ưu tiên, ưu tiên tương tác sắp quá hạn SLA.

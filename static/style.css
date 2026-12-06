@@ -543,3 +543,15 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 :root[data-theme="dark"] .modal-bg,:root[data-theme="dark"] .modal{background-color:rgba(2,6,23,.7)}
 :root[data-theme="dark"] .bubble.out{background:#4f46e5}
 :root[data-theme="dark"] img{opacity:.95}
+
+/* ---------- tiếp nhận tương tác ---------- */
+.cmeta2 .st-wait{color:#b45309;background:var(--warn-50);border-radius:999px;padding:0 8px;font-weight:600;animation:pulseWait 1.6s ease-in-out infinite}
+.cmeta2 .st-me{color:var(--ok);font-weight:600}
+.cmeta2 .st-busy{color:var(--sky);font-weight:500}
+@keyframes pulseWait{50%{box-shadow:0 0 0 3px rgba(245,158,11,.18)}}
+.claim-bar{display:flex;gap:10px;align-items:center;padding:10px 16px;border-top:1px solid var(--line-2);background:var(--warn-50);color:#92400e;font-size:13px}
+.claim-bar span{flex:1}
+.claim-bar.busy{background:var(--primary-50);color:var(--primary-600)}
+:root[data-theme="dark"] .claim-bar{color:#fcd34d} :root[data-theme="dark"] .claim-bar.busy{color:#c7c6ff}
+:root[data-theme="dark"] .cmeta2 .st-wait{color:#fbbf24}
+@media (prefers-reduced-motion:reduce){.cmeta2 .st-wait{animation:none}}
