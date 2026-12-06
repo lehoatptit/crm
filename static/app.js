@@ -20,6 +20,7 @@ function ago(v) {
 
 /* ------------------------------------------------------------ icons */
 const IC = {
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
   logo: '<path d="M4 17l5-5 4 4 7-8" stroke-width="2.6"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
@@ -144,6 +145,31 @@ $("#loginForm").addEventListener("submit", async (e) => {
   } catch (err) { $("#loginErr").textContent = err.message; }
 });
 $("#logout").onclick = logout;
+/* ------------------------------------------------------------ bố cục co giãn: menu thu gọn / ngăn kéo trên điện thoại
+   > 1180px: menu đầy đủ (bấm ‹ để thu gọn, ghi nhớ) · 901–1180px (laptop nhỏ, zoom 125–150%): tự thu gọn thành cột biểu tượng
+   ≤ 900px (điện thoại, máy tính bảng, zoom lớn): menu thành ngăn kéo mở bằng nút ☰ */
+const SIDE_KEY = "sf_side";
+function layout() {
+  let pref = ""; try { pref = localStorage.getItem(SIDE_KEY) || ""; } catch {}
+  const w = innerWidth, root = document.documentElement;
+  const mini = w > 900 && (pref === "mini" || (pref !== "full" && w <= 1180));
+  root.classList.toggle("side-mini", mini);
+  if (w > 900) root.classList.remove("nav-open");
+  const b = $("#sideCollapse"); if (b) b.title = mini ? "Mở rộng menu" : "Thu gọn menu";
+}
+$$("#nav a").forEach((a) => (a.title = a.textContent.trim()));
+$("#sideCollapse").onclick = () => {
+  const mini = document.documentElement.classList.contains("side-mini");
+  try { localStorage.setItem(SIDE_KEY, mini ? "full" : "mini"); } catch {}
+  layout();
+};
+const closeNav = () => document.documentElement.classList.remove("nav-open");
+$("#navToggle").onclick = () => document.documentElement.classList.toggle("nav-open");
+$("#navBackdrop").onclick = closeNav;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeNav(); });
+$("#nav").addEventListener("click", (e) => { if (e.target.closest("a")) closeNav(); });
+addEventListener("resize", () => { clearTimeout(layout.t); layout.t = setTimeout(layout, 80); });
+layout();
 $("#brandHome").addEventListener("click", (e) => { if (location.hash === "#/home") { e.preventDefault(); route(); } }); // đang ở Bảng điều khiển: tải lại
 function logout() {
   const tok = S.token;
@@ -278,6 +304,8 @@ function route() {
   $("#crumb").textContent = title;
   const view = $("#view");
   view.style.padding = r === "inbox" || r === "internal" ? "0" : "";
+  view.classList.toggle("full", r === "inbox" || r === "internal");
+  closeNav();
   view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
   fn(new URLSearchParams(qs || ""));
 }
@@ -896,7 +924,7 @@ function viewSettings() {
   const pref = themePref();
   const tOpt = (k, label, ic) => `<button type="button" data-theme-opt="${k}" class="${pref === k ? "on" : ""}"><span class="pv ${k}"><i></i><b></b></span><span style="display:flex;gap:6px;align-items:center">${icon(ic, "sm")}${label}</span></button>`;
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Cài đặt</h1><p>Tài khoản, giao diện và tích hợp</p></div></div>
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
     <div class="card"><div class="card-h"><h2>Giao diện</h2><span class="sub">Lưu trên trình duyệt này</span></div><div class="card-b" style="display:grid;gap:12px">
       <div class="theme-pick">${tOpt("light", "Sáng", "sun")}${tOpt("dark", "Tối", "moon")}${tOpt("auto", "Theo hệ thống", "monitor")}</div>
       <small class="muted">“Theo hệ thống” tự đổi sáng / tối theo cài đặt của máy tính hoặc điện thoại. Có thể đổi nhanh bằng nút ${icon("moon", "sm")} trên thanh trên cùng.</small></div></div>

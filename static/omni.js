@@ -161,7 +161,7 @@ async function viewInbox(params) {
       <div class="ib-chat" id="chat"></div>
       <div class="ib-info" id="cinfo"></div>
     </div>`;
-  const fit = () => { const box = $(".inbox"); if (box && innerWidth > 900) box.style.height = Math.max(520, innerHeight - box.getBoundingClientRect().top - ($("#view").scrollTop || 0) - (window.scrollY || 0)) + "px"; };
+  const fit = () => { const box = $(".inbox"); if (box) box.style.height = Math.max(innerWidth > 900 ? 520 : 380, innerHeight - box.getBoundingClientRect().top - ($("#view").scrollTop || 0) - (window.scrollY || 0)) + "px"; };
   fit(); window.onresize = fit; if (window.ResizeObserver) new ResizeObserver(fit).observe($(".ib-bar"));
   let convs = [], lastMsgId = 0, chatData = null;
   const counts = async () => {
@@ -211,6 +211,7 @@ async function viewInbox(params) {
     whatsapp: "WhatsApp chỉ cho trả lời tự do trong 24 giờ kể từ tin nhắn cuối của khách.", email: "Trả lời sẽ gửi email nối tiếp chủ đề.", sms: "Mỗi tin SMS tối đa ~160 ký tự không dấu (70 ký tự có dấu).",
     web: "Khách nhận tin ngay trên khung chat của website.", app: "Khách nhận tin trong ứng dụng." };
   async function openConv() {
+    $(".inbox")?.classList.toggle("chat-open", !!st.active); // điện thoại: danh sách ↔ khung chat
     if (!st.active) {
       $("#chat").innerHTML = `<div class="empty" style="margin:auto"><div class="ic">${icon("inbox", "lg")}</div>Chọn một tương tác để bắt đầu</div>`;
       $("#cinfo").innerHTML = ""; return;
@@ -225,7 +226,7 @@ async function viewInbox(params) {
       : !c.owner_id ? "Khách đang chờ tiếp nhận. Bấm «Nhận xử lý» để trả lời — các nhân viên khác sẽ thấy bạn đang xử lý."
       : c.owner_id !== S.me.id ? `${c.owner_name} đang xử lý tương tác này. Bạn chỉ có thể xem và ghi chú nội bộ.` : "";
     const canClaim = claimMode ? (!c.owner_id || c.status !== "open" || (lead && c.owner_id !== S.me.id)) : !c.owner_id && c.status === "open";
-    $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.session_code ? ` · <span class="sess-code" title="Mã phiên — dùng để tra log: saleflow-logs -s ${c.session_code}">Phiên ${c.session_code}</span>` : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
+    $("#chat").innerHTML = `<div class="head"><button class="icon-btn ib-back" id="ibBack" type="button" title="Về danh sách" aria-label="Về danh sách">${icon("left")}</button>${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.session_code ? ` · <span class="sess-code" title="Mã phiên — dùng để tra log: saleflow-logs -s ${c.session_code}">Phiên ${c.session_code}</span>` : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
         ${slaChip(c)}
         ${canClaim ? `<button class="btn sm primary" id="claim">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}
         ${c.status === "open" ? (!claimMode || c.owner_id === S.me.id || lead ? `<button class="btn sm" id="closeC" title="Đóng case: ghi phiếu hỗ trợ và gửi khảo sát hài lòng">${icon("check", "sm")}Đóng case</button>` : "")
@@ -329,6 +330,7 @@ async function viewInbox(params) {
       } catch (err) { toast(err.message, true); }
       openConv(); loadList();
     });
+    $("#ibBack")?.addEventListener("click", () => { st.active = null; chatData = null; openConv(); drawList(); });
     $("#claim")?.addEventListener("click", doClaim); $("#claim2")?.addEventListener("click", doClaim);
     $("#noteOpen")?.addEventListener("click", () => { st.noteFor = c.id; st.mode = "note"; openConv(); });
     $("#closeC")?.addEventListener("click", () => closeCaseModal(c, () => { openConv(); loadList(); }));
@@ -981,7 +983,7 @@ async function viewReports(params) {
       <div class="card table-card"><div class="card-h"><h2>Hiệu suất theo nhân viên</h2><small class="muted">Bấm một dòng để lọc case của nhân viên đó</small></div><div class="table-wrap"><table class="tbl rp-tbl"><thead><tr><th>Nhân viên</th><th>Case</th><th>Đã đóng</th><th>Giải quyết</th><th>Chờ nhận TB</th><th>Phản hồi đầu TB</th><th>Đạt SLA</th><th>Xử lý TB</th><th>Tin gửi</th><th>Chuyển</th><th>Không phản hồi</th><th>CSAT TB</th><th>Hài lòng</th><th>Khảo sát</th></tr></thead>
         <tbody>${d.by_agent.map(agentRow).join("") || '<tr><td colspan="14" class="empty">Không có dữ liệu</td></tr>'}</tbody></table></div></div>
       <div class="rp-3">
-        <div class="card"><div class="card-h"><h2>Theo kênh</h2></div><div class="card-b" style="padding-top:0"><table class="tbl rp-tbl"><thead><tr><th>Kênh</th><th>Case</th><th>Phản hồi đầu</th><th>Giải quyết</th><th>CSAT</th></tr></thead><tbody>
+        <div class="card"><div class="card-h"><h2>Theo kênh</h2></div><div class="card-b tbl-wrap" style="padding-top:0"><table class="tbl rp-tbl"><thead><tr><th>Kênh</th><th>Case</th><th>Phản hồi đầu</th><th>Giải quyết</th><th>CSAT</th></tr></thead><tbody>
           ${d.by_channel.map((x) => `<tr><td>${chBadge(x.channel)} ${esc(x.label)}</td><td>${x.cases}</td><td>${dsec(x.avg_first_response_sec)}</td><td>${pct(x.resolution_rate)}</td><td>${x.csat_avg != null ? String(x.csat_avg).replace(".", ",") + " ★" : "—"}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Không có dữ liệu</td></tr>'}</tbody></table></div></div>
         <div class="card"><div class="card-h"><h2>Case theo giờ trong ngày</h2></div><div class="card-b"><div class="hbars">${d.by_hour.map((n, h) => `<div title="${h}:00–${h}:59 · ${n} case"><i style="height:${Math.round((n / maxH) * 100)}%"></i><small>${h % 3 === 0 ? h : ""}</small></div>`).join("")}</div></div></div>
         <div class="card"><div class="card-h"><h2>Phân bố điểm hài lòng</h2></div><div class="card-b csat-dist">${[5, 4, 3, 2, 1].map((i) => `<div><span>${i} ★</span><i><b class="s${i}" style="width:${Math.round((dist[i] / maxD) * 100)}%"></b></i><em>${dist[i]}</em></div>`).join("")}</div></div>

@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>OMINI-CRM</title>
 <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
 <meta name="theme-color" content="#4f46e5">
@@ -25,6 +25,7 @@
   </div>
   <div class="login-form">
     <form id="loginForm" class="login-card">
+      <div class="brand login-brand"><img class="brand-mark" src="/brand/logo.svg" alt=""><span class="brand-txt"><b>OMINI<i>-CRM</i></b><small>Omnichannel Platform</small></span></div>
       <div>
         <h1>Đăng nhập</h1>
         <p class="muted" style="margin:6px 0 0">Chào mừng trở lại! Nhập thông tin tài khoản.</p>
@@ -39,6 +40,7 @@
 
 <div id="shell" class="shell hidden">
   <aside class="side">
+    <button class="side-collapse" id="sideCollapse" type="button" title="Thu gọn menu" aria-label="Thu gọn / mở rộng menu"><span data-icon="left"></span></button>
     <a class="brand" href="#/home" id="brandHome" title="Về Bảng điều khiển"><img class="brand-mark" src="/brand/logo.svg" alt=""><span class="brand-txt"><b>OMINI<i>-CRM</i></b><small>Omnichannel Platform</small></span></a>
     <nav id="nav">
       <a href="#/home" data-r="home" class="nav-home"><span data-icon="home"></span>Bảng điều khiển</a>
@@ -68,8 +70,10 @@
       <button class="icon-btn" id="logout" title="Đăng xuất"><span data-icon="logout"></span></button>
     </div>
   </aside>
+  <div class="nav-backdrop" id="navBackdrop"></div>
   <div class="content">
     <header class="topbar">
+      <button class="icon-btn nav-toggle" id="navToggle" type="button" aria-label="Mở menu"><span data-icon="menu"></span></button>
       <div class="crumb" id="crumb"></div>
       <div class="gsearch">
         <span data-icon="search"></span>
