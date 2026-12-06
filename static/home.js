@@ -5,7 +5,7 @@ const hmSec = (s) => {
   if (s == null) return "—";
   s = Math.max(0, Math.round(s));
   if (s < 60) return s + "s";
-  if (s < 3600) return Math.floor(s / 60) + "p" + (s % 60 ? " " + String(s % 60).padStart(2, "0") + "s" : "");
+  if (s < 3600) return Math.floor(s / 60) + "p " + String(s % 60).padStart(2, "0") + "s";
   return Math.floor(s / 3600) + "g " + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + "p";
 };
 const hmPct = (v) => (v == null ? "—" : (Math.round(v * 10) / 10).toString().replace(".", ",") + "%");
@@ -88,11 +88,23 @@ function hmRing(val, max, label, sub) {
     <div><b>${val}<small>/${max || "∞"}</small></b><span>${label}</span></div>${sub ? `<em>${sub}</em>` : ""}</div>`;
 }
 
+/* hạn SLA phản hồi: còn bao lâu / đã quá bao lâu — đếm từng giây cùng với đồng hồ chờ */
+const hmSlaCls = (left) => (left < 0 ? "bad" : left < 180 ? "warn" : "ok");
+const hmSlaTxt = (left) => (left < 0 ? "Quá SLA " + hmSec(-left) : "Còn " + hmSec(left));
+function hmTick() {
+  const now = Date.now();
+  $$(".hm-wait[data-since]").forEach((el) => (el.textContent = hmSec((now - +el.dataset.since) / 1000)));
+  $$(".hm-sla[data-due]").forEach((el) => {
+    const left = Math.round((+el.dataset.due - now) / 1000);
+    el.textContent = hmSlaTxt(left);
+    el.className = "hm-sla " + hmSlaCls(left);
+  });
+}
 function hmConvRow(c, actionLabel) {
   const sla = c.sla_left_sec;
-  const tag = sla == null ? "" : sla < 0 ? `<span class="hm-sla bad">Quá SLA ${hmSec(-sla)}</span>` : sla < 180 ? `<span class="hm-sla warn">Còn ${hmSec(sla)}</span>` : `<span class="hm-sla ok">Còn ${hmSec(sla)}</span>`;
+  const tag = sla == null ? "" : `<span class="hm-sla ${hmSlaCls(sla)}" data-due="${Date.now() + sla * 1000}">${hmSlaTxt(sla)}</span>`;
   return `<a class="hm-conv" href="#/inbox?c=${c.id}">
-    ${avatar(c.name, null, "sm", c.channel)}
+    ${avatar(c.name, c.avatar, "sm", c.channel)}
     <div class="grow"><div class="hm-conv-t"><b>${esc(c.name)}</b>${c.vip ? '<span class="hm-vip">VIP</span>' : ""}${c.unread ? `<span class="hm-unread">${c.unread}</span>` : ""}</div>
       <div class="hm-conv-s">${esc(c.last_text || c.channel_label)}${c.owner_name ? ` · <span>${esc(c.owner_name)}</span>` : ""}</div></div>
     <div class="hm-conv-r">${c.wait_sec != null ? `<span class="hm-wait" data-since="${Date.now() - c.wait_sec * 1000}">${hmSec(c.wait_sec)}</span>` : '<span class="muted" style="font-size:12px">Đã trả lời</span>'}${tag}</div>
@@ -256,7 +268,7 @@ async function viewHome(params) {
     S.timers.push(setInterval(() => {
       if (!$(".hm")) return;
       const c = $("#hmClock"); if (c) c.textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-      $$(".hm-wait[data-since]").forEach((el) => (el.textContent = hmSec((Date.now() - +el.dataset.since) / 1000)));
+      hmTick();
     }, 1000), setInterval(viewHome, 30000));
   }
 }

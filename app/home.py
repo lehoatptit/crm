@@ -27,7 +27,7 @@ def _local_midnight(now: datetime, days_back: int = 0) -> datetime:
 
 
 def _conv(c: Conversation, now: datetime, names: dict) -> dict:
-    return {"id": c.id, "name": c.name or "Khách", "channel": c.channel, "channel_label": CHANNEL_LABEL.get(c.channel, c.channel),
+    return {"id": c.id, "name": c.name or "Khách", "avatar": c.avatar, "channel": c.channel, "channel_label": CHANNEL_LABEL.get(c.channel, c.channel),
             "last_text": c.last_text, "unread": c.unread or 0, "vip": bool(c.vip), "priority": c.priority or 1,
             "owner_name": names.get(c.owner_id),
             "wait_sec": int((now - c.waiting_since).total_seconds()) if c.waiting_since else None,
