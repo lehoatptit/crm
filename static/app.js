@@ -144,6 +144,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   } catch (err) { $("#loginErr").textContent = err.message; }
 });
 $("#logout").onclick = logout;
+$("#brandHome").addEventListener("click", (e) => { if (location.hash === "#/home") { e.preventDefault(); route(); } }); // đang ở Bảng điều khiển: tải lại
 function logout() {
   S.token = null; localStorage.removeItem("token");
   clearTimers(); clearInterval(S.unreadTimer); clearInterval(S.hbTimer);
