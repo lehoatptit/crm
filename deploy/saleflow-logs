@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""saleflow-logs — tra cứu nhật ký phiên hội thoại / nhân viên của SaleFlow CRM ngay trên máy chủ.
+
+Ví dụ:
+  saleflow-logs -s C12-S3 --summary     # toàn bộ diễn biến + tóm tắt một phiên hội thoại
+  saleflow-logs -c 12                   # mọi phiên của hội thoại số 12
+  saleflow-logs -a sale01@congty.vn --date 2026-12-07
+  saleflow-logs --errors --days 1       # lỗi gửi tin, nhận trùng, chặn gửi... trong 24 giờ
+  saleflow-logs -e msg.out -f           # theo dõi trực tiếp tin nhân viên gửi đi
+  saleflow-logs --agents -a sale01@congty.vn   # lịch sử Sẵn sàng / Bận (lý do) / Ngoại tuyến, đăng nhập
+  saleflow-logs --app --days 1          # lỗi ứng dụng (webhook, kênh, CSDL)
+"""
+import argparse
+import glob
+import gzip
+import json
+import os
+import shlex
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+
+def log_dir() -> str:
+    if os.getenv("LOG_DIR"):
+        return os.environ["LOG_DIR"]
+    try:
+        with open("/opt/saleflow-crm/.env", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("LOG_DIR=") and line.strip() != "LOG_DIR=":
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    for d in ("/var/log/saleflow-crm", "/opt/saleflow-crm/data/logs", "data/logs"):
+        if os.path.isdir(d):
+            return d
+    return "/var/log/saleflow-crm"
+
+
+def files(base: str):
+    """Rotated files first (oldest → newest), then the live file."""
+    rotated = [p for p in glob.glob(base + "?*") if p != base]
+    def age(p):
+        return os.path.getmtime(p)
+    return sorted(rotated, key=age) + ([base] if os.path.exists(base) else [])
+
+
+def read(path):
+    op = gzip.open if path.endswith(".gz") else open
+    with op(path, "rt", encoding="utf-8", errors="replace") as f:
+        yield from f
+
+
+def parse(line: str):
+    line = line.rstrip("\n")
+    try:
+        ts, level, rest = line.split(" ", 2)
+    except ValueError:
+        return None
+    d = {"ts": ts, "level": level}
+    try:
+        for tok in shlex.split(rest.strip(), posix=True):
+            k, _, v = tok.partition("=")
+            d[k] = v
+    except ValueError:
+        d["raw"] = rest
+    return d
+
+
+AGENT_KEYS = ("agent", "from_agent", "to_agent", "handled_by", "email")
+
+
+def match(d, a) -> bool:
+    if a.session and d.get("session") != a.session:
+        return False
+    if a.conv and d.get("conv") != str(a.conv):
+        return False
+    if a.agent and not any(a.agent.lower() in (d.get(k) or "").lower() for k in AGENT_KEYS):
+        return False
+    if a.event and not d.get("event", "").startswith(a.event):
+        return False
+    if a.errors and d["level"] not in ("WARNING", "ERROR", "CRITICAL"):
+        return False
+    if a.date and not d["ts"].startswith(a.date):
+        return False
+    if a.since and d["ts"][:19] < a.since:
+        return False
+    if a.grep and a.grep.lower() not in json.dumps(d, ensure_ascii=False).lower():
+        return False
+    return True
+
+
+COLORS = {"INFO": "\033[0m", "WARNING": "\033[33m", "ERROR": "\033[31m", "CRITICAL": "\033[31m"}
+FRONT = ("event", "session", "conv", "agent", "channel", "customer")
+
+
+def show(d, a):
+    if a.json:
+        print(json.dumps(d, ensure_ascii=False))
+        return
+    color = sys.stdout.isatty() and not a.no_color
+    head = f"{d['ts'][:19].replace('T', ' ')} {d['level'][:4]:<4} {d.get('event', ''):<20}"
+    rest = " ".join(f"{k}={shlex.quote(v) if ' ' in v else v}" for k, v in d.items()
+                    if k not in ("ts", "level", "event", "pid") and v != "")
+    if d.get("raw"):
+        rest = d["raw"]
+    line = f"{head} {rest}"
+    print(f"{COLORS.get(d['level'], '')}{line}\033[0m" if color else line)
+
+
+def summary(rows):
+    if not rows:
+        return
+    first, last = rows[0], rows[-1]
+    ev = lambda name: [r for r in rows if r.get("event") == name]
+    print("\n=== Tóm tắt phiên", first.get("session"), "===")
+    print("Khách       :", first.get("customer"), f"({first.get('channel')}, id kênh {first.get('ext')})")
+    print("Hội thoại   :", first.get("conv"))
+    o = ev("session.open")
+    print("Mở lúc      :", o[0]["ts"] if o else first["ts"], "| lý do:", o[0].get("reason") if o else "?")
+    for r in ev("conv.claim") + ev("conv.assign") + ev("conv.transfer") + ev("conv.requeue"):
+        print(f"{r['event']:<12}:", r["ts"], r.get("agent") or "", r.get("to_agent") or "", r.get("reason") or r.get("note") or "")
+    ins, outs = ev("msg.in"), ev("msg.out")
+    fails = [r for r in outs if r.get("status") == "failed"]
+    print(f"Tin khách   : {len(ins)} | Tin nhân viên: {len(outs)} (lỗi {len(fails)}) | Bị chặn: {len(ev('msg.blocked'))}")
+    for r in fails:
+        print("  ! gửi lỗi :", r["ts"], r.get("agent"), r.get("error"))
+    c = ev("session.close")
+    if c:
+        r = c[-1]
+        print("Đóng lúc    :", r["ts"], "| bởi:", r.get("agent") or "hệ thống", "| lý do:", r.get("reason"))
+        print("Phụ trách   :", r.get("handled_by"), "| thời lượng:", r.get("duration_sec"), "giây",
+              "| chờ nhận:", r.get("wait_to_claim_sec"), "giây | phản hồi đầu:", r.get("first_response_sec"), "giây")
+    else:
+        print("Trạng thái  : đang mở (chưa đóng) — sự kiện cuối", last["ts"], last.get("event"))
+
+
+def main():
+    p = argparse.ArgumentParser(description="Tra cứu log SaleFlow CRM", formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog=__doc__.split("Ví dụ:", 1)[1] if "Ví dụ:" in __doc__ else "")
+    p.add_argument("-s", "--session", help="mã phiên, vd C12-S3 (hiện trong CRM)")
+    p.add_argument("-c", "--conv", type=int, help="số hội thoại")
+    p.add_argument("-a", "--agent", help="email (hoặc một phần email) nhân viên")
+    p.add_argument("-e", "--event", help="loại sự kiện / tiền tố: msg.in, msg.out, conv., session., agent.status...")
+    p.add_argument("-g", "--grep", help="chứa chuỗi bất kỳ (tên khách, số điện thoại, nội dung...)")
+    p.add_argument("--errors", action="store_true", help="chỉ cảnh báo & lỗi")
+    p.add_argument("--date", help="ngày YYYY-MM-DD (giờ Việt Nam)")
+    p.add_argument("--days", type=float, help="trong N ngày gần nhất")
+    p.add_argument("--agents", action="store_true", help="đọc agents.log (trạng thái, đăng nhập)")
+    p.add_argument("--app", action="store_true", help="đọc app.log (lỗi ứng dụng)")
+    p.add_argument("-f", "--follow", action="store_true", help="theo dõi trực tiếp (như tail -f)")
+    p.add_argument("-n", "--lines", type=int, default=0, help="chỉ in N dòng cuối")
+    p.add_argument("--summary", action="store_true", help="in tóm tắt phiên (dùng với -s)")
+    p.add_argument("--json", action="store_true", help="xuất JSON mỗi dòng")
+    p.add_argument("--no-color", action="store_true")
+    a = p.parse_args()
+    now_vn = datetime.now(timezone(timedelta(hours=7)))  # log timestamps are Vietnam time
+    a.since = (now_vn - timedelta(days=a.days)).strftime("%Y-%m-%dT%H:%M:%S") if a.days else None
+    name = "agents.log" if a.agents else "app.log" if a.app else "conversations.log"
+    base = os.path.join(log_dir(), name)
+    paths = files(base)
+    if not paths:
+        sys.exit(f"Không thấy file log {base} (đặt LOG_DIR nếu bạn đổi thư mục log)")
+    rows = []
+    for path in paths:
+        for line in read(path):
+            d = parse(line)
+            if d and match(d, a):
+                rows.append(d)
+    if a.lines:
+        rows = rows[-a.lines:]
+    for d in rows:
+        show(d, a)
+    if a.summary:
+        summary(rows)
+    if not rows and not a.follow:
+        print("(không có dòng nào khớp)", file=sys.stderr)
+    if a.follow:
+        with open(base, encoding="utf-8", errors="replace") as f:
+            f.seek(0, 2)
+            ino = os.fstat(f.fileno()).st_ino
+            while True:
+                line = f.readline()
+                if line:
+                    d = parse(line)
+                    if d and match(d, a):
+                        show(d, a)
+                        sys.stdout.flush()
+                    continue
+                time.sleep(0.5)
+                try:
+                    if os.stat(base).st_ino != ino:  # rotated by logrotate
+                        f.close()
+                        f = open(base, encoding="utf-8", errors="replace")
+                        ino = os.fstat(f.fileno()).st_ino
+                except FileNotFoundError:
+                    pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass

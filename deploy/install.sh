@@ -33,6 +33,14 @@ python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -r "$APP_DIR/requirements.txt" -q
 chown -R crm:crm "$APP_DIR"
 
+# Nhật ký phiên hội thoại / nhân viên / lỗi ứng dụng (xem: saleflow-logs --help)
+mkdir -p /var/log/saleflow-crm
+chown crm:crm /var/log/saleflow-crm
+chmod 750 /var/log/saleflow-crm
+cp "$APP_DIR/deploy/logrotate.conf" /etc/logrotate.d/saleflow-crm
+cp "$APP_DIR/deploy/saleflow-logs" /usr/local/bin/saleflow-logs
+chmod +x /usr/local/bin/saleflow-logs
+
 cp "$APP_DIR/deploy/saleflow-crm.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now saleflow-crm
@@ -55,3 +63,4 @@ echo "0 2 * * * root /usr/local/bin/saleflow-backup" > /etc/cron.d/saleflow-back
 
 echo "Hoàn tất. Truy cập: http://${DOMAIN/_/<IP-server>}"
 echo "Bật HTTPS: sudo certbot --nginx -d $DOMAIN"
+echo "Xem log phiên hội thoại: saleflow-logs --help   (thư mục /var/log/saleflow-crm)"

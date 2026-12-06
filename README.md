@@ -19,7 +19,9 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
   - Phân bổ theo kỹ năng, theo nhóm, ưu tiên nhân viên đã hỗ trợ trước đó, ưu tiên khách VIP, theo mức ưu tiên, ưu tiên tương tác sắp quá hạn SLA.
   - Hàng đợi có thứ tự, giới hạn số tương tác đồng thời mỗi nhân viên, chuyển sang nhóm dự phòng khi quá tải, tự phân bổ lại khi nhân viên chậm trả lời hoặc ngoại tuyến.
   - Giờ làm việc (giữ hàng đợi + tin trả lời tự động ngoài giờ), quy tắc phân bổ theo kênh / từ khóa / khách VIP, phân công thủ công, màn hình giám sát trực tiếp.
-  - Trạng thái nhân viên: Sẵn sàng / Tạm vắng / Ngoại tuyến (tự ngoại tuyến khi đóng CRM).
+  - Trạng thái nhân viên: Sẵn sàng / **Bận + lý do** (nghỉ trưa, đang họp, đào tạo...) / Ngoại tuyến (tự ngoại tuyến khi đóng CRM).
+- **Giám sát nhân viên** (quản lý / trưởng nhóm): ai đang sẵn sàng, ai bận và vì sao, bận bao lâu, đang xử lý khách nào, số phiên & tin đã gửi hôm nay, thời gian phản hồi đầu, dòng thời gian trạng thái; đặt trạng thái hộ nhân viên.
+- **Phiên hội thoại & nhật ký hệ thống**: mỗi lần khách nhắn mới / nhắn lại là một phiên có mã (vd `C12-S3`) hiện trong CRM; mọi sự kiện (nhận, chuyển, tin vào/ra, lỗi gửi, đóng) ghi ra file log trên máy chủ, tra bằng lệnh `saleflow-logs`.
 - **Chat nội bộ**: kênh chung, kênh nhóm, nhắn riêng giữa nhân viên.
 - **Bình luận Facebook**: bài đăng của Page tự hiện trong CRM; bình luận mới tự giao cho nhân viên đang sẵn sàng, hoặc quản lý/trưởng nhóm phân bổ theo bài / từng bình luận / chia đều; trả lời công khai, nhắn riêng qua Messenger, ẩn, tạo khách tiềm năng.
 - **Trợ lý AI** (Claude): tóm tắt khách hàng/cơ hội, soạn email, hỏi đáp về số liệu kinh doanh.
@@ -81,6 +83,21 @@ curl -X POST https://crm.congty.vn/api/public/leads \
   -d '{"name":"Nguyễn Văn A","phone":"0900000000","need":"Cần tư vấn","source":"Website"}'
 ```
 Gọi API này từ backend của website, đừng để lộ key trong JavaScript phía trình duyệt.
+
+## Nhật ký (log) trên máy chủ
+Thư mục `/var/log/saleflow-crm` (đổi bằng `LOG_DIR` trong `.env`), xoay vòng hằng ngày, giữ 90 ngày:
+- `conversations.log` — phiên hội thoại: `session.open`, `conv.claim`, `conv.transfer`, `msg.in`, `msg.out`, `msg.blocked`, `session.close`...
+- `agents.log` — đăng nhập / đăng xuất, đổi trạng thái Sẵn sàng / Bận (lý do) / Ngoại tuyến.
+- `app.log` — cảnh báo & lỗi ứng dụng.
+
+```bash
+saleflow-logs -s C12-S3 --summary        # toàn bộ diễn biến + tóm tắt một phiên
+saleflow-logs -a sale01@congty.vn --date 2026-12-07
+saleflow-logs --errors --days 1          # lỗi gửi tin, bị chặn... 24 giờ qua
+saleflow-logs --agents -a sale01         # lịch sử trạng thái nhân viên
+saleflow-logs -f                         # theo dõi trực tiếp
+```
+`LOG_MESSAGE_TEXT=short|full|off` quyết định có ghi nội dung tin nhắn vào log (mặc định 200 ký tự đầu).
 
 ## Chạy khi phát triển
 ```bash

@@ -112,13 +112,29 @@ Menu **Điều phối tương tác** (Quản trị / Quản lý / Trưởng nhó
 4. **Quy tắc phân bổ**: vd tin nhắn chứa “bảo hành, hỏng” → nhóm Kỹ thuật, ưu tiên Cao.
 5. **Giám sát**: xem nhân viên đang sẵn sàng, tải từng người, hàng đợi, tương tác quá hạn SLA; giao thủ công.
 
-Nhân viên chỉ nhận tương tác tự động khi trạng thái (góc trên bên phải) là **Sẵn sàng**. Mở CRM là tự Sẵn sàng; đóng CRM quá 3 phút sẽ tự Ngoại tuyến.
+Nhân viên chỉ nhận tương tác tự động khi trạng thái (góc trên bên phải) là **Sẵn sàng**. Mở CRM là tự Sẵn sàng; đóng CRM quá 3 phút sẽ tự Ngoại tuyến. Khi chọn **Bận** phải chọn lý do (nghỉ trưa, đang họp, đào tạo... hoặc tự nhập); lúc bận sẽ không bị chuông báo khách mới.
+
+## 10e. Giám sát nhân viên & phiên hội thoại
+Menu **Giám sát nhân viên** (Quản trị / Quản lý / Trưởng nhóm):
+- **Trạng thái nhân viên**: số người Sẵn sàng / Bận / Ngoại tuyến, khách đang chờ tiếp nhận; từng nhân viên: trạng thái, lý do bận, bao lâu, đang xử lý khách nào, số phiên và tin gửi hôm nay, phản hồi đầu trung bình, thời gian sẵn sàng / bận trong ngày. Nút đồng hồ xem dòng thời gian trạng thái; **Đặt trạng thái** để đổi hộ (vd nhân viên quên chuyển Ngoại tuyến). Tự cập nhật mỗi 10 giây.
+- **Nhật ký phiên hội thoại**: lọc theo nhân viên, kênh, ngày, tìm theo mã phiên / tên khách.
+
+Mỗi lần khách nhắn mới (hoặc nhắn lại sau khi đã đóng) tạo một **phiên** có mã dạng `C12-S3` (hội thoại 12, phiên thứ 3), hiện ở đầu khung chat. Khi khách phàn nàn, lấy mã phiên rồi tra trên máy chủ:
+```bash
+saleflow-logs -s C12-S3 --summary
+```
+Log nằm ở `/var/log/saleflow-crm/` (`conversations.log`, `agents.log`, `app.log`), xoay vòng hằng ngày, giữ 90 ngày (bản cũ nén `.gz`, `saleflow-logs` vẫn đọc được). Hội thoại cũ có từ trước khi cập nhật sẽ có mã phiên từ lần nhắn tiếp theo.
 
 ## 11. Vận hành hằng ngày
 | Việc | Lệnh |
 |---|---|
 | Xem trạng thái | `systemctl status saleflow-crm` |
 | Xem log trực tiếp | `journalctl -u saleflow-crm -f` |
+| Tra một phiên hội thoại | `saleflow-logs -s C12-S3 --summary` |
+| Log một nhân viên trong ngày | `saleflow-logs -a email@congty.vn --date 2026-12-07` |
+| Lỗi gửi tin 24 giờ qua | `saleflow-logs --errors --days 1` |
+| Lịch sử trạng thái nhân viên | `saleflow-logs --agents -a email@congty.vn` |
+| Theo dõi tin nhắn trực tiếp | `saleflow-logs -f` (thêm `-e msg.out` để chỉ xem tin nhân viên gửi) |
 | Khởi động lại | `systemctl restart saleflow-crm` |
 | Sao lưu ngay | `saleflow-backup` (bản sao lưu ở `/var/backups/saleflow-crm`, giữ 14 bản) |
 | Khôi phục SQLite | `systemctl stop saleflow-crm && gunzip -c /var/backups/saleflow-crm/crm-XXXX.db.gz > /opt/saleflow-crm/data/crm.db && chown crm:crm /opt/saleflow-crm/data/crm.db && systemctl start saleflow-crm` |
@@ -134,6 +150,8 @@ Nên tải định kỳ thư mục `/var/backups/saleflow-crm` về máy khác �
 - **Email không về CRM**: kiểm tra đã bật kênh Email, đúng máy chủ/cổng IMAP, dùng mật khẩu ứng dụng; xem `journalctl -u saleflow-crm -f`.
 - **Bài viết/bình luận không tự hiện**: kiểm tra đã bật trường `feed` và chạy lệnh `subscribed_apps` ở mục 10b; bấm *Đồng bộ từ Facebook* — nếu báo thiếu quyền thì tạo lại Page Access Token với đủ quyền.
 - **Gửi tin Messenger lỗi 24 giờ**: khách nhắn quá 24 giờ trước, chờ khách nhắn lại.
+- **Giao diện không đổi sau khi cập nhật**: từ bản này CRM tự nạp lại JS/CSS mới; nếu vẫn thấy giao diện cũ, bấm Ctrl+F5 một lần.
+- **Khách báo không được trả lời / nhân viên báo gửi lỗi**: lấy mã phiên ở đầu khung chat → `saleflow-logs -s <mã> --summary` để xem ai nhận lúc nào, tin nào gửi lỗi và lý do.
 - **Quên mật khẩu admin**:
   ```bash
   cd /opt/saleflow-crm && sudo -u crm .venv/bin/python -c "from app.db import *; from app.auth import hash_password; s=SessionLocal(); u=s.query(User).filter_by(role='admin').first(); u.password_hash=hash_password('MatKhauMoi123'); s.commit(); print(u.email)"

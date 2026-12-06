@@ -40,7 +40,9 @@ class User(Base):
     team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"))
     skills: Mapped[str | None] = mapped_column(String(400))  # comma separated, e.g. "zalo,bao-hanh,tieng-anh"
     max_chats: Mapped[int] = mapped_column(Integer, default=5)  # concurrent open conversations
-    presence: Mapped[str] = mapped_column(String(10), default="offline")  # online | away | offline
+    presence: Mapped[str] = mapped_column(String(10), default="offline")  # online | busy | offline
+    presence_reason: Mapped[str | None] = mapped_column(String(120))  # why the agent is busy
+    presence_since: Mapped[datetime | None] = mapped_column(DateTime)  # when the current status started
     presence_at: Mapped[datetime | None] = mapped_column(DateTime)  # last heartbeat
     last_assigned_at: Mapped[datetime | None] = mapped_column(DateTime)
     last_reply_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -154,6 +156,7 @@ class Conversation(Base):
     after_hours_replied_at: Mapped[datetime | None] = mapped_column(DateTime)
     subject: Mapped[str | None] = mapped_column(String(300))  # email thread subject
     contact: Mapped[str | None] = mapped_column(String(300))  # phone / email captured from the customer
+    session_id: Mapped[int | None] = mapped_column(Integer, index=True)  # current ConversationSession
 
 
 class Message(Base):
@@ -168,6 +171,7 @@ class Message(Base):
     status: Mapped[str] = mapped_column(String(10), default="ok")  # ok | failed
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    session_id: Mapped[int | None] = mapped_column(Integer, index=True)
 
 
 class FbPost(Base):
@@ -258,6 +262,39 @@ class InternalRead(Base):
     last_id: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ConversationSession(Base):
+    """One support session: from the moment a conversation (re)opens until it is closed."""
+    __tablename__ = "conversation_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    seq: Mapped[int] = mapped_column(Integer, default=1)
+    code: Mapped[str] = mapped_column(String(40), index=True)  # e.g. C12-S3 — the id written in the log files
+    channel: Mapped[str] = mapped_column(String(20))
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    opened_by: Mapped[str] = mapped_column(String(20), default="customer")  # customer | agent
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    first_response_at: Mapped[datetime | None] = mapped_column(DateTime)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    closed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    close_reason: Mapped[str | None] = mapped_column(String(40))  # agent | auto_idle
+    msgs_in: Mapped[int] = mapped_column(Integer, default=0)
+    msgs_out: Mapped[int] = mapped_column(Integer, default=0)
+    transfers: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PresenceLog(Base):
+    """Agent status history (Sẵn sàng / Bận / Ngoại tuyến) for supervision."""
+    __tablename__ = "presence_logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str | None] = mapped_column(String(120))
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    source: Mapped[str | None] = mapped_column(String(20))  # user | timeout | supervisor | login
+
+
 def _migrate():
     """create_all() never alters existing tables: add any new column so upgrades keep old data."""
     insp = inspect(engine)
@@ -294,6 +331,8 @@ def _migrate():
 def init_db():
     Base.metadata.create_all(engine)
     _migrate()
+    with engine.begin() as conn:  # "away" (Tạm vắng) became "busy" (Bận)
+        conn.execute(text("UPDATE users SET presence = 'busy' WHERE presence = 'away'"))
 
 
 def get_db():

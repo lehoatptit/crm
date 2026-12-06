@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import (APIRouter, Depends, FastAPI, File, Header, HTTPException,
                      Request, UploadFile)
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, channels, fbposts, omni, routing
+from . import ai, channels, chatlog, fbposts, omni, routing, sessions
 from .auth import (create_token, current_user, hash_password, require_admin,
                    sees_all, verify_password)
 from .db import (Activity, Conversation, Customer, Deal, Lead, Message,
@@ -58,10 +58,14 @@ def check_access(obj, user: User):
 
 # ---------------------------------------------------------------- auth/users
 @api.post("/auth/login")
-def login(data: LoginIn, db: Session = Depends(get_db)):
+def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == data.email.lower().strip()))
     if not user or not user.active or not verify_password(data.password, user.password_hash):
+        chatlog.agent_log.warning(chatlog._line("agent.login_failed", {"email": data.email.lower().strip()[:200],
+                                                                         "ip": request.client.host if request.client else None}))
         raise HTTPException(401, "Sai email hoặc mật khẩu")
+    chatlog.agent_event("agent.login", user, ip=request.client.host if request.client else None,
+                        ua=(request.headers.get("user-agent") or "")[:120])
     return {"token": create_token(user), "user": to_dict(user)}
 
 
@@ -579,6 +583,13 @@ def get_conversation(cid: int, after: int = 0, user: User = Depends(current_user
         db.commit()
     d = conv_dict(c, names, team_names(db))
     d["messages"] = [msg_dict(m, names) for m in reversed(list(msgs))]
+    d["claim_mode"] = is_claim(db)
+    from .db import ConversationSession
+    ss = list(db.scalars(select(ConversationSession).where(ConversationSession.conversation_id == c.id)
+                         .order_by(ConversationSession.id.desc()).limit(30)))
+    d["sessions"] = [sessions.as_dict(x, names) for x in ss]
+    cur = next((x for x in ss if x.id == c.session_id), None)
+    d["session_code"] = cur.code if cur else None
     if c.lead_id and (l := db.get(Lead, c.lead_id)):
         d["lead"] = {"id": l.id, "name": l.name, "status": l.status, "score": l.score}
     if c.customer_id and (cu := db.get(Customer, c.customer_id)):
@@ -601,22 +612,35 @@ def get_conversation(cid: int, after: int = 0, user: User = Depends(current_user
 @api.post("/conversations/{cid}/messages")
 def send_message(cid: int, data: SendIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
+    blocked = None
     if is_claim(db):
         if c.owner_id is None:
-            raise HTTPException(409, "Hãy bấm «Nhận xử lý» trước khi trả lời khách")
-        if c.owner_id != user.id:
-            raise HTTPException(403, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} đang xử lý tương tác này")
+            blocked = (409, "Hãy bấm «Nhận xử lý» trước khi trả lời khách")
+        elif c.owner_id != user.id:
+            blocked = (403, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} đang xử lý tương tác này")
     elif c.owner_id and c.owner_id != user.id and not sees_all(user):
-        raise HTTPException(403, "Tương tác này đã giao cho nhân viên khác")
+        blocked = (403, "Tương tác này đã giao cho nhân viên khác")
+    if blocked:
+        chatlog.event("msg.blocked", conv=c, user=user, level=logging.WARNING, owner=c.owner_id, reason=blocked[1])
+        raise HTTPException(*blocked)
     m = Message(conversation_id=c.id, direction="out", text=data.text, sender_user_id=user.id)
+    t0 = time.monotonic()
     try:
         m.external_id = channels.send(db, c, data.text)
     except (channels.ChannelError, Exception) as e:  # network errors included
         m.status, m.error = "failed", str(e)[:500]
+    latency = int((time.monotonic() - t0) * 1000)
     db.add(m)
     if m.status != "failed":
         c.last_text, c.last_message_at = data.text[:300], datetime.utcnow()
         routing.on_agent_reply(db, c, user)
+        sess = sessions.on_message(db, c, "out", user)
+    else:
+        sess = sessions.current(db, c)
+    m.session_id = sess.id if sess else c.session_id
+    chatlog.event("msg.out", conv=c, sess=sess, user=user, source="crm", status=m.status or "ok", error=m.error,
+                  ext_msg=m.external_id, latency_ms=latency, len=len(data.text), text=chatlog.text_field(data.text),
+                  level=logging.ERROR if m.status == "failed" else logging.INFO)
     db.commit()
     return msg_dict(m, user_names(db))
 
@@ -625,8 +649,9 @@ def send_message(cid: int, data: SendIn, user: User = Depends(current_user), db:
 def add_note(cid: int, data: SendIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Internal note visible to agents only (never sent to the customer)."""
     c = get_conv(cid, user, db)
-    m = Message(conversation_id=c.id, direction="note", text=data.text, sender_user_id=user.id)
+    m = Message(conversation_id=c.id, direction="note", text=data.text, sender_user_id=user.id, session_id=c.session_id)
     db.add(m)
+    chatlog.event("note.add", conv=c, user=user, len=len(data.text), text=chatlog.text_field(data.text))
     db.commit()
     return msg_dict(m, user_names(db))
 
@@ -637,14 +662,19 @@ def claim(cid: int, user: User = Depends(current_user), db: Session = Depends(ge
     if c.owner_id == user.id and c.status == "open":
         return conv_dict(c, user_names(db), team_names(db))
     if c.owner_id and c.status == "open":
+        chatlog.event("conv.claim_conflict", conv=c, user=user, level=logging.WARNING, owner=c.owner_id)
         raise HTTPException(409, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} đã nhận xử lý tương tác này")
     if c.status == "closed":
         c.status = "open"
         if c.owner_id:
             c.last_owner_id, c.owner_id = c.owner_id, None
-    if not routing.assign(db, c, user, f"{user.name} đã nhận xử lý"):  # someone else was faster
+        sessions.open_new(db, c, "agent", "agent_claim_closed", user)
+    else:
+        sessions.ensure(db, c, "customer", "claim")
+    if not routing.assign(db, c, user, f"{user.name} đã nhận xử lý", how="claim"):  # someone else was faster
         db.rollback()
         c = db.get(Conversation, cid)
+        chatlog.event("conv.claim_conflict", conv=c, user=user, level=logging.WARNING, owner=c.owner_id, race=True)
         raise HTTPException(409, f"{user_names(db).get(c.owner_id, 'Nhân viên khác')} vừa nhận xử lý tương tác này")
     c.skip_agent_id = None
     if c.unread:
@@ -686,6 +716,7 @@ def update_conversation(cid: int, patch: dict, user: User = Depends(current_user
             routing.close(db, c, user)
         elif patch["status"] == "open" and c.status == "closed":
             c.status = "open"
+            sessions.open_new(db, c, "agent", "agent_reopen", user)
             routing.sys_note(db, c, f"{user.name} mở lại tương tác")
     if "name" in patch and patch["name"]:
         c.name = str(patch["name"])[:200]
@@ -864,6 +895,7 @@ async def http_error(_, exc: HTTPException):
 
 @app.on_event("startup")
 def startup():
+    chatlog.setup()
     # Several uvicorn workers start at once: tolerate another worker winning the race.
     for attempt in range(5):
         try:
@@ -887,4 +919,37 @@ def startup():
 
 
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
+
+
+def _asset_version() -> str:
+    """Changes whenever a front-end file changes, so browsers never run stale JS/CSS after an update."""
+    m = 0.0
+    for f in ("app.js", "omni.js", "style.css", "index.html"):
+        try:
+            m = max(m, os.path.getmtime(os.path.join(static_dir, f)))
+        except OSError:
+            pass
+    return str(int(m))
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
+def index_page():
+    v = _asset_version()
+    with open(os.path.join(static_dir, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    for asset in ("/style.css", "/omni.js", "/app.js"):
+        html = html.replace(f'"{asset}"', f'"{asset}?v={v}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+
+@app.middleware("http")
+async def no_stale_assets(request: Request, call_next):
+    resp = await call_next(request)
+    p = request.url.path
+    if not p.startswith("/api/") and p.endswith((".js", ".css", ".html")):
+        resp.headers["Cache-Control"] = "no-cache"  # always revalidate (ETag → 304 when unchanged)
+    return resp
+
+
 app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

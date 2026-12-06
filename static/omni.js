@@ -13,7 +13,8 @@ const CHN = {
 };
 const PRIO = { 0: "Thấp", 1: "Bình thường", 2: "Cao", 3: "Khẩn cấp" };
 const PRIO_PILL = { 0: "low", 1: "normal", 2: "qualified", 3: "lost" };
-const PRESENCE = { online: "Sẵn sàng", away: "Tạm vắng", offline: "Ngoại tuyến" };
+const PRESENCE = { online: "Sẵn sàng", busy: "Bận", offline: "Ngoại tuyến", away: "Bận" };
+const presLabel = (p, reason) => (PRESENCE[p] || p) + (p === "busy" && reason ? " · " + reason : "");
 const VIEWS = { mine: "Của tôi", queue: "Hàng đợi", waiting: "Chờ phản hồi", overdue: "Quá hạn SLA", open: "Đang mở", closed: "Đã đóng", all: "Tất cả" };
 const dur = (sec) => { sec = Math.abs(Math.round(sec)); return sec < 60 ? sec + " giây" : sec < 3600 ? Math.round(sec / 60) + " phút" : sec < 86400 ? (sec / 3600).toFixed(1).replace(".0", "") + " giờ" : Math.round(sec / 86400) + " ngày"; };
 function slaChip(c) {
@@ -32,25 +33,37 @@ async function loadQuick() { S.quick = await api("GET", "/quick-replies").catch(
 function renderPresence() {
   const box = $("#presence");
   if (!box || !S.me) return;
-  const p = S.me.presence || "offline";
-  box.innerHTML = `<button class="pres-btn" id="presBtn" title="Trạng thái nhận tương tác"><span class="pdot ${p}"></span>${PRESENCE[p]}${icon("right", "sm rot")}</button>
-    <div class="pres-menu hidden" id="presMenu">${Object.entries(PRESENCE).map(([k, l]) => `<button data-p="${k}"><span class="pdot ${k}"></span><div><b>${l}</b><small>${{ online: "Nhận tương tác được phân bổ tự động", away: "Tạm dừng nhận tương tác mới", offline: "Không nhận, tương tác đang chờ có thể được chuyển" }[k]}</small></div></button>`).join("")}</div>`;
+  const p = S.me.presence === "away" ? "busy" : S.me.presence || "offline";
+  const reasons = S.busyReasons || ["Nghỉ trưa", "Nghỉ giải lao", "Đang họp", "Đào tạo", "Đang gọi điện cho khách", "Xử lý công việc khác"];
+  box.innerHTML = `<button class="pres-btn" id="presBtn" title="Trạng thái làm việc"><span class="pdot ${p}"></span><span class="pres-txt">${esc(presLabel(p, S.me.presence_reason))}</span>${icon("right", "sm rot")}</button>
+    <div class="pres-menu hidden" id="presMenu">
+      <button data-p="online"><span class="pdot online"></span><div><b>Sẵn sàng</b><small>Nhận tương tác mới, nhận thông báo khách mới</small></div></button>
+      <div class="pres-sub"><div class="pres-h"><span class="pdot busy"></span><b>Bận</b><small>— chọn lý do</small></div>
+        ${reasons.map((r) => `<button data-busy="${esc(r)}" class="${p === "busy" && S.me.presence_reason === r ? "on" : ""}">${esc(r)}</button>`).join("")}
+        <form id="busyOther" class="busy-other"><input name="r" placeholder="Lý do khác..." maxlength="120"><button class="btn sm">OK</button></form></div>
+      <button data-p="offline"><span class="pdot offline"></span><div><b>Ngoại tuyến</b><small>Không nhận tương tác; khách đang chờ của bạn có thể được chuyển</small></div></button>
+    </div>`;
+  const set = async (status, reason) => {
+    const r = await api("POST", "/me/presence", { status, reason }).catch(fail);
+    if (r) { S.me.presence = r.presence; S.me.presence_reason = r.reason; S.me.presence_since = r.since; renderPresence(); toast("Trạng thái: " + presLabel(r.presence, r.reason)); }
+  };
   $("#presBtn").onclick = (e) => { e.stopPropagation(); $("#presMenu").classList.toggle("hidden"); };
-  $$("#presMenu [data-p]").forEach((b) => (b.onclick = async () => {
-    const r = await api("POST", "/me/presence", { status: b.dataset.p }).catch(fail);
-    if (r) { S.me.presence = r.presence; renderPresence(); toast("Trạng thái: " + PRESENCE[r.presence]); }
-  }));
+  $("#presMenu").onclick = (e) => e.stopPropagation();
+  $$("#presMenu [data-p]").forEach((b) => (b.onclick = () => set(b.dataset.p)));
+  $$("#presMenu [data-busy]").forEach((b) => (b.onclick = () => set("busy", b.dataset.busy)));
+  $("#busyOther").onsubmit = (e) => { e.preventDefault(); const r = e.target.r.value.trim(); if (r) set("busy", r); };
+  document.addEventListener("click", () => $("#presMenu")?.classList.add("hidden"), { once: true });
 }
-document.addEventListener("click", (e) => { if (!e.target.closest("#presence")) $("#presMenu")?.classList.add("hidden"); });
 async function heartbeat() {
   if (!S.me) return;
   const r = await api("POST", "/me/presence", {}).catch(() => null);
-  if (r && r.presence !== S.me.presence) { S.me.presence = r.presence; renderPresence(); }
+  if (r) S.busyReasons = r.busy_reasons;
+  if (r && (r.presence !== S.me.presence || r.reason !== S.me.presence_reason)) { S.me.presence = r.presence; S.me.presence_reason = r.reason; S.me.presence_since = r.since; renderPresence(); }
 }
 
 /* ------------------------------------------------------------ unified inbox / agent workspace */
 async function viewInbox(params) {
-  const claimMode = !!S.me.claim_mode;
+  let claimMode = !!S.me.claim_mode;
   const st = (viewInbox.st ||= { q: "", channel: "", view: claimMode ? "open" : "mine", active: null, mode: "reply" });
   if (params.get("c")) { st.active = +params.get("c"); st.view = "all"; }
   if (params.get("view")) st.view = params.get("view");
@@ -124,21 +137,23 @@ async function viewInbox(params) {
     let c;
     try { c = await api("GET", `/conversations/${st.active}`); } catch (e) { st.active = null; openConv(); return fail(e); }
     chatData = c; lastMsgId = 0;
+    if (typeof c.claim_mode === "boolean" && c.claim_mode !== claimMode) { claimMode = S.me.claim_mode = c.claim_mode; }
+    if (st.noteFor !== c.id) st.noteFor = null;
     const canSend = claimMode ? c.owner_id === S.me.id && c.status === "open" : !c.owner_id || c.owner_id === S.me.id || lead;
     const lockMsg = !claimMode ? "" : c.status !== "open" ? "Tương tác đã đóng. Bấm «Nhận xử lý» để mở lại và nhắn cho khách."
       : !c.owner_id ? "Khách đang chờ tiếp nhận. Bấm «Nhận xử lý» để trả lời — các nhân viên khác sẽ thấy bạn đang xử lý."
       : c.owner_id !== S.me.id ? `${c.owner_name} đang xử lý tương tác này. Bạn chỉ có thể xem và ghi chú nội bộ.` : "";
     const canClaim = claimMode ? (!c.owner_id || c.status !== "open" || (lead && c.owner_id !== S.me.id)) : !c.owner_id && c.status === "open";
-    $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
+    $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.session_code ? ` · <span class="sess-code" title="Mã phiên — dùng để tra log: saleflow-logs -s ${c.session_code}">Phiên ${c.session_code}</span>` : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
         ${slaChip(c)}
         ${canClaim ? `<button class="btn sm primary" id="claim">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}
         ${c.status === "open" ? (!claimMode || c.owner_id === S.me.id || lead ? `<button class="btn sm" id="closeC" title="Đóng tương tác khi đã xử lý xong">${icon("check", "sm")}Đóng</button>` : "")
           : claimMode ? "" : `<button class="btn sm" id="reopen">Mở lại</button>`}
         <button class="btn sm ai" id="aiReply" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý</button></div>
       <div class="thread" id="thread"></div>
-      ${lockMsg ? `<div class="claim-bar ${c.owner_id && c.status === "open" ? "busy" : ""}">${icon(c.owner_id && c.status === "open" ? "shield" : "info", "sm")}<span>${esc(lockMsg)}</span>${canClaim ? `<button class="btn sm primary" id="claim2">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}</div>` : ""}
-      <form class="composer ${st.mode === "note" ? "is-note" : ""}" id="composer">
-        <div class="ctabs"><button type="button" data-m="reply" class="${st.mode === "reply" ? "on" : ""}">Trả lời khách</button><button type="button" data-m="note" class="${st.mode === "note" ? "on" : ""}">${icon("note", "sm")}Ghi chú nội bộ</button>
+      ${lockMsg ? `<div class="claim-bar ${c.owner_id && c.status === "open" ? "busy" : ""}">${icon(c.owner_id && c.status === "open" ? "shield" : "info", "sm")}<span>${esc(lockMsg)}</span>${canClaim ? `<button class="btn sm primary" id="claim2">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}${!canSend && st.noteFor !== c.id ? `<button class="btn sm" id="noteOpen">${icon("note", "sm")}Ghi chú nội bộ</button>` : ""}</div>` : ""}
+      <form class="composer ${st.mode === "note" ? "is-note" : ""} ${lockMsg && !canSend && st.noteFor !== c.id ? "hidden" : ""}" id="composer">
+        <div class="ctabs">${canSend ? `<button type="button" data-m="reply" class="${st.mode === "reply" ? "on" : ""}">Trả lời khách</button>` : ""}<button type="button" data-m="note" class="${st.mode === "note" ? "on" : ""}">${icon("note", "sm")}Ghi chú nội bộ</button>
           <span style="flex:1"></span><button type="button" class="btn sm ghost" id="qrBtn">${icon("copy", "sm")}Mẫu trả lời nhanh</button></div>
         <div class="qr-pop hidden" id="qrPop"></div>
         <textarea id="msgText" placeholder="${st.mode === "note" ? "Ghi chú nội bộ cho đồng nghiệp (khách không nhìn thấy)..." : "Nhập tin nhắn... Gõ / để chèn mẫu trả lời nhanh. Enter để gửi, Shift+Enter xuống dòng"}"></textarea>
@@ -196,10 +211,11 @@ async function viewInbox(params) {
       openConv(); loadList();
     });
     $("#claim")?.addEventListener("click", doClaim); $("#claim2")?.addEventListener("click", doClaim);
+    $("#noteOpen")?.addEventListener("click", () => { st.noteFor = c.id; st.mode = "note"; openConv(); });
     $("#closeC")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("PATCH", `/conversations/${c.id}`, { status: "closed" }); toast("Đã đóng tương tác"); openConv(); loadList(); }));
     $("#reopen")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("PATCH", `/conversations/${c.id}`, { status: "open" }); openConv(); loadList(); }));
     $("#aiReply").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", `/ai/reply/${c.id}`); if (st.mode !== "reply") { st.mode = "reply"; await openConv(); } $("#msgText").value = r.text; $("#msgText").oninput(); $("#msgText").focus(); });
-    pollUnread(); ta.focus();
+    pollUnread(); if (canSend || st.noteFor === c.id) ta.focus();
   }
   function drawInfo(c) {
     const box = $("#cinfo");
@@ -219,6 +235,7 @@ async function viewInbox(params) {
         : `<button class="btn block" id="mkLead">${icon("userplus", "sm")}Tạo khách tiềm năng</button>`}</section>
       <section><h3>Khách hàng</h3>${c.customer ? `<div class="link-card" id="goCust">${avatar(c.customer.name, null, "sm")}<div style="flex:1;min-width:0"><b>${c.customer.vip ? '<span class="vip">★</span>' : ""}${esc(c.customer.name)}</b><div class="muted" style="font-size:12px">${esc(c.customer.phone || c.customer.email || "")}</div></div>${icon("right", "sm")}</div>`
         : `<button class="btn block" id="linkCust">${icon("link", "sm")}Gắn với khách hàng có sẵn</button>`}</section>
+      ${(c.sessions || []).length ? `<section><h3>Phiên hội thoại</h3>${c.sessions.slice(0, 6).map((x) => `<div class="sess-row ${x.closed_at ? "" : "live"}"><b>${x.code}</b><span>${fmtTime(x.opened_at)}${x.closed_at ? " → " + fmtTime(x.closed_at) : " · đang mở"}</span><small>${esc(x.agent_name || "Chưa có người nhận")} · ${x.msgs_in} vào / ${x.msgs_out} ra${x.first_response_sec != null ? " · phản hồi đầu " + dur(x.first_response_sec) : ""}</small></div>`).join("")}</section>` : ""}
       <section><h3>Lịch sử đa kênh</h3>${(c.related || []).length ? c.related.map((x) => `<a class="hist-row" href="#/inbox?c=${x.id}">${chBadge(x.channel)}<div style="flex:1;min-width:0"><div class="last">${esc(x.last_text || "")}</div><small class="muted">${CHN[x.channel]?.label} · ${ago(x.last_message_at)}${x.owner_name ? " · " + esc(x.owner_name) : ""}</small></div></a>`).join("")
         : '<p class="muted" style="margin:0;font-size:13px">Chưa có tương tác nào khác của khách này.</p>'}
         ${c.customer || c.lead ? `<button class="btn sm block" style="margin-top:8px" id="fullHist">${icon("clock", "sm")}Xem toàn bộ lịch sử tương tác</button>` : ""}</section>`;
@@ -331,7 +348,7 @@ async function routingMonitor(body) {
       <div class="grid mon-grid">
         <div class="card table-card"><div class="card-h"><h2>Nhân viên</h2><span class="sub">${o.agents.filter((a) => a.presence === "online").length} đang sẵn sàng</span></div><div class="table-wrap"><table><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Nhóm / kỹ năng</th><th>Đang xử lý</th><th>Nhận gần nhất</th><th></th></tr></thead><tbody>
         ${o.agents.map((a) => { const pct = Math.min(100, (a.open / (a.max_chats || 5)) * 100); return `<tr><td><div class="cell-main">${avatar(a.name, null, "sm")}<div><b>${esc(a.name)}</b><small>${a.accept_chats ? esc(LABELS.role[a.role] || "") : "Không nhận tương tác"}</small></div></div></td>
-          <td><span class="pres"><span class="pdot ${a.presence}"></span>${PRESENCE[a.presence]}</span></td><td>${a.team_name ? `<span class="tag">${esc(a.team_name)}</span>` : '<span class="muted">—</span>'} ${(a.skills || "").split(",").filter(Boolean).map((k) => `<span class="tag sk">${esc(k.trim())}</span>`).join("")}</td>
+          <td><span class="pres"><span class="pdot ${a.presence}"></span>${esc(presLabel(a.presence, a.presence_reason))}</span></td><td>${a.team_name ? `<span class="tag">${esc(a.team_name)}</span>` : '<span class="muted">—</span>'} ${(a.skills || "").split(",").filter(Boolean).map((k) => `<span class="tag sk">${esc(k.trim())}</span>`).join("")}</td>
           <td><div class="cap"><i><b style="width:${pct}%;background:${pct >= 100 ? "var(--bad)" : pct >= 70 ? "var(--warn)" : "var(--ok)"}"></b></i>${a.open}/${a.max_chats}</div>${a.waiting ? `<small class="muted">${a.waiting} khách đang chờ</small>` : ""}</td>
           <td class="t2">${a.last_assigned_at ? ago(a.last_assigned_at) : "—"}</td><td><button class="btn sm ghost" data-agent="${a.id}">${icon("edit", "sm")}</button></td></tr>`; }).join("")}</tbody></table></div></div>
         <div class="card"><div class="card-h"><h2>Hàng đợi</h2><span class="sub">${o.queue.length}</span><button class="btn sm" id="dispatch" style="margin-left:auto">${icon("refresh", "sm")}Phân bổ ngay</button></div><div class="card-b qlist2">
@@ -626,4 +643,96 @@ GET ${c.base_url}/api/livechat/messages?channel=app&amp;visitor_id=user123&amp;t
   $("#aiClear")?.addEventListener("click", (e) => { if (confirm("Xóa API key Claude đã lưu trong CRM?")) busy(e.currentTarget, async () => { await api("PUT", "/channels", { clear: ["ai_api_key"] }); toast("Đã xóa khóa"); viewChannels(); }); });
   $("#zRefresh").onclick = (e) => busy(e.currentTarget, async () => { await api("POST", "/channels/zalo/refresh"); toast("Đã gia hạn mã Zalo"); viewChannels(); });
   $("#genKey").onclick = () => { const k = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join(""); const i = $('input[name="app_chat_key"]'); i.classList.remove("secret"); i.value = k; toast("Đã tạo khóa — bấm Lưu để áp dụng"); };
+}
+
+
+/* ============================================================ Giám sát nhân viên */
+async function viewMonitor(params) {
+  const v = $("#view");
+  const tab = params.get("tab") || "status";
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Giám sát nhân viên</h1><p>Trạng thái làm việc theo thời gian thực, lý do bận và nhật ký phiên hội thoại</p></div></div>
+    <div class="seg" style="margin-bottom:16px">${[["status", "Trạng thái nhân viên"], ["sessions", "Nhật ký phiên hội thoại"]].map(([k, l]) => `<button onclick="location.hash='#/monitor?tab=${k}'" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div id="mbody"></div>`;
+  if (tab === "sessions") return monitorSessions($("#mbody"), params);
+  const body = $("#mbody");
+  const draw = async () => {
+    const d = await api("GET", "/monitor/agents").catch(() => null);
+    if (!d || !$("#mbody")) return;
+    const now = parseDt(d.now).getTime();
+    const since = (t) => (t ? dur((now - parseDt(t).getTime()) / 1000) : "—");
+    const cnt = (p) => d.agents.filter((a) => (a.presence === "away" ? "busy" : a.presence) === p).length;
+    const order = { online: 0, busy: 1, away: 1, offline: 2 };
+    const agents = [...d.agents].sort((a, b) => order[a.presence] - order[b.presence] || a.name.localeCompare(b.name));
+    const nb = $("#navBusy"); if (nb) { nb.textContent = cnt("busy"); nb.classList.toggle("hidden", !cnt("busy")); }
+    body.innerHTML = `<div class="grid kpis" style="margin-bottom:16px">
+        ${[["online", "Sẵn sàng", cnt("online"), "c-green"], ["busy", "Đang bận", cnt("busy"), "c-red"], ["offline", "Ngoại tuyến", cnt("offline"), "c-sky"], ["q", "Khách chờ tiếp nhận", d.queue, "c-amber"]]
+          .map(([k, l, n, c]) => `<div class="card kpi"><div class="ic ${c}">${k === "q" ? icon("inbox") : `<span class="pdot ${k}" style="width:12px;height:12px"></span>`}</div><div><div class="l">${l}</div><div class="v">${n}</div>${k === "q" && d.oldest_wait_sec != null ? `<div class="s">Lâu nhất ${dur(d.oldest_wait_sec)}</div>` : ""}</div></div>`).join("")}
+      </div>
+      <div class="card table-card"><div class="card-h"><h2>Nhân viên</h2><span class="sub">Tự cập nhật mỗi 10 giây</span></div>
+      <div class="table-wrap"><table class="tbl mon-tbl"><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Thời gian</th><th>Đang xử lý</th><th>Khách chờ</th><th>Hôm nay</th><th>Sẵn sàng / Bận hôm nay</th><th>Hoạt động cuối</th><th></th></tr></thead><tbody>
+      ${agents.map((a) => {
+        const p = a.presence === "away" ? "busy" : a.presence;
+        const reasons = Object.entries(a.busy_reasons_today || {}).sort((x, y) => y[1] - x[1]).map(([r, sec]) => `${esc(r)} ${dur(sec)}`).join(", ");
+        return `<tr data-id="${a.id}">
+          <td><div class="row" style="gap:10px">${avatar(a.name, null, "sm")}<div><b>${esc(a.name)}</b><div class="muted" style="font-size:12px">${esc(a.team_name || LABELS.role[a.role] || "")}${a.accept_chats ? "" : " · không nhận tự động"}</div></div></div></td>
+          <td><span class="mstat ${p}"><span class="pdot ${p}"></span>${PRESENCE[p]}</span>${p === "busy" && a.reason ? `<div class="mreason">${esc(a.reason)}</div>` : ""}</td>
+          <td>${since(a.since)}</td>
+          <td><div class="load"><i style="width:${Math.min(100, (a.open / Math.max(1, a.max_chats)) * 100)}%"></i></div><small>${a.open}/${a.max_chats}</small>
+            ${a.current.length ? `<div class="mcur">${a.current.slice(0, 3).map((c) => `<a href="#/inbox?c=${c.id}" title="${esc(c.last_text || "")}">${chBadge(c.channel)}${esc(c.name)}${c.waiting_since ? ` <em>chờ ${since(c.waiting_since)}</em>` : ""}</a>`).join("")}</div>` : ""}</td>
+          <td>${a.waiting ? `<b style="color:var(--warn)">${a.waiting}</b>` : "0"}</td>
+          <td><small>${a.sessions_today} phiên · ${a.handled_today} đã đóng<br>${a.msgs_out_today} tin gửi${a.avg_first_response_sec != null ? ` · phản hồi đầu TB ${dur(a.avg_first_response_sec)}` : ""}</small></td>
+          <td><small><span style="color:var(--ok)">${dur(a.online_sec_today)}</span> / <span style="color:var(--bad)">${dur(a.busy_sec_today)}</span>${reasons ? `<br><span class="muted">${reasons}</span>` : ""}</small></td>
+          <td><small>${a.last_seen ? ago(a.last_seen) : "—"}</small></td>
+          <td style="white-space:nowrap"><button class="btn sm" data-tl="${a.id}" title="Dòng thời gian trạng thái hôm nay">${icon("clock", "sm")}</button> <button class="btn sm" data-set="${a.id}">Đặt trạng thái</button></td></tr>`;
+      }).join("")}</tbody></table></div></div>`;
+    $$("[data-set]", body).forEach((b) => (b.onclick = () => {
+      const a = d.agents.find((x) => x.id == b.dataset.set);
+      formModal(`Đặt trạng thái cho ${a.name}`, [
+        { k: "status", label: "Trạng thái", type: "select", options: { online: "Sẵn sàng", busy: "Bận", offline: "Ngoại tuyến" }, full: true },
+        { k: "reason", label: "Lý do (khi Bận)", type: "datalist", options: d.busy_reasons, full: true }],
+        { status: a.presence === "away" ? "busy" : a.presence, reason: a.reason || "" },
+        async (x) => { await api("POST", `/monitor/agents/${a.id}/presence`, x); toast("Đã đổi trạng thái"); draw(); });
+    }));
+    $$("[data-tl]", body).forEach((b) => (b.onclick = async () => {
+      const a = d.agents.find((x) => x.id == b.dataset.tl);
+      const rows = await api("GET", `/monitor/agents/${a.id}/timeline`).catch(fail);
+      if (!rows) return;
+      openModal(`<div class="m-head"><h2>Trạng thái hôm nay — ${esc(a.name)}</h2><button class="icon-btn" data-close>${icon("x")}</button></div>
+        <div class="m-body">${rows.length ? `<div class="timeline">${rows.map((r) => `<div class="tl-row"><span class="pdot ${r.status}"></span><b>${hhmm(r.started_at)} – ${r.ended_at ? hhmm(r.ended_at) : "nay"}</b><span>${esc(presLabel(r.status, r.reason))}</span><small class="muted">${dur(((r.ended_at ? parseDt(r.ended_at) : new Date()) - parseDt(r.started_at)) / 1000)} · ${{ user: "tự chọn", supervisor: "quản lý đặt", timeout: "tự động (đóng CRM)", auto: "tự động (mở CRM)", logout: "đăng xuất" }[r.source] || r.source || ""}</small></div>`).join("")}</div>` : '<p class="muted">Chưa có dữ liệu hôm nay.</p>'}
+        <p class="muted" style="font-size:12px;margin-bottom:0">Trên máy chủ: <code>saleflow-logs --agents -a ${esc(a.email)}</code></p></div>`);
+    }));
+  };
+  await draw();
+  S.timers.push(setInterval(draw, 10000));
+}
+
+async function monitorSessions(body, params) {
+  const st = (monitorSessions.st ||= { agent_id: "", channel: "", status: "", date_from: "", date_to: "", q: "", page: 1 });
+  const users = S.users || (await api("GET", "/users").catch(() => []));
+  body.innerHTML = `<div class="card" style="margin-bottom:12px"><form class="card-b filters" id="sf" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+      <label>Nhân viên<select name="agent_id"><option value="">Tất cả</option>${users.map((u) => `<option value="${u.id}" ${st.agent_id == u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+      <label>Kênh<select name="channel"><option value="">Tất cả</option>${Object.entries(CHN).map(([k, c]) => `<option value="${k}" ${st.channel === k ? "selected" : ""}>${c.label}</option>`).join("")}</select></label>
+      <label>Trạng thái<select name="status">${opts({ "": "Tất cả", open: "Đang mở", closed: "Đã đóng" }, st.status)}</select></label>
+      <label>Từ ngày<input type="date" name="date_from" value="${st.date_from}"></label><label>Đến ngày<input type="date" name="date_to" value="${st.date_to}"></label>
+      <label style="flex:1;min-width:180px">Tìm<input name="q" value="${esc(st.q)}" placeholder="Mã phiên (C12-S3), tên khách, SĐT..."></label>
+      <button class="btn primary">${icon("search", "sm")}Lọc</button></form></div>
+    <div class="card table-card"><div class="table-wrap" id="sres"></div></div>
+    <p class="muted" style="font-size:12.5px">Tra soát chi tiết trên máy chủ (SSH): <code>saleflow-logs -s &lt;mã phiên&gt; --summary</code> · log nằm ở <code>/var/log/saleflow-crm/conversations.log</code></p>`;
+  const load = async () => {
+    const d = await api("GET", "/monitor/sessions?" + new URLSearchParams(Object.entries(st).filter(([, v]) => v !== "" && v != null))).catch(fail);
+    if (!d) return;
+    const pages = Math.max(1, Math.ceil(d.total / d.size));
+    $("#sres").innerHTML = d.items.length ? `<table class="tbl"><thead><tr><th>Mã phiên</th><th>Khách</th><th>Nhân viên</th><th>Mở lúc</th><th>Chờ nhận</th><th>Phản hồi đầu</th><th>Đóng lúc</th><th>Thời lượng</th><th>Tin vào / ra</th></tr></thead><tbody>
+      ${d.items.map((x) => `<tr class="click" data-c="${x.conversation_id}"><td><b class="sess-code">${x.code}</b></td><td>${chBadge(x.channel)} ${esc(x.customer)}</td><td>${esc(x.agent_name || "—")}${x.transfers ? ` <small class="muted">(${x.transfers} lần chuyển)</small>` : ""}</td>
+        <td>${fmtTime(x.opened_at)}</td><td>${x.claimed_at ? dur((parseDt(x.claimed_at) - parseDt(x.opened_at)) / 1000) : "—"}</td><td>${x.first_response_sec != null ? dur(x.first_response_sec) : "—"}</td>
+        <td>${x.closed_at ? fmtTime(x.closed_at) + `<br><small class="muted">${esc(x.closed_by_name || (x.close_reason === "auto_idle" ? "tự động" : ""))}</small>` : '<span class="mstat online">Đang mở</span>'}</td>
+        <td>${dur(x.duration_sec)}</td><td>${x.msgs_in} / ${x.msgs_out}</td></tr>`).join("")}</tbody></table>
+      <div class="pager"><span class="muted">${d.total} phiên</span><button class="btn sm" id="pp" ${st.page <= 1 ? "disabled" : ""}>${icon("left", "sm")}</button><span>${st.page}/${pages}</span><button class="btn sm" id="pn" ${st.page >= pages ? "disabled" : ""}>${icon("right", "sm")}</button></div>`
+      : `<div class="empty">Không có phiên phù hợp</div>`;
+    $$("tr[data-c]", $("#sres")).forEach((tr) => (tr.onclick = () => (location.hash = "#/inbox?c=" + tr.dataset.c)));
+    $("#pp")?.addEventListener("click", () => { st.page--; load(); });
+    $("#pn")?.addEventListener("click", () => { st.page++; load(); });
+  };
+  $("#sf").onsubmit = (e) => { e.preventDefault(); Object.assign(st, Object.fromEntries(new FormData(e.target)), { page: 1 }); load(); };
+  load();
 }

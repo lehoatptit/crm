@@ -585,7 +585,7 @@ def link_customer(db: Session, conv: Conversation, contact: str | None):
 def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attachments: list,
            ext_msg_id: str | None, ts_ms: int | None, direction: str = "in", *, name: str | None = None,
            contact: str | None = None, subject: str | None = None, avatar: str | None = None) -> Message | None:
-    from . import routing  # lazy: routing is independent of channel clients
+    from . import chatlog, routing, sessions  # lazy: routing is independent of channel clients
 
     if ext_msg_id and db.scalar(select(Message.id).where(Message.external_id == ext_msg_id)):
         return None  # duplicate delivery / echo of our own message
@@ -622,6 +622,10 @@ def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attach
         conv.unread = (conv.unread or 0) + 1
         db.flush()
         auto_reply = routing.on_inbound(db, conv, text, when, is_new)
+        sess = sessions.on_message(db, conv, "in")
+        msg.session_id = sess.id
+        chatlog.event("msg.in", conv=conv, sess=sess, ext_msg=ext_msg_id, new_conv=is_new, owner=conv.owner_id,
+                      attachments=len(attachments) or None, len=len(text or ""), text=chatlog.text_field(text))
         if is_new and not conv.lead_id and not conv.customer_id and get_settings(db).get("auto_create_lead", "1") == "1":
             lead = Lead(name=conv.name, source=CHANNEL_LABEL[channel], need=text, owner_id=conv.owner_id,
                         phone=contact if contact and "@" not in contact else None,
@@ -633,14 +637,21 @@ def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attach
                             content=f"Tự động tạo từ tương tác {CHANNEL_LABEL[channel]}"))
     else:  # sent outside the CRM (e.g. from the Page inbox): the customer got an answer
         conv.waiting_since = conv.sla_due_at = None
+        db.flush()
+        sess = sessions.on_message(db, conv, "out")
+        msg.session_id = sess.id
+        chatlog.event("msg.out", conv=conv, sess=sess, source="external", ext_msg=ext_msg_id,
+                      len=len(text or ""), text=chatlog.text_field(text))
     db.commit()
     if auto_reply:
-        out = Message(conversation_id=conv.id, direction="out", text=auto_reply)
+        out = Message(conversation_id=conv.id, direction="out", text=auto_reply, session_id=conv.session_id)
         try:
             out.external_id = send(db, conv, auto_reply)
         except Exception as e:
             out.status, out.error = "failed", str(e)[:500]
         db.add(out)
+        chatlog.event("msg.auto", conv=conv, kind="after_hours", status=out.status, error=out.error,
+                      level=40 if out.status == "failed" else 20)
         db.commit()
     return msg
 

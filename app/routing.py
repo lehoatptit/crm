@@ -21,7 +21,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from .db import Conversation, Customer, Message, RoutingRule, Setting, Team, User
+from . import chatlog, sessions
+from .db import Conversation, Customer, Message, PresenceLog, RoutingRule, Setting, Team, User
 
 log = logging.getLogger("crm.routing")
 
@@ -112,7 +113,26 @@ def may_dispatch(c: dict) -> bool:
 
 # ---------------------------------------------------------------- helpers
 def sys_note(db: Session, conv: Conversation, text: str):
-    db.add(Message(conversation_id=conv.id, direction="sys", text=text))
+    db.add(Message(conversation_id=conv.id, direction="sys", text=text, session_id=conv.session_id))
+
+
+PRESENCE_LABEL = {"online": "Sẵn sàng", "busy": "Bận", "offline": "Ngoại tuyến"}
+
+
+def set_presence(db: Session, user: User, status: str, reason: str | None = None, source: str = "user") -> bool:
+    """Change an agent's status, keep the history (PresenceLog) and write agents.log."""
+    reason = ((reason or "").strip()[:120] or None) if status == "busy" else None
+    if user.presence == status and (user.presence_reason or None) == reason and user.presence_since:
+        return False
+    now = utcnow()
+    prev, prev_reason, since = user.presence, user.presence_reason, user.presence_since
+    for row in db.scalars(select(PresenceLog).where(PresenceLog.user_id == user.id, PresenceLog.ended_at.is_(None))):
+        row.ended_at = now
+    db.add(PresenceLog(user_id=user.id, status=status, reason=reason, started_at=now, source=source))
+    user.presence, user.presence_reason, user.presence_since = status, reason, now
+    chatlog.agent_event("agent.status", user, **{"from": prev, "to": status, "reason": reason, "prev_reason": prev_reason,
+                        "source": source, "prev_duration_sec": int((now - since).total_seconds()) if since else None})
+    return True
 
 
 def load(db: Session) -> dict[int, int]:
@@ -210,8 +230,8 @@ def pick_agent(db: Session, conv: Conversation | None = None, *, team_id=None, s
     return min(cand, key=lambda u: (used.get(u.id, 0), u.last_assigned_at or old, u.id))
 
 
-def assign(db: Session, conv: Conversation, agent: User, note: str) -> bool:
-    """Atomically take a queued interaction (safe with several workers)."""
+def assign(db: Session, conv: Conversation, agent: User, note: str, how: str = "auto") -> bool:
+    """Atomically take a queued interaction (safe with several workers). how: auto | claim | auto_reassign"""
     db.flush()
     res = db.execute(update(Conversation).where(Conversation.id == conv.id, Conversation.owner_id.is_(None))
                      .values(owner_id=agent.id, assigned_at=utcnow()))
@@ -221,6 +241,8 @@ def assign(db: Session, conv: Conversation, agent: User, note: str) -> bool:
     db.refresh(conv)
     agent.last_assigned_at = utcnow()
     sys_note(db, conv, note)
+    sessions.on_assign(db, conv, agent, how)
+    chatlog.event("conv.claim" if how == "claim" else "conv.assign", conv=conv, user=agent, how=how, note=note)
     return True
 
 
@@ -234,16 +256,24 @@ def set_owner(db: Session, conv: Conversation, user_id: int | None, actor: User)
     conv.owner_id = user_id
     conv.assigned_at = utcnow() if user_id else None
     conv.skip_agent_id = None
+    old_u = db.get(User, old) if old else None
     if user_id:
         u = db.get(User, user_id)
         if u:
             u.last_assigned_at = utcnow()
         sys_note(db, conv, f"{actor.name} " + ("đã nhận xử lý" if user_id == actor.id else f"phân công cho {u.name if u else '?'}"))
+        how = "takeover" if user_id == actor.id else "transfer"
+        sessions.on_assign(db, conv, u, how, actor)
+        chatlog.event("conv.transfer", conv=conv, user=actor, how=how, from_agent=old_u.email if old_u else None,
+                      to_agent=u.email if u else user_id)
     else:
         sys_note(db, conv, f"{actor.name} đưa tương tác về hàng đợi")
+        chatlog.event("conv.requeue", conv=conv, user=actor, from_agent=old_u.email if old_u else None, reason="manual")
 
 
 def requeue(db: Session, conv: Conversation, note: str, skip: int | None = None):
+    old = db.get(User, conv.owner_id) if conv.owner_id else None
+    chatlog.event("conv.requeue", conv=conv, from_agent=old.email if old else None, reason=note)
     if conv.owner_id:
         conv.last_owner_id = conv.owner_id
     conv.owner_id, conv.assigned_at, conv.skip_agent_id = None, None, skip
@@ -259,11 +289,14 @@ def on_inbound(db: Session, conv: Conversation, text: str | None, when: datetime
         conv.vip = bool(cu and cu.vip)
     if conv.status == "closed":
         conv.status = "open"
+        sessions.open_new(db, conv, "customer", "customer_returned")
         sys_note(db, conv, "Khách nhắn lại — mở lại tương tác")
         if conv.owner_id and claim_mode(c):
             requeue(db, conv, "Chờ nhân viên tiếp nhận")
         elif conv.owner_id and c.get("routing_enabled") == "1":
             requeue(db, conv, "Đưa vào hàng đợi (ưu tiên nhân viên đã hỗ trợ trước đó)")
+    else:
+        sessions.ensure(db, conv, "customer", "new" if is_new else "customer_message")
     if not conv.waiting_since:
         conv.waiting_since = when
     set_sla(conv, c)
@@ -292,9 +325,11 @@ def on_agent_reply(db: Session, conv: Conversation, user: User):
     user.last_reply_at = now
     if conv.status == "closed":
         conv.status = "open"
+        sessions.open_new(db, conv, "agent", "agent_reply", user)
     if conv.owner_id is None:
         conv.owner_id, conv.assigned_at = user.id, now
         user.last_assigned_at = now
+        sessions.on_assign(db, conv, user, "reply")
 
 
 def close(db: Session, conv: Conversation, user: User):
@@ -303,6 +338,7 @@ def close(db: Session, conv: Conversation, user: User):
     if conv.owner_id:
         conv.last_owner_id = conv.owner_id
     sys_note(db, conv, f"{user.name} đã đóng tương tác")
+    sessions.close(db, conv, user, "agent")
 
 
 def dispatch(db: Session, c: dict | None = None) -> int:
@@ -329,7 +365,7 @@ def tick(db: Session) -> dict:
     # 1. presence timeout
     limit = now - timedelta(minutes=_int(c, "presence_timeout") or 3)
     for u in db.scalars(select(User).where(User.presence != "offline", (User.presence_at.is_(None)) | (User.presence_at < limit))):
-        u.presence = "offline"
+        set_presence(db, u, "offline", source="timeout")
         out["offline"] += 1
         if c.get("reassign_offline") == "1" and (c.get("routing_enabled") == "1" or claim_mode(c)):
             for conv in db.scalars(select(Conversation).where(Conversation.owner_id == u.id, Conversation.status == "open",
@@ -355,7 +391,7 @@ def tick(db: Session) -> dict:
                 old = db.get(User, conv.owner_id)
                 conv.last_owner_id, conv.owner_id = conv.owner_id, None
                 assign(db, conv, agent, f"Tự động chuyển từ {old.name if old else '?'} sang {agent.name} "
-                                        f"do quá {mins} phút chưa phản hồi")
+                                        f"do quá {mins} phút chưa phản hồi", how="auto_reassign")
                 out["reassigned"] += 1
     # 3. auto close idle interactions
     hours = _int(c, "auto_close_hours")
@@ -366,6 +402,7 @@ def tick(db: Session) -> dict:
             if conv.owner_id:
                 conv.last_owner_id = conv.owner_id
             sys_note(db, conv, f"Tự động đóng sau {hours} giờ không có tương tác")
+            sessions.close(db, conv, None, "auto_idle")
             out["closed"] += 1
     db.flush()
     out["dispatched"] = dispatch(db, c)

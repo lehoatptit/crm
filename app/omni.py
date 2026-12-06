@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -15,10 +15,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import channels, routing
+from . import channels, chatlog, routing, sessions
 from .auth import SECRET_KEY, current_user, require_admin, sees_all
-from .db import (Activity, Conversation, Customer, FbComment, InternalMessage, InternalRead, Lead, Message,
-                 QuickReply, RoutingRule, SessionLocal, Team, User, get_db)
+from .db import (Activity, Conversation, ConversationSession, Customer, FbComment, InternalMessage, InternalRead, Lead,
+                 Message, PresenceLog, QuickReply, RoutingRule, SessionLocal, Team, User, get_db)
 
 log = logging.getLogger("crm.omni")
 router = APIRouter(prefix="/api")
@@ -45,31 +45,176 @@ def _process(handler, *args):
         db.close()
 
 
-# ================================================================= presence
+# ================================================================= presence (Sẵn sàng / Bận + lý do / Ngoại tuyến)
+BUSY_REASONS = ["Nghỉ trưa", "Nghỉ giải lao", "Đang họp", "Đào tạo", "Đang gọi điện cho khách",
+                "Xử lý công việc khác", "Sự cố kỹ thuật"]
+
+
 class PresenceIn(BaseModel):
-    status: str | None = Field(None, pattern="^(online|away|offline)$")
+    status: str | None = Field(None, pattern="^(online|busy|away|offline)$")
+    reason: str | None = Field(None, max_length=120)
+    source: str | None = Field(None, pattern="^(user|logout)$")
+
+
+def _apply_presence(db: Session, user: User, status: str, reason: str | None, source: str):
+    before = user.presence
+    if not routing.set_presence(db, user, status, reason, source) and source in ("logout", "supervisor"):
+        last = db.scalar(select(PresenceLog).where(PresenceLog.user_id == user.id).order_by(PresenceLog.id.desc()).limit(1))
+        if last:
+            last.source = source  # unchanged status: remember who set it last
+    if status == "offline" and before != "offline":
+        if source == "logout":
+            chatlog.agent_event("agent.logout", user)
+        c = routing.cfg(db)
+        if c.get("reassign_offline") == "1" and (c.get("routing_enabled") == "1" or routing.claim_mode(c)):
+            for conv in db.scalars(select(Conversation).where(Conversation.owner_id == user.id, Conversation.status == "open",
+                                                              Conversation.waiting_since.is_not(None))):
+                routing.requeue(db, conv, f"{user.name} chuyển sang ngoại tuyến — đưa về hàng đợi", skip=user.id)
+    db.commit()
+    if status == "online" and before != "online":
+        routing.dispatch(db)
+        db.commit()
 
 
 @router.post("/me/presence")
 def presence(data: PresenceIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Heartbeat (no status) or change of status. Going online triggers dispatch of the queue."""
-    before = user.presence
-    if data.status:
-        user.presence = data.status
-    elif user.presence == "offline":
-        user.presence = "online"  # an open CRM tab counts as available
     user.presence_at = datetime.utcnow()
-    if user.presence == "offline" and before != "offline":
-        c = routing.cfg(db)
-        if c.get("reassign_offline") == "1" and c.get("routing_enabled") == "1":
-            for conv in db.scalars(select(Conversation).where(Conversation.owner_id == user.id, Conversation.status == "open",
-                                                              Conversation.waiting_since.is_not(None))):
-                routing.requeue(db, conv, f"{user.name} chuyển sang ngoại tuyến — đưa về hàng đợi", skip=user.id)
-    db.commit()
-    if user.presence == "online" and before != "online":
-        routing.dispatch(db)
+    if data.status:
+        status = "busy" if data.status == "away" else data.status
+        if status == "busy" and not (data.reason or "").strip():
+            raise HTTPException(400, "Hãy chọn hoặc nhập lý do bận")
+        _apply_presence(db, user, status, data.reason, data.source or "user")
+    else:
+        last = db.scalar(select(PresenceLog).where(PresenceLog.user_id == user.id).order_by(PresenceLog.id.desc()).limit(1))
+        if user.presence == "offline" and not (last and last.source in ("user", "supervisor") and last.status == "offline"):
+            _apply_presence(db, user, "online", None, "auto")  # an open CRM tab counts as available
+        elif not user.presence_since:
+            routing.set_presence(db, user, user.presence or "online", user.presence_reason, "auto")
         db.commit()
-    return {"presence": user.presence}
+    return {"presence": user.presence, "reason": user.presence_reason, "since": user.presence_since,
+            "busy_reasons": BUSY_REASONS}
+
+
+# ================================================================= supervisor: agent status monitoring
+def _today_start() -> datetime:
+    now = datetime.utcnow()
+    return (now + routing.TZ_OFFSET).replace(hour=0, minute=0, second=0, microsecond=0) - routing.TZ_OFFSET
+
+
+@router.get("/monitor/agents")
+def monitor_agents(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_lead(user)
+    now, day = datetime.utcnow(), _today_start()
+    users = list(db.scalars(select(User).where(User.active.is_(True)).order_by(User.name)))
+    teams = {t.id: t.name for t in db.scalars(select(Team))}
+    open_by = dict(db.execute(select(Conversation.owner_id, func.count()).where(
+        Conversation.status == "open", Conversation.owner_id.is_not(None)).group_by(Conversation.owner_id)).all())
+    wait_by = dict(db.execute(select(Conversation.owner_id, func.count()).where(
+        Conversation.status == "open", Conversation.owner_id.is_not(None), Conversation.waiting_since.is_not(None))
+        .group_by(Conversation.owner_id)).all())
+    out_by = dict(db.execute(select(Message.sender_user_id, func.count()).where(
+        Message.direction == "out", Message.created_at >= day, Message.sender_user_id.is_not(None))
+        .group_by(Message.sender_user_id)).all())
+    sess = list(db.scalars(select(ConversationSession).where(
+        (ConversationSession.opened_at >= day) | (ConversationSession.closed_at >= day) | ConversationSession.closed_at.is_(None))))
+    logs = list(db.scalars(select(PresenceLog).where((PresenceLog.ended_at.is_(None)) | (PresenceLog.ended_at >= day))))
+    agents = []
+    for u in users:
+        t = {"online": 0, "busy": 0, "offline": 0}
+        reasons: dict[str, int] = {}
+        for r in (x for x in logs if x.user_id == u.id):
+            sec = max(0, ((r.ended_at or now) - max(r.started_at, day)).total_seconds())
+            t[r.status] = t.get(r.status, 0) + sec
+            if r.status == "busy":
+                reasons[r.reason or "Khác"] = reasons.get(r.reason or "Khác", 0) + int(sec)
+        mine = [x for x in sess if x.agent_id == u.id]
+        handled = [x for x in mine if x.closed_at and x.closed_at >= day]
+        frts = [(x.first_response_at - x.opened_at).total_seconds() for x in mine
+                if x.first_response_at and x.first_response_at >= day]
+        current = list(db.scalars(select(Conversation).where(Conversation.owner_id == u.id, Conversation.status == "open")
+                                  .order_by(Conversation.waiting_since.is_(None), Conversation.waiting_since).limit(8)))
+        agents.append({
+            "id": u.id, "name": u.name, "email": u.email, "role": u.role, "team_name": teams.get(u.team_id),
+            "accept_chats": u.accept_chats, "presence": u.presence or "offline", "reason": u.presence_reason,
+            "since": u.presence_since, "last_seen": u.presence_at, "open": open_by.get(u.id, 0), "max_chats": u.max_chats,
+            "waiting": wait_by.get(u.id, 0), "msgs_out_today": out_by.get(u.id, 0), "sessions_today": len({x.id for x in mine if x.opened_at >= day or x.claimed_at and x.claimed_at >= day}),
+            "handled_today": len(handled), "avg_first_response_sec": round(sum(frts) / len(frts)) if frts else None,
+            "online_sec_today": int(t.get("online", 0)), "busy_sec_today": int(t.get("busy", 0)), "busy_reasons_today": reasons,
+            "current": [{"id": c.id, "name": c.name, "channel": c.channel, "waiting_since": c.waiting_since,
+                         "last_text": c.last_text} for c in current]})
+    queue = db.scalar(select(func.count()).select_from(Conversation).where(
+        Conversation.status == "open", Conversation.owner_id.is_(None))) or 0
+    oldest = db.scalar(select(func.min(Conversation.waiting_since)).where(
+        Conversation.status == "open", Conversation.owner_id.is_(None)))
+    return {"agents": agents, "queue": queue, "oldest_wait_sec": int((now - oldest).total_seconds()) if oldest else None,
+            "now": now, "busy_reasons": BUSY_REASONS}
+
+
+class SetPresenceIn(BaseModel):
+    status: str = Field(pattern="^(online|busy|offline)$")
+    reason: str | None = Field(None, max_length=120)
+
+
+@router.post("/monitor/agents/{uid}/presence")
+def supervisor_set_presence(uid: int, data: SetPresenceIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_lead(user)
+    u = db.get(User, uid)
+    if not u:
+        raise HTTPException(404, "Không tìm thấy nhân viên")
+    reason = data.reason or ("Quản lý đặt" if data.status == "busy" else None)
+    _apply_presence(db, u, data.status, reason, "supervisor")
+    chatlog.agent_event("agent.status_by_supervisor", u, supervisor=user.email, to=data.status, reason=reason)
+    return {"ok": True}
+
+
+@router.get("/monitor/agents/{uid}/timeline")
+def agent_timeline(uid: int, date: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_lead(user)
+    day = _today_start()
+    if date:
+        try:
+            day = datetime.strptime(date, "%Y-%m-%d") - routing.TZ_OFFSET
+        except ValueError:
+            raise HTTPException(400, "Ngày không hợp lệ")
+    end = day + timedelta(days=1)
+    rows = db.scalars(select(PresenceLog).where(PresenceLog.user_id == uid, PresenceLog.started_at < end,
+                                                (PresenceLog.ended_at.is_(None)) | (PresenceLog.ended_at >= day))
+                      .order_by(PresenceLog.started_at))
+    return [{"status": r.status, "reason": r.reason, "source": r.source, "started_at": r.started_at, "ended_at": r.ended_at}
+            for r in rows]
+
+
+@router.get("/monitor/sessions")
+def monitor_sessions(agent_id: str = "", channel: str = "", status: str = "", date_from: str = "", date_to: str = "",
+                     q: str = "", page: int = 1, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_lead(user)
+    s = select(ConversationSession, Conversation.name).join(Conversation, Conversation.id == ConversationSession.conversation_id)
+    if agent_id.isdigit():
+        s = s.where(ConversationSession.agent_id == int(agent_id))
+    if channel:
+        s = s.where(ConversationSession.channel == channel)
+    if status == "open":
+        s = s.where(ConversationSession.closed_at.is_(None))
+    elif status == "closed":
+        s = s.where(ConversationSession.closed_at.is_not(None))
+    try:
+        if date_from:
+            s = s.where(ConversationSession.opened_at >= datetime.strptime(date_from, "%Y-%m-%d") - routing.TZ_OFFSET)
+        if date_to:
+            s = s.where(ConversationSession.opened_at < datetime.strptime(date_to, "%Y-%m-%d") - routing.TZ_OFFSET + timedelta(days=1))
+    except ValueError:
+        raise HTTPException(400, "Ngày không hợp lệ")
+    if q:
+        q = q.strip()
+        s = s.where(or_(ConversationSession.code.ilike(q), Conversation.name.ilike(f"%{q}%"),
+                        Conversation.contact.ilike(f"%{q}%")))
+    total = db.scalar(select(func.count()).select_from(s.subquery())) or 0
+    size = 50
+    rows = db.execute(s.order_by(ConversationSession.opened_at.desc()).offset((max(1, page) - 1) * size).limit(size)).all()
+    names = {u.id: u.name for u in db.scalars(select(User))}
+    return {"total": total, "page": page, "size": size,
+            "items": [{**sessions.as_dict(x, names), "customer": name} for x, name in rows]}
 
 
 # ================================================================= routing configuration
@@ -451,8 +596,15 @@ def compose_email(data: ComposeIn, user: User = Depends(current_user), db: Sessi
     conv.customer_id = data.customer_id or conv.customer_id
     conv.lead_id = data.lead_id or conv.lead_id
     channels.link_customer(db, conv, addr)
+    if conv.status == "closed":
+        conv.status = "open"
+    if conv.owner_id is None:
+        conv.owner_id, conv.assigned_at = user.id, datetime.utcnow()
+    sess = sessions.on_message(db, conv, "out", user)
     db.add(Message(conversation_id=conv.id, direction="out", text=f"[{data.subject}]\n{data.text}", external_id=mid,
-                   sender_user_id=user.id))
+                   sender_user_id=user.id, session_id=sess.id))
+    chatlog.event("msg.out", conv=conv, sess=sess, user=user, source="email_compose", subject=data.subject,
+                  ext_msg=mid, len=len(data.text), text=chatlog.text_field(data.text))
     conv.last_text, conv.last_message_at = data.text[:300], datetime.utcnow()
     if conv.customer_id:
         db.add(Activity(kind="email", related_type="customer", related_id=conv.customer_id, user_id=user.id,

@@ -142,7 +142,7 @@ $("#logout").onclick = logout;
 function logout() {
   S.token = null; localStorage.removeItem("token");
   clearTimers(); clearInterval(S.unreadTimer); clearInterval(S.hbTimer);
-  if (S.token && S.me) fetch("/api/me/presence", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.token }, body: '{"status":"offline"}' }).catch(() => {});
+  if (S.token && S.me) fetch("/api/me/presence", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.token }, body: '{"status":"offline","source":"logout"}' }).catch(() => {});
   S.me = null;
   $("#shell").classList.add("hidden"); $("#login").classList.remove("hidden");
 }
@@ -181,6 +181,7 @@ function notifyAlerts(alerts) {
   const fresh = alerts.filter((a) => !S.seenAlerts.has(a.key));
   alerts.forEach((a) => S.seenAlerts.add(a.key));
   if (first || !fresh.length) return;
+  if (S.me?.presence === "busy" && !fresh.some((a) => a.mine)) return; // đang Bận: không làm phiền với khách mới
   const a = fresh[0], label = CHN[a.channel]?.label || a.channel;
   const title = a.mine ? `${a.name} vừa nhắn (${label})` : `Khách mới chờ tiếp nhận: ${a.name} (${label})`;
   beep();
@@ -209,7 +210,7 @@ const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.rol
 const ROUTES = {
   dashboard: ["Tổng quan", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
-  routing: ["Điều phối tương tác", (p) => viewRouting(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
+  routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
   assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
 };
 const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; };
