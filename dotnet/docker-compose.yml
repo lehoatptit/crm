@@ -1,0 +1,132 @@
+# OMINI-CRM (.NET) — toàn bộ hệ thống trên một máy chủ bằng Docker Compose.
+#   cp .env.example .env && nano .env      # điền mật khẩu, SECRET_KEY, PUBLIC_URL
+#   ./deploy/install.sh                     # hoặc: docker compose up -d --build
+# Cổng vào duy nhất: gateway (mặc định 127.0.0.1:8080) — đặt Nginx/HTTPS phía trước (deploy/nginx-omini.conf).
+
+x-env: &env
+  ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-omini};Username=${POSTGRES_USER:-omini};Password=${POSTGRES_PASSWORD:?Cần đặt POSTGRES_PASSWORD trong .env};Maximum Pool Size=${DB_POOL_SIZE:-40}"
+  SECRET_KEY: ${SECRET_KEY:?Cần đặt SECRET_KEY trong .env}
+  REDIS_URL: redis://redis:6379
+  LOG_DIR: /var/log/omini
+  UPLOAD_DIR: /data/uploads
+
+x-service: &service
+  restart: unless-stopped
+  env_file: .env
+  environment: *env
+  volumes:
+    - ${LOG_PATH:-./data/logs}:/var/log/omini
+  depends_on:
+    migrator:
+      condition: service_completed_successfully
+    redis:
+      condition: service_started
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 20s
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-omini}
+      POSTGRES_USER: ${POSTGRES_USER:-omini}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Cần đặt POSTGRES_PASSWORD trong .env}
+      TZ: Asia/Ho_Chi_Minh
+    command: ["postgres", "-c", "max_connections=${PG_MAX_CONNECTIONS:-300}", "-c", "shared_buffers=${PG_SHARED_BUFFERS:-256MB}"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "3" } }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  # Tạo/nâng cấp schema, (tùy chọn) nhập dữ liệu bản Python, tạo admin đầu tiên — chạy xong thì dừng.
+  migrator:
+    build: { context: ., args: { PROJECT: src/Tools/Omini.Migrator/Omini.Migrator.csproj } }
+    image: omini-crm/migrator:${TAG:-latest}
+    restart: "no"
+    env_file: .env
+    environment: *env
+    volumes:
+      - ${IMPORT_DIR:-./data/import}:/import:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  identity:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Identity/Omini.Identity/Omini.Identity.csproj } }
+    image: omini-crm/identity:${TAG:-latest}
+
+  crm:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Crm/Omini.Crm/Omini.Crm.csproj } }
+    image: omini-crm/crm:${TAG:-latest}
+
+  omnichannel:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Omnichannel/Omini.Omnichannel/Omini.Omnichannel.csproj } }
+    image: omini-crm/omnichannel:${TAG:-latest}
+    volumes:
+      - ${LOG_PATH:-./data/logs}:/var/log/omini
+      - ${UPLOAD_PATH:-./data/uploads}:/data/uploads
+
+  channels:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Channels/Omini.Channels/Omini.Channels.csproj } }
+    image: omini-crm/channels:${TAG:-latest}
+    volumes:
+      - ${LOG_PATH:-./data/logs}:/var/log/omini
+      - ${UPLOAD_PATH:-./data/uploads}:/data/uploads
+
+  files:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Files/Omini.Files/Omini.Files.csproj } }
+    image: omini-crm/files:${TAG:-latest}
+    volumes:
+      - ${LOG_PATH:-./data/logs}:/var/log/omini
+      - ${UPLOAD_PATH:-./data/uploads}:/data/uploads
+
+  reporting:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Reporting/Omini.Reporting/Omini.Reporting.csproj } }
+    image: omini-crm/reporting:${TAG:-latest}
+
+  realtime:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Realtime/Omini.Realtime/Omini.Realtime.csproj } }
+    image: omini-crm/realtime:${TAG:-latest}
+
+  gateway:
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Gateway/Omini.Gateway/Omini.Gateway.csproj } }
+    image: omini-crm/gateway:${TAG:-latest}
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
+    depends_on:
+      identity: { condition: service_started }
+      crm: { condition: service_started }
+      omnichannel: { condition: service_started }
+      channels: { condition: service_started }
+      files: { condition: service_started }
+      reporting: { condition: service_started }
+      realtime: { condition: service_started }
+
+volumes:
+  pgdata:

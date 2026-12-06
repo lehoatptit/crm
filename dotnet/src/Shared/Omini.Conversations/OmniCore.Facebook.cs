@@ -1,0 +1,222 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Omini.Shared.Data;
+using Omini.Shared.Domain;
+using Omini.Shared.Web;
+
+namespace Omini.Conversations;
+
+/// <summary>Bài viết & bình luận Fanpage: đồng bộ, nhận qua webhook feed, phân bổ (fbposts.py).</summary>
+public partial class OmniCore
+{
+    static readonly HashSet<string> PostItems = ["status", "post", "photo", "video", "share", "album", "link"];
+    public static readonly string[] OpenComment = ["new"]; // trạng thái còn chờ nhân viên trả lời
+
+    /// <summary>Webhook gửi giây unix; Graph API gửi '2026-12-06T10:00:00+0000'.</summary>
+    public static DateTime ParseTime(JsonNode? v)
+    {
+        if (v is null) return Clock.Now;
+        if (v.GetValueKind() == JsonValueKind.Number) return Clock.FromUnixMs((long)v.GetValue<double>() * 1000);
+        var s = v.GetValue<string>();
+        if (s == "") return Clock.Now;
+        if (s.All(char.IsDigit)) return Clock.FromUnixMs(long.Parse(s) * 1000);
+        if (s.Length > 5 && (s[^5] == '+' || s[^5] == '-') && s[^3] != ':') s = s[..^2] + ":" + s[^2..];
+        return DateTimeOffset.TryParse(s.Replace("Z", "+00:00"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d)
+            ? DateTime.SpecifyKind(d.UtcDateTime, DateTimeKind.Unspecified) : Clock.Now;
+    }
+
+    public async Task<string?> PageId() => (await Settings(true)).Get("fb_page_id");
+
+    public async Task<JsonObject> Graph(HttpMethod method, string path, Dictionary<string, string?>? qs = null, object? json = null)
+    {
+        var p = new Dictionary<string, string?>(qs ?? []) { ["access_token"] = await FbToken() };
+        var url = $"{FbGraph}/{path}?" + Qs(p.Select(kv => (kv.Key, kv.Value)).ToArray());
+        var (st, data, _) = await Call("facebook", method, url, json is null ? null : JsonBody(json));
+        if (st >= 400 || data.ContainsKey("error"))
+        {
+            var err = data["error"] as JsonObject ?? [];
+            var msg = S(err["message"]) ?? $"HTTP {st}";
+            if (err.Int("code") is 10 or 200 || msg.Contains("permission", StringComparison.OrdinalIgnoreCase))
+                msg += " — Page Access Token cần thêm quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement";
+            throw new ChannelError($"Facebook: {msg}");
+        }
+        return data;
+    }
+
+    async Task<FbPost> UpsertPost(string fbId, string? message = null, string? picture = null, string? permalink = null, JsonNode? created = null)
+    {
+        var post = await db.FbPosts.FirstOrDefaultAsync(p => p.FbId == fbId);
+        if (post is null)
+        {
+            post = new FbPost { FbId = fbId, CreatedTime = ParseTime(created), CreatedAt = Clock.Now };
+            db.FbPosts.Add(post);
+        }
+        if (message is not null) post.Message = message;
+        if (!string.IsNullOrEmpty(picture)) post.Picture = picture;
+        if (!string.IsNullOrEmpty(permalink)) post.Permalink = permalink;
+        await db.SaveChangesAsync();
+        return post;
+    }
+
+    async Task<FbPost> EnsurePost(string fbId)
+    {
+        if (await db.FbPosts.FirstOrDefaultAsync(p => p.FbId == fbId) is { } post) return post;
+        JsonObject data = [];
+        try { data = await Graph(HttpMethod.Get, fbId, new() { ["fields"] = "message,full_picture,permalink_url,created_time" }); }
+        catch (Exception e) { log.LogWarning("cannot fetch post {Id}: {Err}", fbId, e.Message); }
+        return await UpsertPost(fbId, S(data["message"]), S(data["full_picture"]), S(data["permalink_url"]), data["created_time"]);
+    }
+
+    async Task<FbComment?> UpsertComment(FbPost post, string fbId, string? parentFbId, string? fromId, string? fromName, string? message,
+        JsonNode? created, string? attachment = null)
+    {
+        var c = await db.FbComments.FirstOrDefaultAsync(x => x.FbId == fbId);
+        if (c is not null)
+        {   // sửa bình luận, hoặc trả lời đã lưu khi gửi từ CRM
+            if (message is not null) c.Message = message;
+            return c;
+        }
+        var pid = await PageId();
+        var isPage = !string.IsNullOrEmpty(pid) && fromId == pid;
+        FbComment? parent = null;
+        if (parentFbId == post.FbId) parentFbId = null; // bình luận gốc
+        if (parentFbId is not null) parent = await db.FbComments.FirstOrDefaultAsync(x => x.FbId == parentFbId);
+        c = new FbComment
+        {
+            FbId = fbId, PostId = post.Id, ParentFbId = parentFbId, FromId = fromId,
+            FromName = fromName.NullIfEmpty() ?? (isPage ? "Trang" : "Người dùng Facebook"), Message = message, Attachment = attachment,
+            CreatedTime = ParseTime(created), IsPage = isPage, Status = isPage ? "replied" : "new", CreatedAt = Clock.Now,
+        };
+        if (!isPage)
+            // giao cho người đang xử lý chuỗi: người được giao bình luận cha, người phụ trách bài, hoặc (ACD bật) nhân viên rảnh nhất
+            c.AssigneeId = parent?.AssigneeId ?? post.OwnerId ?? await AutoAgent();
+        else if (parent is { Status: "new" })
+        {
+            parent.Status = "replied"; // Trang trả lời trực tiếp trên Facebook
+            parent.RepliedAt = c.CreatedTime;
+        }
+        db.FbComments.Add(c);
+        await db.SaveChangesAsync();
+        return c;
+    }
+
+    async Task<int?> AutoAgent()
+    {
+        var c = await Cfg();
+        if (!RoutingCfg.MayDispatch(c)) return null;
+        var agents = await db.Users.Where(u => u.Active && u.AcceptChats).ToListAsync();
+        if (c.Get("routing_require_online") == "1") agents = agents.Where(u => u.Presence == "online").ToList();
+        if (agents.Count == 0) return null;
+        var pending = await db.FbComments.Where(x => OpenComment.Contains(x.Status) && x.AssigneeId != null).GroupBy(x => x.AssigneeId!.Value)
+            .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        return agents.OrderBy(u => pending.GetValueOrDefault(u.Id)).ThenBy(u => u.LastAssignedAt ?? DateTime.MinValue).ThenBy(u => u.Id).First().Id;
+    }
+
+    /// <summary>Xử lý `changes` (field = feed) trong một entry webhook của Trang.</summary>
+    public async Task HandleFeed(JsonObject entry)
+    {
+        var pid = S(entry["id"]) ?? "";
+        if (pid != "" && string.IsNullOrEmpty(await PageId())) { await SetSetting("fb_page_id", pid); await db.SaveChangesAsync(); }
+        foreach (var ch in Arr(entry["changes"]).OfType<JsonObject>())
+        {
+            if (S(ch["field"]) != "feed") continue;
+            var v = ch["value"] as JsonObject ?? [];
+            var (item, verb) = (S(v["item"]), S(v["verb"]));
+            var frm = v["from"] as JsonObject ?? [];
+            try
+            {
+                if (item is not null && PostItems.Contains(item) && S(v["post_id"]) is { Length: > 0 } postId)
+                {
+                    if (pid != "" && S(frm["id"]) is { Length: > 0 } fid && fid != pid) continue; // khách đăng lên tường Trang — không theo dõi
+                    if (verb == "remove")
+                    {
+                        if (await db.FbPosts.FirstOrDefaultAsync(p => p.FbId == postId) is { } post)
+                        {
+                            db.FbComments.RemoveRange(db.FbComments.Where(x => x.PostId == post.Id));
+                            db.FbPosts.Remove(post);
+                        }
+                    }
+                    else
+                        await UpsertPost(postId, S(v["message"]), item == "photo" ? S(v["link"]) : null, S(v["post"]?["permalink_url"]), v["created_time"]);
+                }
+                else if (item == "comment" && S(v["comment_id"]) is { Length: > 0 } cid)
+                {
+                    if (verb == "remove")
+                    {
+                        if (await db.FbComments.FirstOrDefaultAsync(x => x.FbId == cid) is { } c) c.Status = "removed";
+                    }
+                    else if (verb is "hide" or "unhide")
+                    {
+                        if (await db.FbComments.FirstOrDefaultAsync(x => x.FbId == cid) is { } c) c.Status = verb == "hide" ? "hidden" : "new";
+                    }
+                    else
+                    {
+                        var post = await EnsurePost(S(v["post_id"])!);
+                        await UpsertComment(post, cid, S(v["parent_id"]), S(frm["id"]), S(frm["name"]), S(v["message"]), v["created_time"],
+                            S(v["photo"]).NullIfEmpty() ?? S(v["video"]));
+                    }
+                }
+                await db.SaveChangesAsync();
+            }
+            catch (Exception e)
+            {
+                log.LogError(e, "feed change failed: {V}", v.ToJsonString());
+                db.ChangeTracker.Clear();
+            }
+        }
+        poke.Send("fb");
+    }
+
+    public async Task<Dictionary<string, object?>> SyncFacebook(int limitPosts = 25)
+    {
+        var me = await Graph(HttpMethod.Get, "me", new() { ["fields"] = "id,name" });
+        await SetSetting("fb_page_id", S(me["id"]));
+        var posts = Arr((await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = "id,message,full_picture,permalink_url,created_time", ["limit"] = limitPosts.ToString() }))["data"]);
+        int nPosts = 0, nComments = 0;
+        foreach (var p in posts.OfType<JsonObject>())
+        {
+            var post = await UpsertPost(S(p["id"])!, S(p["message"]), S(p["full_picture"]), S(p["permalink_url"]), p["created_time"]);
+            nPosts++;
+            string? after = null;
+            for (var i = 0; i < 10; i++) // tối đa 1000 bình luận mỗi bài
+            {
+                var qs = new Dictionary<string, string?>
+                {
+                    ["fields"] = "id,message,from,created_time,parent{id},attachment{url,media}", ["filter"] = "stream",
+                    ["order"] = "chronological", ["limit"] = "100", ["after"] = after,
+                };
+                var res = await Graph(HttpMethod.Get, $"{S(p["id"])}/comments", qs);
+                foreach (var c in Arr(res["data"]).OfType<JsonObject>())
+                {
+                    var frm = c["from"] as JsonObject ?? [];
+                    await UpsertComment(post, S(c["id"])!, S(c["parent"]?["id"]), S(frm["id"]), S(frm["name"]), S(c["message"]), c["created_time"], S(c["attachment"]?["url"]));
+                    nComments++;
+                }
+                after = S(res["paging"]?["cursors"]?["after"]);
+                if (res["paging"]?["next"] is null) break;
+            }
+            await db.SaveChangesAsync();
+        }
+        await db.SaveChangesAsync();
+        return new() { ["page"] = S(me["name"]), ["posts"] = nPosts, ["comments"] = nComments };
+    }
+
+    /// <summary>Thêm bản ghi bình luận trả lời của Trang (sau khi đăng lên Facebook).</summary>
+    public FbComment AddPageReply(FbComment c, string? newFbId, string text, User user, string? pageId)
+    {
+        var now = Clock.Now;
+        var r = new FbComment
+        {
+            FbId = newFbId.NullIfEmpty() ?? $"local-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0}", PostId = c.PostId,
+            ParentFbId = c.ParentFbId ?? c.FbId, FromId = pageId, FromName = "Trang", Message = text, CreatedTime = now, IsPage = true,
+            Status = "replied", RepliedBy = user.Id, CreatedAt = now,
+        };
+        db.FbComments.Add(r);
+        c.Status = "replied"; c.RepliedBy = user.Id; c.RepliedAt = now;
+        c.AssigneeId ??= user.Id;
+        return r;
+    }
+}

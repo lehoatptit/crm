@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 64" role="img" aria-label="OMINI-CRM">
+  <defs>
+    <linearGradient id="og" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset=".48" stop-color="#6366f1"/><stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="tg" x1="186" y1="0" x2="290" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#og)"/>
+  <g stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none" opacity=".55"><path d="M10 14h7l4 4"/><path d="M54 50h-7l-4-4"/><path d="M10 46h5"/></g>
+  <g fill="#fff" opacity=".85"><circle cx="10" cy="14" r="2.4"/><circle cx="54" cy="50" r="2.4"/><circle cx="10" cy="46" r="2.4"/></g>
+  <circle cx="32" cy="32" r="14" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-dasharray="66 8 10 8" transform="rotate(-62 32 32)"/>
+  <circle cx="44.6" cy="20.6" r="4.2" fill="#fff"/><circle cx="44.6" cy="20.6" r="1.8" fill="#22d3ee"/>
+  <rect x="28.5" y="28.5" width="7" height="7" rx="2" fill="#fff"/>
+  <text x="80" y="40" font-family="Inter,Segoe UI,Roboto,Arial,sans-serif" font-size="30" font-weight="800" letter-spacing="1.5" fill="#1e1b4b">OMINI<tspan fill="url(#tg)">-CRM</tspan></text>
+  <text x="81" y="56" font-family="Inter,Segoe UI,Roboto,Arial,sans-serif" font-size="10.5" font-weight="600" letter-spacing="3.2" fill="#64748b">OMNICHANNEL PLATFORM</text>
+</svg>

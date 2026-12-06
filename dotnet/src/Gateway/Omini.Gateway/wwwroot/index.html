@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OMINI-CRM</title>
+<link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+<meta name="theme-color" content="#4f46e5">
+<link rel="stylesheet" href="/style.css">
+<script>try{var t=localStorage.getItem("sf_theme")||"light";document.documentElement.dataset.theme=(t==="dark"||(t==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light"}catch(e){}</script>
+</head>
+<body>
+<div id="login" class="login hidden">
+  <div class="login-hero">
+    <div class="brand brand-lg"><img class="brand-mark" src="/brand/logo.svg" alt=""><span class="brand-txt"><b>OMINI<i>-CRM</i></b><small>Omnichannel Platform</small></span></div>
+    <div>
+      <h2>Quản lý khách hàng, hội thoại và doanh số trên một nền tảng.</h2>
+      <ul>
+        <li><span data-icon="inbox"></span>Hộp thư đa kênh: Zalo, Messenger, WhatsApp, Email, SMS, chat website</li>
+        <li><span data-icon="briefcase"></span>Quản lý cơ hội bán hàng trực quan, kéo-thả</li>
+        <li><span data-icon="sparkles"></span>AI chấm điểm khách tiềm năng, gợi ý trả lời, soạn email</li>
+      </ul>
+    </div>
+    <div style="opacity:.6;font-size:13px">Triển khai trên máy chủ của bạn — dữ liệu thuộc về bạn.</div>
+  </div>
+  <div class="login-form">
+    <form id="loginForm" class="login-card">
+      <div class="brand login-brand"><img class="brand-mark" src="/brand/logo.svg" alt=""><span class="brand-txt"><b>OMINI<i>-CRM</i></b><small>Omnichannel Platform</small></span></div>
+      <div>
+        <h1>Đăng nhập</h1>
+        <p class="muted" style="margin:6px 0 0">Chào mừng trở lại! Nhập thông tin tài khoản.</p>
+      </div>
+      <label>Email<input name="email" type="email" required autocomplete="username" placeholder="ban@congty.vn"></label>
+      <label>Mật khẩu<input name="password" type="password" required autocomplete="current-password" placeholder="••••••••"></label>
+      <button class="btn primary block" type="submit">Đăng nhập</button>
+      <div id="loginErr" class="err"></div>
+    </form>
+  </div>
+</div>
+
+<div id="shell" class="shell hidden">
+  <aside class="side">
+    <button class="side-collapse" id="sideCollapse" type="button" title="Thu gọn menu" aria-label="Thu gọn / mở rộng menu"><span data-icon="left"></span></button>
+    <a class="brand" href="#/home" id="brandHome" title="Về Bảng điều khiển"><img class="brand-mark" src="/brand/logo.svg" alt=""><span class="brand-txt"><b>OMINI<i>-CRM</i></b><small>Omnichannel Platform</small></span></a>
+    <nav id="nav">
+      <a href="#/home" data-r="home" class="nav-home"><span data-icon="home"></span>Bảng điều khiển</a>
+      <div class="nav-group"><span>Chăm sóc khách hàng</span></div>
+      <a href="#/inbox" data-r="inbox"><span data-icon="inbox"></span>Hộp thư đa kênh<span class="count hidden" id="navUnread"></span></a>
+      <a href="#/posts" data-r="posts"><span data-icon="post"></span>Bình luận Facebook<span class="count hidden" id="navPosts"></span></a>
+      <a href="#/internal" data-r="internal"><span data-icon="users"></span>Chat nội bộ<span class="count hidden" id="navInternal"></span></a>
+      <a href="#/monitor" data-r="monitor" class="lead-only"><span data-icon="monitor"></span>Giám sát nhân viên<span class="count warn hidden" id="navBusy"></span></a>
+      <a href="#/routing" data-r="routing" class="lead-only"><span data-icon="route"></span>Điều phối tương tác<span class="count warn hidden" id="navQueue"></span></a>
+      <a href="#/reports" data-r="reports"><span data-icon="chart"></span>Báo cáo CSKH</a>
+      <a href="#/quick" data-r="quick"><span data-icon="copy"></span>Mẫu trả lời nhanh</a>
+      <div class="nav-group"><span>Bán hàng</span></div>
+      <a href="#/dashboard" data-r="dashboard"><span data-icon="grid"></span>Tổng quan kinh doanh</a>
+      <a href="#/leads" data-r="leads"><span data-icon="target"></span>Khách tiềm năng</a>
+      <a href="#/customers" data-r="customers"><span data-icon="users"></span>Khách hàng</a>
+      <a href="#/deals" data-r="deals"><span data-icon="briefcase"></span>Cơ hội bán hàng</a>
+      <a href="#/tasks" data-r="tasks"><span data-icon="check"></span>Công việc</a>
+      <a href="#/assistant" data-r="assistant"><span data-icon="sparkles"></span>Trợ lý AI</a>
+      <div class="nav-group"><span>Hệ thống</span></div>
+      <a href="#/channels" data-r="channels" class="admin-only"><span data-icon="plug"></span>Kênh kết nối</a>
+      <a href="#/users" data-r="users" class="admin-only"><span data-icon="shield"></span>Người dùng</a>
+      <a href="#/settings" data-r="settings"><span data-icon="settings"></span>Cài đặt</a>
+    </nav>
+    <div class="side-card">
+      <div class="av-wrap"><div id="meAv"></div><span class="pdot offline" id="meDot"></span></div>
+      <div class="who"><b id="meName"></b><span id="meRole"></span></div>
+      <button class="icon-btn" id="logout" title="Đăng xuất"><span data-icon="logout"></span></button>
+    </div>
+  </aside>
+  <div class="nav-backdrop" id="navBackdrop"></div>
+  <div class="content">
+    <header class="topbar">
+      <button class="icon-btn nav-toggle" id="navToggle" type="button" aria-label="Mở menu"><span data-icon="menu"></span></button>
+      <div class="crumb" id="crumb"></div>
+      <div class="gsearch">
+        <span data-icon="search"></span>
+        <input id="gq" placeholder="Tìm khách hàng, khách tiềm năng, số điện thoại..." autocomplete="off">
+        <div class="gresults hidden" id="gres"></div>
+      </div>
+      <div class="presence" id="presence"></div>
+      <button class="icon-btn" id="themeBtn" type="button" title="Giao diện tối"></button>
+      <span class="rt-dot" id="rtDot"></span>
+      <a class="icon-btn" href="#/inbox" title="Tương tác mới"><span data-icon="bell"></span><span class="dot hidden" id="bellDot"></span></a>
+    </header>
+    <main id="view" class="main"></main>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/omni.js"></script>
+<script src="/home.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,220 @@
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+
+namespace Omini.Shared.Data;
+
+/// <summary>Thời gian hệ thống: UTC không kèm múi giờ (giống bản Python), giờ Việt Nam = UTC+7.</summary>
+public static class Clock
+{
+    public static readonly TimeSpan Vn = TimeSpan.FromHours(7);
+    public static DateTime Now => DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
+    public static DateTime VnNow => Now + Vn;
+    public static DateOnly VnToday => DateOnly.FromDateTime(VnNow);
+    /// <summary>Thời điểm UTC của 00:00 giờ Việt Nam, lùi <paramref name="daysBack"/> ngày.</summary>
+    public static DateTime VnMidnightUtc(int daysBack = 0) => VnNow.Date - Vn - TimeSpan.FromDays(daysBack);
+    public static DateTime FromUnixMs(long ms) => DateTime.SpecifyKind(DateTime.UnixEpoch.AddMilliseconds(ms), DateTimeKind.Unspecified);
+}
+
+/// <summary>
+/// Một CSDL PostgreSQL, mỗi module một schema: identity · crm · omni · social · files · system.
+/// Service nào sở hữu schema nào được ghi rõ trong docs/KIEN_TRUC_DOTNET.md (mục 3).
+/// </summary>
+public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
+{
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Team> Teams => Set<Team>();
+    public DbSet<PresenceLog> PresenceLogs => Set<PresenceLog>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<Deal> Deals => Set<Deal>();
+    public DbSet<TaskItem> Tasks => Set<TaskItem>();
+    public DbSet<Activity> Activities => Set<Activity>();
+    public DbSet<Conversation> Conversations => Set<Conversation>();
+    public DbSet<Message> Messages => Set<Message>();
+    public DbSet<ConversationSession> Sessions => Set<ConversationSession>();
+    public DbSet<CaseTicket> CaseTickets => Set<CaseTicket>();
+    public DbSet<Survey> Surveys => Set<Survey>();
+    public DbSet<RoutingRule> RoutingRules => Set<RoutingRule>();
+    public DbSet<QuickReply> QuickReplies => Set<QuickReply>();
+    public DbSet<InternalMessage> InternalMessages => Set<InternalMessage>();
+    public DbSet<InternalRead> InternalReads => Set<InternalRead>();
+    public DbSet<FbPost> FbPosts => Set<FbPost>();
+    public DbSet<FbComment> FbComments => Set<FbComment>();
+    public DbSet<Upload> Uploads => Set<Upload>();
+    public DbSet<Setting> Settings => Set<Setting>();
+
+    /// <summary>Bảng → (schema, tên bảng). Dùng chung cho Migrator khi chuyển dữ liệu từ bản Python.</summary>
+    public static readonly (Type Type, string Schema, string Table)[] Map =
+    [
+        (typeof(Team), "identity", "teams"),
+        (typeof(User), "identity", "users"),
+        (typeof(PresenceLog), "identity", "presence_logs"),
+        (typeof(Customer), "crm", "customers"),
+        (typeof(Lead), "crm", "leads"),
+        (typeof(Deal), "crm", "deals"),
+        (typeof(TaskItem), "crm", "tasks"),
+        (typeof(Activity), "crm", "activities"),
+        (typeof(Conversation), "omni", "conversations"),
+        (typeof(Message), "omni", "messages"),
+        (typeof(ConversationSession), "omni", "conversation_sessions"),
+        (typeof(CaseTicket), "omni", "case_tickets"),
+        (typeof(Survey), "omni", "surveys"),
+        (typeof(RoutingRule), "omni", "routing_rules"),
+        (typeof(QuickReply), "omni", "quick_replies"),
+        (typeof(InternalMessage), "omni", "internal_messages"),
+        (typeof(InternalRead), "omni", "internal_reads"),
+        (typeof(FbPost), "social", "fb_posts"),
+        (typeof(FbComment), "social", "fb_comments"),
+        (typeof(Upload), "files", "uploads"),
+        (typeof(Setting), "system", "settings"),
+    ];
+
+    public static string Snake(string name)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (char.IsUpper(c))
+            {
+                if (i > 0 && (char.IsLower(name[i - 1]) || char.IsDigit(name[i - 1]))) sb.Append('_');
+                sb.Append(char.ToLowerInvariant(c));
+            }
+            else sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        foreach (var (type, schema, table) in Map)
+            b.Entity(type).ToTable(table, schema);
+
+        b.Entity<Setting>().HasKey(x => x.Key);
+        b.Entity<InternalRead>().HasKey(x => new { x.UserId, x.Room });
+
+        // độ dài cột giống bản Python
+        b.Entity<User>(e =>
+        {
+            e.Property(x => x.Email).HasMaxLength(200); e.HasIndex(x => x.Email).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.PasswordHash).HasMaxLength(300);
+            e.Property(x => x.Role).HasMaxLength(20); e.Property(x => x.Skills).HasMaxLength(400);
+            e.Property(x => x.Presence).HasMaxLength(10); e.Property(x => x.PresenceReason).HasMaxLength(120);
+            e.HasIndex(x => x.TeamId);
+        });
+        b.Entity<Team>(e => { e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Description).HasMaxLength(400); });
+        b.Entity<PresenceLog>(e =>
+        {
+            e.Property(x => x.Status).HasMaxLength(10); e.Property(x => x.Reason).HasMaxLength(120); e.Property(x => x.Source).HasMaxLength(20);
+            e.HasIndex(x => x.UserId); e.HasIndex(x => x.StartedAt); e.HasIndex(x => x.EndedAt);
+        });
+        b.Entity<Customer>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Kind).HasMaxLength(20); e.Property(x => x.Phone).HasMaxLength(50);
+            e.Property(x => x.Email).HasMaxLength(200); e.Property(x => x.Company).HasMaxLength(200); e.Property(x => x.Address).HasMaxLength(400);
+            e.Property(x => x.Source).HasMaxLength(100); e.Property(x => x.Tags).HasMaxLength(400);
+            e.HasIndex(x => x.Name); e.HasIndex(x => x.Phone); e.HasIndex(x => x.OwnerId);
+        });
+        b.Entity<Lead>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Phone).HasMaxLength(50); e.Property(x => x.Email).HasMaxLength(200);
+            e.Property(x => x.Company).HasMaxLength(200); e.Property(x => x.Source).HasMaxLength(100); e.Property(x => x.Status).HasMaxLength(20);
+            e.HasIndex(x => x.Name); e.HasIndex(x => x.Phone); e.HasIndex(x => x.OwnerId);
+        });
+        b.Entity<Deal>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(200); e.Property(x => x.Stage).HasMaxLength(20);
+            e.HasIndex(x => x.CustomerId); e.HasIndex(x => x.OwnerId);
+        });
+        b.Entity<TaskItem>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(300); e.Property(x => x.Priority).HasMaxLength(10); e.Property(x => x.RelatedType).HasMaxLength(20);
+            e.HasIndex(x => x.OwnerId); e.HasIndex(x => new { x.RelatedType, x.RelatedId });
+        });
+        b.Entity<Activity>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(20); e.Property(x => x.RelatedType).HasMaxLength(20);
+            e.HasIndex(x => x.RelatedType); e.HasIndex(x => x.RelatedId);
+        });
+        b.Entity<Conversation>(e =>
+        {
+            e.Property(x => x.Channel).HasMaxLength(20); e.Property(x => x.ExternalUserId).HasMaxLength(100);
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Avatar).HasMaxLength(600); e.Property(x => x.LastText).HasMaxLength(300);
+            e.Property(x => x.Status).HasMaxLength(10); e.Property(x => x.Skill).HasMaxLength(100); e.Property(x => x.Tags).HasMaxLength(400);
+            e.Property(x => x.Subject).HasMaxLength(300); e.Property(x => x.Contact).HasMaxLength(300);
+            e.HasIndex(x => new { x.Channel, x.ExternalUserId }).IsUnique();
+            e.HasIndex(x => x.LastMessageAt); e.HasIndex(x => x.Status); e.HasIndex(x => x.WaitingSince);
+            e.HasIndex(x => x.SessionId); e.HasIndex(x => x.OwnerId); e.HasIndex(x => x.CustomerId); e.HasIndex(x => x.LeadId);
+        });
+        b.Entity<Message>(e =>
+        {
+            e.Property(x => x.Direction).HasMaxLength(4); e.Property(x => x.ExternalId).HasMaxLength(200);
+            e.Property(x => x.Status).HasMaxLength(10); e.Property(x => x.Error).HasMaxLength(500);
+            e.HasIndex(x => x.ConversationId); e.HasIndex(x => x.ExternalId); e.HasIndex(x => x.SessionId); e.HasIndex(x => x.CreatedAt);
+        });
+        b.Entity<ConversationSession>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(40); e.Property(x => x.Channel).HasMaxLength(20);
+            e.Property(x => x.OpenedBy).HasMaxLength(20); e.Property(x => x.CloseReason).HasMaxLength(40);
+            e.HasIndex(x => x.ConversationId); e.HasIndex(x => x.Code); e.HasIndex(x => x.OpenedAt);
+            e.HasIndex(x => x.AgentId); e.HasIndex(x => x.ClosedAt);
+        });
+        b.Entity<CaseTicket>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(30); e.HasIndex(x => x.Code).IsUnique();
+            e.HasIndex(x => x.SessionId).IsUnique(); // mỗi phiên đúng MỘT phiếu
+            e.Property(x => x.Channel).HasMaxLength(20); e.Property(x => x.Category).HasMaxLength(60); e.Property(x => x.Result).HasMaxLength(20);
+            e.HasIndex(x => x.ConversationId); e.HasIndex(x => x.Channel); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.CreatedAt);
+        });
+        b.Entity<Survey>(e =>
+        {
+            e.Property(x => x.Token).HasMaxLength(40); e.HasIndex(x => x.Token).IsUnique();
+            e.HasIndex(x => x.SessionId).IsUnique();
+            e.Property(x => x.Channel).HasMaxLength(20); e.Property(x => x.SendStatus).HasMaxLength(10);
+            e.Property(x => x.SendError).HasMaxLength(500); e.Property(x => x.AnsweredVia).HasMaxLength(10);
+            e.HasIndex(x => x.ConversationId); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.SentAt); e.HasIndex(x => x.AnsweredAt);
+        });
+        b.Entity<RoutingRule>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Channel).HasMaxLength(20);
+            e.Property(x => x.Keywords).HasMaxLength(500); e.Property(x => x.Skill).HasMaxLength(100);
+        });
+        b.Entity<QuickReply>(e => { e.Property(x => x.Shortcut).HasMaxLength(50); e.Property(x => x.Title).HasMaxLength(200); e.HasIndex(x => x.Shortcut); });
+        b.Entity<InternalMessage>(e => { e.Property(x => x.Room).HasMaxLength(50); e.HasIndex(x => x.Room); });
+        b.Entity<InternalRead>(e => e.Property(x => x.Room).HasMaxLength(50));
+        b.Entity<FbPost>(e =>
+        {
+            e.Property(x => x.FbId).HasMaxLength(100); e.HasIndex(x => x.FbId).IsUnique();
+            e.Property(x => x.Picture).HasMaxLength(1000); e.Property(x => x.Permalink).HasMaxLength(500); e.HasIndex(x => x.CreatedTime);
+        });
+        b.Entity<FbComment>(e =>
+        {
+            e.Property(x => x.FbId).HasMaxLength(100); e.HasIndex(x => x.FbId).IsUnique();
+            e.Property(x => x.ParentFbId).HasMaxLength(100); e.Property(x => x.FromId).HasMaxLength(100);
+            e.Property(x => x.FromName).HasMaxLength(200); e.Property(x => x.Attachment).HasMaxLength(1000); e.Property(x => x.Status).HasMaxLength(10);
+            e.HasIndex(x => x.PostId); e.HasIndex(x => x.ParentFbId); e.HasIndex(x => x.CreatedTime); e.HasIndex(x => x.Status); e.HasIndex(x => x.AssigneeId);
+        });
+        b.Entity<Upload>(e =>
+        {
+            e.Property(x => x.Token).HasMaxLength(40); e.HasIndex(x => x.Token).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(255); e.Property(x => x.Mime).HasMaxLength(120); e.Property(x => x.Kind).HasMaxLength(10);
+            e.Property(x => x.Path).HasMaxLength(500); e.Property(x => x.Sha256).HasMaxLength(64); e.Property(x => x.Source).HasMaxLength(10);
+            e.HasIndex(x => x.ConversationId);
+        });
+        b.Entity<Setting>(e => e.Property(x => x.Key).HasMaxLength(100));
+
+        // snake_case cho mọi cột + thời gian không múi giờ (UTC naive như bản Python)
+        foreach (var et in b.Model.GetEntityTypes())
+        {
+            foreach (var p in et.GetProperties())
+            {
+                p.SetColumnName(Snake(p.Name));
+                if (p.ClrType == typeof(DateTime) || p.ClrType == typeof(DateTime?))
+                    p.SetColumnType("timestamp without time zone");
+            }
+            foreach (var k in et.GetKeys()) k.SetName("pk_" + et.GetTableName());
+            foreach (var ix in et.GetIndexes())
+                ix.SetDatabaseName("ix_" + et.GetTableName() + "_" + string.Join("_", ix.Properties.Select(p => Snake(p.Name))));
+        }
+    }
+}

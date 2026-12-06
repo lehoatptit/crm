@@ -1,0 +1,152 @@
+# OMINI-CRM — bản .NET (Docker)
+
+CRM + chăm sóc khách hàng đa kênh (Zalo OA, Facebook Messenger & Fanpage, WhatsApp, SMS, Email, khung chat website) viết lại bằng **.NET 10**, chia **microservice**, chạy bằng **Docker Compose**. Giao diện và API giống hệt bản Python: người dùng không thấy khác biệt, có thể nhập nguyên dữ liệu bản cũ.
+
+- Kiến trúc, danh sách service, **bảng CSDL theo từng tính năng**: [docs/KIEN_TRUC.md](docs/KIEN_TRUC.md)
+- Thư mục này độc lập với bản Python ở thư mục gốc; chỉ cần thư mục `dotnet/` để triển khai.
+
+## 1. Yêu cầu máy chủ
+
+- Linux 64-bit (Ubuntu 22.04/24.04, Debian 12…), tối thiểu 2 vCPU / 4 GB RAM / 40 GB SSD.
+- Docker Engine 24+ và Docker Compose v2 (`docker compose version`):
+  ```bash
+  curl -fsSL https://get.docker.com | sh
+  ```
+- Nginx + certbot (HTTPS) — bắt buộc nếu dùng webhook Zalo / Facebook / WhatsApp (các nền tảng chỉ gọi HTTPS).
+
+## 2. Cài đặt
+
+```bash
+git clone https://github.com/lehoatptit/crm.git /opt/omini-crm
+cd /opt/omini-crm/dotnet
+cp .env.example .env
+nano .env          # sửa PUBLIC_URL, ADMIN_EMAIL; các ô mật khẩu để trống sẽ được tự sinh
+./deploy/install.sh
+```
+
+`install.sh` sẽ: sinh `POSTGRES_PASSWORD`, `SECRET_KEY`, `ADMIN_PASSWORD` còn trống (in mật khẩu admin ra màn hình) → tạo `data/uploads`, `data/logs`, `data/import` → build 9 ảnh Docker → chạy toàn bộ → cài logrotate. Lần đầu build mất khoảng 5–10 phút.
+
+Kiểm tra:
+
+```bash
+docker compose ps
+```
+
+```bash
+curl -s http://127.0.0.1:8080/api/health
+```
+
+### Nginx + HTTPS
+
+```bash
+sudo cp deploy/nginx-omini.conf /etc/nginx/sites-available/omini-crm
+sudo sed -i 's/DOMAIN_HERE/crm.ten-mien.vn/' /etc/nginx/sites-available/omini-crm
+sudo ln -s /etc/nginx/sites-available/omini-crm /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d crm.ten-mien.vn
+```
+
+Mở `https://crm.ten-mien.vn`, đăng nhập bằng `ADMIN_EMAIL` / mật khẩu admin, rồi vào **Kênh kết nối** để nối Zalo, Facebook, WhatsApp, SMS, Email (giao diện hiển thị sẵn URL webhook để dán vào trang quản trị của từng nền tảng).
+
+Không dùng Nginx (chỉ thử nghiệm): đặt `HTTP_BIND=0.0.0.0` trong `.env` rồi `docker compose up -d`.
+
+## 3. Chuyển từ bản Python đang chạy
+
+1. Sao lưu bản cũ (`deploy/backup.sh` của bản Python).
+2. Trong `dotnet/.env`:
+   - `SECRET_KEY=` **giá trị cũ** trong `.env` bản Python → người dùng không phải đăng nhập lại, khung chat website và link tệp cũ vẫn chạy.
+   - Nguồn dữ liệu:
+     - SQLite: `cp /opt/saleflow-crm/data/crm.db data/import/` và `IMPORT_FROM=sqlite:////import/crm.db`
+     - PostgreSQL: `IMPORT_FROM=postgresql://user:matkhau@172.17.0.1:5432/crm` (CSDL cũ phải cho phép kết nối từ mạng Docker)
+3. Chép ảnh / tệp: `cp -a /opt/saleflow-crm/data/uploads/. data/uploads/ && chown -R 1654:1654 data/uploads`
+4. Dừng bản Python (`systemctl stop saleflow-crm`), chạy `./deploy/install.sh` (hoặc `docker compose up -d --build`).
+5. Xem kết quả nhập: `docker compose logs migrator` — in số dòng đã chép cho từng bảng.
+6. Đổi Nginx sang `deploy/nginx-omini.conf` (cổng 8080 thay 8000). URL webhook giữ nguyên nên không phải cấu hình lại Zalo / Facebook / WhatsApp.
+7. Sau khi nhập xong, xóa `IMPORT_FROM` khỏi `.env` (để trống). Migrator không bao giờ nhập đè lên CSDL đã có dữ liệu trừ khi `IMPORT_FORCE=1`.
+
+## 4. Vận hành hằng ngày
+
+| Việc | Lệnh (chạy trong `/opt/omini-crm/dotnet`) |
+|---|---|
+| Trạng thái | `docker compose ps` |
+| Cập nhật mã mới | `./deploy/update.sh` (sao lưu → `git pull` → build → chạy lại; schema tự nâng cấp) |
+| Sao lưu | `./deploy/backup.sh` → `backups/db-*.dump` + `backups/uploads-*.tar.gz`, giữ 14 bản |
+| Sao lưu tự động 2h sáng | `crontab -e` → `0 2 * * * cd /opt/omini-crm/dotnet && ./deploy/backup.sh >> backups/backup.log 2>&1` |
+| Khôi phục | `./deploy/restore.sh backups/db-....dump backups/uploads-....tar.gz` |
+| Khởi động lại 1 service | `docker compose restart omnichannel` |
+| Dừng / chạy toàn bộ | `docker compose down` / `docker compose up -d` (dữ liệu giữ trong volume `pgdata` và `data/`) |
+| Vào CSDL | `docker compose exec postgres psql -U omini omini` |
+| Mở rộng | `docker compose up -d --scale omnichannel=2 --scale channels=2` rồi `docker compose restart gateway` |
+
+Nên đưa cả thư mục `backups/` ra máy khác (rsync / object storage) — sao lưu nằm cùng máy chủ không chống được hỏng ổ đĩa.
+
+## 5. Log & tra lỗi
+
+Log file trên máy chủ (giống bản Python, mỗi sự kiện một dòng, giờ Việt Nam), trong `data/logs/`:
+
+| File | Nội dung |
+|---|---|
+| `chat/conversations.log` | Tin vào / ra, mở / nhận / chuyển / đóng case (mã `C12-S3`), phiếu (`PH-…`), khảo sát |
+| `chat/agents.log` | Đăng nhập, Sẵn sàng / Bận / Ngoại tuyến, nhận chat |
+| `connection/webhook.log` | Webhook nhận từ Zalo, Facebook, WhatsApp, SMS (chữ ký, xử lý xong / lỗi) |
+| `connection/channel-api.log` | Gọi API ra ngoài (gửi tin, làm mới token Zalo, IMAP/SMTP, Claude) và thời gian phản hồi |
+| `service/service.log`, `service/error.log`, `service/access.log` | Khởi động, lỗi, truy cập API |
+
+```bash
+grep 'session=C12-S3' data/logs/chat/conversations.log
+```
+
+```bash
+tail -f data/logs/service/error.log
+```
+
+```bash
+docker compose logs -f --tail 100 channels
+```
+
+Mỗi dòng có `svc=` cho biết service ghi. Nội dung tin nhắn trong log: `LOG_MESSAGE_TEXT=short|full|off`.
+
+## 6. Cấu hình `.env` chính
+
+| Biến | Ý nghĩa |
+|---|---|
+| `POSTGRES_PASSWORD`, `SECRET_KEY` | Bắt buộc. `SECRET_KEY` ký token đăng nhập, token chat web, link tệp — đổi là mọi người phải đăng nhập lại |
+| `PUBLIC_URL` | Địa chỉ HTTPS công khai (link webhook, khảo sát, tệp gửi qua Zalo / Messenger) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Tài khoản admin tạo khi CSDL chưa có người dùng |
+| `HTTP_BIND`, `HTTP_PORT` | Nơi gateway lắng nghe (mặc định `127.0.0.1:8080`) |
+| `UPLOAD_PATH`, `LOG_PATH`, `IMPORT_DIR`, `UPLOAD_MAX_MB` | Thư mục dữ liệu, giới hạn tệp tải lên |
+| `IMPORT_FROM`, `IMPORT_FORCE` | Nhập dữ liệu bản Python |
+| `TOKEN_HOURS` | Thời hạn phiên đăng nhập |
+| `PUBLIC_LEAD_KEY` | Khóa cho form website gửi khách tiềm năng (`POST /api/public/leads`, header `X-Api-Key`) |
+| `ANTHROPIC_API_KEY`, `AI_MODEL` | Trợ lý AI (cũng nhập được trong giao diện) |
+| `DB_POOL_SIZE`, `PG_MAX_CONNECTIONS` | Số kết nối CSDL |
+| `TAG` | Nhãn phiên bản ảnh Docker (`omini-crm/<service>:TAG`) |
+
+## 7. Phát triển
+
+```bash
+dotnet build OminiCrm.sln
+```
+
+Thêm migration khi đổi thực thể (cần `dotnet tool install -g dotnet-ef`):
+
+```bash
+dotnet ef migrations add TenMigration -p src/Tools/Omini.Migrator -s src/Tools/Omini.Migrator
+```
+
+Cấu trúc:
+
+```
+dotnet/
+├── Dockerfile                 # một Dockerfile cho mọi service (build-arg PROJECT)
+├── docker-compose.yml         # postgres, redis, migrator, 7 service, gateway
+├── .env.example
+├── deploy/                    # install / update / backup / restore, nginx, logrotate
+├── docs/KIEN_TRUC.md
+└── src/
+    ├── Gateway/Omini.Gateway          # YARP + giao diện web (wwwroot)
+    ├── Services/Identity|Crm|Omnichannel|Channels|Files|Reporting|Realtime
+    ├── Shared/Omini.Shared            # dữ liệu, xác thực, JSON, log, tệp, AI
+    ├── Shared/Omini.Conversations     # lõi đa kênh: nhận/gửi tin, case, điều phối, khảo sát
+    └── Tools/Omini.Migrator           # migration EF Core, nhập dữ liệu bản Python, tạo admin
+```

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Đánh giá mức độ hài lòng</title>
+<link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+<style>
+  *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f4f5fb;color:#111827;min-height:100vh;display:grid;place-items:center;padding:20px}
+  .card{background:#fff;border-radius:20px;box-shadow:0 20px 60px rgba(17,24,39,.12);max-width:440px;width:100%;overflow:hidden}
+  .hd{padding:22px 24px;color:#fff;background:var(--c,#4f46e5)}.hd b{font-size:18px;display:block}.hd small{opacity:.9}
+  .bd{padding:24px}.q{font-size:15px;line-height:1.5;margin:0 0 18px}
+  .stars{display:flex;justify-content:center;gap:6px;margin:6px 0 4px}
+  .stars button{border:0;background:none;font-size:44px;line-height:1;cursor:pointer;color:#d1d5db;padding:0 2px;transition:transform .12s,color .12s}
+  .stars button.on{color:#f59e0b}.stars button:hover{transform:scale(1.12)}
+  .lab{text-align:center;color:#6b7280;font-size:13px;height:18px;margin-bottom:14px}
+  textarea{width:100%;min-height:96px;border:1px solid #e5e7eb;border-radius:12px;padding:12px;font:inherit;font-size:14px;resize:vertical;outline:none}textarea:focus{border-color:#a5b4fc}
+  .send{width:100%;margin-top:14px;border:0;border-radius:12px;padding:13px;font-size:15px;font-weight:600;color:#fff;background:var(--c,#4f46e5);cursor:pointer}.send:disabled{opacity:.5;cursor:default}
+  .pb{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:#9ca3af;padding:0 0 16px}.pb img{width:14px;height:14px}
+  .done{text-align:center;padding:30px 24px}.done .ok{font-size:46px}.err{color:#dc2626;font-size:13px;margin-top:10px;text-align:center}
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="hd"><b id="brand">Đánh giá hỗ trợ</b><small>Khảo sát mức độ hài lòng</small></div>
+  <div class="bd" id="bd"><p class="q">Đang tải...</p></div>
+  <div class="pb"><img src="/brand/favicon.svg" alt="">Vận hành bởi OMINI-CRM</div>
+</div>
+<script>
+(function () {
+  var token = location.pathname.split("/").filter(Boolean).pop();
+  var LABELS = ["", "Rất không hài lòng", "Không hài lòng", "Bình thường", "Hài lòng", "Rất hài lòng"];
+  var score = 0, bd = document.getElementById("bd");
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function thanks() { bd.innerHTML = '<div class="done"><div class="ok">🎉</div><h2 style="margin:8px 0">Cảm ơn anh/chị!</h2><p style="color:#6b7280;margin:0">Đánh giá của anh/chị đã được ghi nhận và giúp chúng tôi phục vụ tốt hơn.</p></div>'; }
+  fetch("/api/survey/" + encodeURIComponent(token)).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "Không tìm thấy khảo sát"); return d; }); }).then(function (d) {
+    document.getElementById("brand").textContent = d.brand;
+    document.getElementById("card").style.setProperty("--c", /^#[0-9a-f]{3,8}$/i.test(d.color) ? d.color : "#4f46e5");
+    score = d.score || 0;
+    bd.innerHTML = '<p class="q">Anh/chị hài lòng thế nào với hỗ trợ' + (d.agent ? " của <b>" + esc(d.agent) + "</b>" : "") + ' vừa qua?</p>' +
+      '<div class="stars" id="st">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-s="' + i + '" aria-label="' + i + ' sao">★</button>'; }).join("") + "</div>" +
+      '<div class="lab" id="lab"></div><textarea id="cm" maxlength="2000" placeholder="Góp ý thêm (không bắt buộc)">' + esc(d.comment || "") + '</textarea>' +
+      '<button class="send" id="send">' + (d.score ? "Cập nhật đánh giá" : "Gửi đánh giá") + '</button><div class="err" id="err"></div>';
+    var btns = document.querySelectorAll("#st button");
+    function paint(n) { btns.forEach(function (b, i) { b.classList.toggle("on", i < n); }); document.getElementById("lab").textContent = LABELS[n] || ""; document.getElementById("send").disabled = !score; }
+    btns.forEach(function (b) {
+      b.onclick = function () { score = +b.dataset.s; paint(score); };
+      b.onmouseenter = function () { paint(+b.dataset.s); };
+      b.onmouseleave = function () { paint(score); };
+    });
+    paint(score);
+    document.getElementById("send").onclick = function (e) {
+      e.target.disabled = true;
+      fetch("/api/survey/" + encodeURIComponent(token), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ score: score, comment: document.getElementById("cm").value }) })
+        .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "Có lỗi xảy ra"); }); })
+        .then(thanks).catch(function (err) { document.getElementById("err").textContent = err.message; e.target.disabled = false; });
+    };
+  }).catch(function (e) { bd.innerHTML = '<p class="q">' + esc(e.message) + "</p>"; });
+})();
+</script>
+</body>
+</html>
