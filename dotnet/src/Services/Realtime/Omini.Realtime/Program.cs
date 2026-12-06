@@ -99,6 +99,7 @@ sealed class Hub(IServiceScopeFactory sf, ILogger<Hub> log) : BackgroundService
             ["internal"] = S(await db.InternalMessages.MaxAsync(m => (int?)m.Id)),
             ["fb"] = S(await db.FbComments.MaxAsync(c => (int?)c.Id)),
             ["survey"] = S(await db.Surveys.MaxAsync(s => s.AnsweredAt)),
+            ["call"] = S(await db.Calls.MaxAsync(c => (DateTime?)c.UpdatedAt)),
         };
     }
 

@@ -120,9 +120,40 @@ Mỗi dòng có `svc=` cho biết service ghi. Nội dung tin nhắn trong log: 
 | `PUBLIC_LEAD_KEY` | Khóa cho form website gửi khách tiềm năng (`POST /api/public/leads`, header `X-Api-Key`) |
 | `ANTHROPIC_API_KEY`, `AI_MODEL` | Trợ lý AI (cũng nhập được trong giao diện) |
 | `DB_POOL_SIZE`, `PG_MAX_CONNECTIONS` | Số kết nối CSDL |
+| `RECORDING_PATH` | Thư mục ghi âm của Asterisk gắn vào service telephony (chỉ đọc), vd `/var/spool/asterisk/monitor` |
+| `AMI_LOG_EVENTS` | `1` = ghi toàn bộ sự kiện AMI vào `logs/connection/ami.log` để dò lỗi |
 | `TAG` | Nhãn phiên bản ảnh Docker (`omini-crm/<service>:TAG`) |
 
-## 7. Phát triển
+## 7. Kênh gọi điện (Asterisk / FreePBX)
+
+Tính năng: popup thông tin khách khi máy lẻ đổ chuông, click-to-call (bấm số ở mọi nơi), softphone trên trình duyệt (WebRTC), lịch sử + nghe/tải ghi âm, báo cáo cuộc gọi. Mỗi cuộc gọi kết thúc thành một tin trong **Hộp thư đa kênh** (kênh «Cuộc gọi») — gọi nhỡ vào hàng chờ để gọi lại như các kênh chat.
+
+**Bước 1 — tài khoản AMI trên tổng đài** (FreePBX: *Settings → Asterisk Manager Users*, hoặc `/etc/asterisk/manager_custom.conf`):
+
+```ini
+[omini]
+secret = MatKhauManh
+deny = 0.0.0.0/0.0.0.0
+permit = <IP máy chủ CRM>/255.255.255.255
+read = system,call,agent,user,dialplan,cdr,reporting
+write = system,call,originate,reporting
+```
+
+```bash
+asterisk -rx "manager reload"
+```
+
+Mở cổng TCP 5038 của tổng đài **chỉ cho IP máy chủ CRM**. Tổng đài cài cùng máy chủ với CRM: điền địa chỉ `host.docker.internal` và thêm `permit` cho dải mạng Docker (vd `172.16.0.0/255.240.0.0`).
+
+**Bước 2 — trong CRM**: *Cuộc gọi → Cấu hình tổng đài*: nhập địa chỉ/tài khoản AMI, bật kênh, bấm *Kiểm tra kết nối*; gán máy lẻ cho từng nhân viên.
+
+**Bước 3 — ghi âm**: bật *Call Recording* trên FreePBX. Cùng máy chủ: đặt `RECORDING_PATH=/var/spool/asterisk/monitor` trong `.env` rồi `docker compose up -d telephony`. Khác máy: gắn thư mục qua NFS/sshfs, hoặc khai báo *Địa chỉ tải ghi âm (HTTP)*.
+
+**Bước 4 — softphone trình duyệt (tùy chọn)**: trên FreePBX bật WebRTC cho máy lẻ (PJSIP transport `wss`, DTLS-SRTP, ICE, AVPF), cổng 8089 phải có chứng chỉ HTTPS hợp lệ; trong CRM nhập *Địa chỉ WebSocket* (vd `wss://pbx.congty.vn:8089/ws`) và mật khẩu SIP của máy lẻ. Website CRM phải chạy HTTPS để trình duyệt cho dùng micro. Không bật softphone thì click-to-call gọi qua điện thoại bàn: máy lẻ đổ chuông trước, nhấc máy mới nối với khách.
+
+Tra lỗi: `tail -f data/logs/connection/ami.log` (kết nối / từng cuộc gọi), `docker compose logs -f telephony`.
+
+## 8. Phát triển
 
 ```bash
 dotnet build OminiCrm.sln

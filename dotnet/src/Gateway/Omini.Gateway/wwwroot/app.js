@@ -29,6 +29,8 @@ const IC = {
   grid: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   inbox: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+  play: '<path d="M7 4.5v15l12-7.5z"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
   check: '<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
@@ -93,7 +95,7 @@ const LABELS = {
   cstatus: { new: "Chờ trả lời", replied: "Đã trả lời", done: "Đã xong", hidden: "Đã ẩn", removed: "Đã xóa" },
   act: { note: "Ghi chú", call: "Cuộc gọi", email: "Email", meeting: "Cuộc họp", system: "Hệ thống" },
   rtype: { customer: "Khách hàng", lead: "Khách tiềm năng", deal: "Cơ hội" },
-  channel: { zalo: "Zalo", messenger: "Messenger", whatsapp: "WhatsApp", email: "Email", sms: "SMS", web: "Chat website", app: "Chat ứng dụng" },
+  channel: { zalo: "Zalo", messenger: "Messenger", whatsapp: "WhatsApp", email: "Email", sms: "SMS", call: "Cuộc gọi", web: "Chat website", app: "Chat ứng dụng" },
 };
 const STAGE_COLOR = { prospect: "#6366f1", proposal: "#0ea5e9", negotiation: "#f59e0b", won: "#10b981", lost: "#ef4444" };
 const ACT_STYLE = { note: ["note", "c-indigo"], call: ["phone", "c-green"], email: ["mail", "c-sky"], meeting: ["meeting", "c-amber"], system: ["cog", "c-violet"] };
@@ -193,6 +195,7 @@ async function boot() {
   await heartbeat(); renderPresence();
   pollUnread(); clearInterval(S.unreadTimer); S.unreadTimer = setInterval(() => { if (!S.rtLive) pollUnread(); }, 15000);
   rtConnect();
+  if (typeof callsInit === "function") callsInit();
   clearInterval(S.hbTimer); S.hbTimer = setInterval(heartbeat, 60000);
   route();
 }
@@ -244,7 +247,7 @@ const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.rol
 const ROUTES = {
   home: ["Bảng điều khiển", viewHome], dashboard: ["Tổng quan kinh doanh", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
-  routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
+  routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], calls: ["Cuộc gọi", (p) => viewCalls(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
   assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
 };
 const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; S.onRt = null; };
@@ -271,6 +274,7 @@ function rtConnect() {
       const k = keys; keys = new Set();
       pollUnread();
       try { S.onRt?.(k); } catch (err) { console.error(err); }
+      try { if (typeof callsOnRt === "function") callsOnRt(k); } catch (err) { console.error(err); }
     }, 200);
   });
   es.onerror = () => {
@@ -383,7 +387,7 @@ const scoreHtml = (s) => {
   return `<span class="score"><span style="color:${col}">${s}</span><i><b style="width:${s}%;background:${col}"></b></i></span>`;
 };
 const nameCell = (r, sub) => `<div class="cell-main">${avatar(r.name)}<div style="min-width:0"><b>${esc(r.name)}</b><small>${esc(sub || "")}</small></div></div>`;
-const contactCell = (r) => `<div>${esc(r.phone || "")}</div><small class="muted">${esc(r.email || "")}</small>`;
+const contactCell = (r) => `<div>${telLink(r.phone)}</div><small class="muted">${esc(r.email || "")}</small>`;
 const ownerCell = (r) => (r.owner_name ? `<div class="cell-main">${avatar(r.owner_name, null, "sm")}<span>${esc(r.owner_name)}</span></div>` : '<span class="muted">—</span>');
 
 const ENT = {
@@ -542,10 +546,11 @@ async function openDetail(type, id, onChange) {
       <div style="margin-right:auto;min-width:0"><div class="muted" style="font-size:12px;font-weight:500">${LABELS.rtype[type]}</div><h2 style="margin:0">${d.vip ? '<span class="vip" title="Khách VIP">★</span>' : ""}${esc(d.name || d.title)}</h2></div>
       ${status}
       ${d.email && ["customer", "lead"].includes(type) ? `<button class="btn" id="dMail">${icon("mail", "sm")}Gửi email</button>` : ""}
+      ${d.phone && ["customer", "lead"].includes(type) ? `<button class="btn" data-tel="${esc(d.phone)}" data-rt="${type}" data-rid="${id}">${icon("phone", "sm")}Gọi</button>` : ""}
       <button class="btn" id="dEdit">${icon("edit", "sm")}Sửa</button><button class="btn danger" id="dDel">${icon("trash", "sm")}</button><button class="icon-btn" data-close>${icon("x")}</button></div>
     <div class="detail">
       <div class="stack">
-        <div class="card"><div class="card-h"><h2>Thông tin</h2></div><div class="card-b"><dl class="kv" style="margin:0">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v) || '<span class="muted">—</span>'}</dd>`).join("")}</dl></div></div>
+        <div class="card"><div class="card-h"><h2>Thông tin</h2></div><div class="card-b"><dl class="kv" style="margin:0">${info.map(([k, v]) => `<dt>${k}</dt><dd>${k === "Điện thoại" && v ? `<a href="tel:${esc(v)}" class="tel" data-tel="${esc(v)}" data-rt="${type}" data-rid="${id}" title="Bấm để gọi">${esc(v)}</a>` : esc(v) || '<span class="muted">—</span>'}</dd>`).join("")}</dl></div></div>
         ${convs.length ? `<div class="card"><div class="card-h"><h2>Hội thoại</h2></div><div class="card-b" style="display:grid;gap:8px">${convs.map((x) => `<a class="link-card" href="#/inbox?c=${x.id}" data-close>${chBadge(x.channel)}<div style="flex:1;min-width:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.last_text || "")}</div></div>${icon("arrow", "sm")}</a>`).join("")}</div></div>` : ""}
         ${type === "lead" ? `<div class="card"><div class="card-h"><h2>Chấm điểm AI</h2><span class="sub">${scoreHtml(d.score)}</span></div><div class="card-b">
           ${d.ai_reason ? `<div class="ai-box">${esc(d.ai_reason)}</div>` : '<p class="muted" style="margin:0">Chưa chấm điểm.</p>'}

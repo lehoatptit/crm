@@ -583,9 +583,18 @@ public partial class OmniCore
             "messenger" => await MessengerSend(conv.ExternalUserId, text, files),
             "whatsapp" => await WhatsappSend(conv.ExternalUserId, text, files),
             "sms" => await SmsSend(conv.ExternalUserId, text, files),
+            "call" => await CallSms(conv, text, files),
             "web" or "app" => null, // khách tự kéo tin về qua khung chat
             _ => throw new ChannelError($"Kênh không hỗ trợ: {conv.Channel}"),
         };
+    }
+
+    /// <summary>Hội thoại kênh gọi điện: tin nhắn chữ gửi cho khách qua SMS (nếu đã cấu hình nhà cung cấp SMS).</summary>
+    async Task<string?> CallSms(Conversation conv, string? text, List<Upload> files)
+    {
+        if (string.IsNullOrEmpty((await Settings(true)).Get("sms_provider")))
+            throw new ChannelError("Hội thoại cuộc gọi: chưa cấu hình SMS nên không nhắn tin được — hãy bấm Gọi lại cho khách");
+        return await SmsSend(conv.ExternalUserId, text, files);
     }
 
     public static readonly string[] Testers = ["ai", "zalo", "messenger", "whatsapp", "email", "sms"];

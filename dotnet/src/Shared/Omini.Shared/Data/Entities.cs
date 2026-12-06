@@ -316,6 +316,47 @@ public class Upload
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 
+// ======================================================= schema voice (kênh gọi điện — tổng đài Asterisk / FreePBX)
+/// <summary>Một cuộc gọi (gom mọi kênh SIP cùng Linkedid của Asterisk).</summary>
+public class Call
+{
+    public int Id { get; set; }
+    public string Linkedid { get; set; } = "";
+    public string Direction { get; set; } = "in";   // in | out | internal
+    public string State { get; set; } = "ringing";  // dialing | ringing | talking | ended
+    public string? Result { get; set; }             // answered | missed | noanswer | busy | failed (khi đã kết thúc)
+    public string? Phone { get; set; }              // số khách (đã chuẩn hóa)
+    public string? CallerName { get; set; }
+    public string? Did { get; set; }                // số tổng đài khách gọi vào
+    public string? Extension { get; set; }          // máy lẻ nghe máy / gọi ra
+    public int? AgentId { get; set; }
+    public string? RingingExts { get; set; }        // các máy lẻ đang đổ chuông (popup)
+    public string? Queue { get; set; }
+    public DateTime StartedAt { get; set; } = Clock.Now;
+    public DateTime? AnsweredAt { get; set; }
+    public DateTime? EndedAt { get; set; }
+    public int RingSec { get; set; }
+    public int TalkSec { get; set; }
+    public string? Recording { get; set; }          // đường dẫn tệp ghi âm trên tổng đài
+    public string? HangupCause { get; set; }
+    public int? ConversationId { get; set; }
+    public int? CustomerId { get; set; }
+    public int? LeadId { get; set; }
+    public int? CreatedBy { get; set; }             // người bấm gọi (click-to-call)
+    public string? Note { get; set; }
+    public DateTime UpdatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Máy lẻ của nhân viên + thông tin đăng ký softphone WebRTC.</summary>
+public class PbxExtension
+{
+    public int UserId { get; set; }
+    public string Extension { get; set; } = "";
+    [JsonIgnore] public string? SipPassword { get; set; }
+    public bool Webrtc { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+}
+
 // ======================================================= schema system
 public class Setting
 {

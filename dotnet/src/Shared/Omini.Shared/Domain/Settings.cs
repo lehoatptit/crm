@@ -100,7 +100,7 @@ public static class Labels
     public static readonly Dictionary<string, string> Channel = new()
     {
         ["zalo"] = "Zalo", ["messenger"] = "Messenger", ["whatsapp"] = "WhatsApp", ["email"] = "Email",
-        ["sms"] = "SMS", ["web"] = "Chat website", ["app"] = "Chat ứng dụng",
+        ["sms"] = "SMS", ["web"] = "Chat website", ["app"] = "Chat ứng dụng", ["call"] = "Cuộc gọi",
     };
     public static string Of(string? ch) => ch is not null && Channel.TryGetValue(ch, out var v) ? v : ch ?? "";
 

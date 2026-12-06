@@ -8,6 +8,7 @@ const CHN = {
   whatsapp: { label: "WhatsApp", short: "W", cls: "ch-whatsapp" },
   email: { label: "Email", short: "@", cls: "ch-email" },
   sms: { label: "SMS", short: "S", cls: "ch-sms" },
+  call: { label: "Cuộc gọi", short: "☎", cls: "ch-call" },
   web: { label: "Chat website", short: "W", cls: "ch-web" },
   app: { label: "Chat ứng dụng", short: "A", cls: "ch-app" },
 };
@@ -33,6 +34,7 @@ const fsize = (n) => (n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? Math.
 const extOf = (name) => ((name || "").split(".").pop() || "").slice(0, 4).toUpperCase();
 const stars = (n) => `<span class="stars" title="${n}/5">${"★".repeat(n)}<i>${"☆".repeat(5 - n)}</i></span>`;
 function attHtml(a) {
+  if (a.type === "call" && typeof callAttHtml === "function") return callAttHtml(a);
   if (a.type === "survey") return `<div class="att-survey">${icon("star", "sm")}Đã gửi khảo sát mức độ hài lòng</div>`;
   const u = a.url;
   const label = a.name || { image: "Hình ảnh", file: "Tệp", audio: "Âm thanh", video: "Video", sticker: "Sticker" }[a.type] || "Đính kèm";
@@ -208,7 +210,7 @@ async function viewInbox(params) {
     if (msgs.length) lastMsgId = msgs[msgs.length - 1].id;
   };
   const HINT = { messenger: "Messenger chỉ cho phép trả lời trong 24 giờ kể từ tin nhắn cuối của khách.", zalo: "Zalo OA: tin tư vấn gửi được khi khách đã tương tác với OA gần đây.",
-    whatsapp: "WhatsApp chỉ cho trả lời tự do trong 24 giờ kể từ tin nhắn cuối của khách.", email: "Trả lời sẽ gửi email nối tiếp chủ đề.", sms: "Mỗi tin SMS tối đa ~160 ký tự không dấu (70 ký tự có dấu).",
+    whatsapp: "WhatsApp chỉ cho trả lời tự do trong 24 giờ kể từ tin nhắn cuối của khách.", email: "Trả lời sẽ gửi email nối tiếp chủ đề.", call: "Hội thoại cuộc gọi: tin nhắn trả lời sẽ gửi qua SMS (nếu đã cấu hình). Bấm «Gọi» để gọi lại khách.", sms: "Mỗi tin SMS tối đa ~160 ký tự không dấu (70 ký tự có dấu).",
     web: "Khách nhận tin ngay trên khung chat của website.", app: "Khách nhận tin trong ứng dụng." };
   async function openConv() {
     $(".inbox")?.classList.toggle("chat-open", !!st.active); // điện thoại: danh sách ↔ khung chat
@@ -228,6 +230,7 @@ async function viewInbox(params) {
     const canClaim = claimMode ? (!c.owner_id || c.status !== "open" || (lead && c.owner_id !== S.me.id)) : !c.owner_id && c.status === "open";
     $("#chat").innerHTML = `<div class="head"><button class="icon-btn ib-back" id="ibBack" type="button" title="Về danh sách" aria-label="Về danh sách">${icon("left")}</button>${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.session_code ? ` · <span class="sess-code" title="Mã phiên — dùng để tra log: saleflow-logs -s ${c.session_code}">Phiên ${c.session_code}</span>` : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
         ${slaChip(c)}
+        ${CALL.me?.extension && (c.channel === "call" || phoneish(c.contact)) && c.contact ? `<button class="btn sm" type="button" data-tel="${esc(c.contact)}" data-conv="${c.id}" ${c.customer_id ? `data-rt="customer" data-rid="${c.customer_id}"` : c.lead_id ? `data-rt="lead" data-rid="${c.lead_id}"` : ""} title="Gọi cho khách qua tổng đài">${icon("phone", "sm")}Gọi</button>` : ""}
         ${canClaim ? `<button class="btn sm primary" id="claim">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}
         ${c.status === "open" ? (!claimMode || c.owner_id === S.me.id || lead ? `<button class="btn sm" id="closeC" title="Đóng case: ghi phiếu hỗ trợ và gửi khảo sát hài lòng">${icon("check", "sm")}Đóng case</button>` : "")
           : claimMode ? "" : `<button class="btn sm" id="reopen">Mở lại</button>`}
@@ -342,7 +345,7 @@ async function viewInbox(params) {
     const box = $("#cinfo");
     const mineOrLead = lead || c.owner_id === S.me.id;
     const ownerSel = mineOrLead ? `<select id="cOwner">${agentOpts(c.owner_id)}</select>` : `<div class="t2">${esc(c.owner_name || (claimMode ? "Chờ tiếp nhận" : "Hàng đợi"))}</div>`;
-    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + esc(c.contact) : ""}</div></div>
+    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + (phoneish(c.contact) ? telLink(c.contact) : esc(c.contact)) : ""}</div></div>
       <section><h3>Phân công</h3><div class="mini-form">
         <label>Người xử lý${ownerSel}</label>
         <label>Nhóm<select id="cTeam" ${lead ? "" : "disabled"}>${teamOpts(c.team_id)}</select></label>
@@ -703,7 +706,7 @@ async function viewChannels() {
   const card = (id, logo, cls, title, sub, ready, body, test, extra = "") => `<form class="card ch-card" data-form="${id}"><div class="card-h"><div class="ch-logo ${cls}">${logo}</div><div style="margin-right:auto"><h2>${title}</h2><div class="muted" style="font-size:12px">${sub}</div></div>${status(ready)}</div>
     <div class="card-b" style="display:grid;gap:12px">${body}</div><div class="m-foot">${extra}${test ? `<button type="button" class="btn" data-test="${test}">${icon("refresh", "sm")}Kiểm tra kết nối</button>` : ""}<button class="btn primary">Lưu</button></div></form>`;
   const embed = `<script src="${c.base_url}/widget.js" data-key="${c.livechat_key}" async></script>`;
-  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Kênh kết nối</h1><p>Gom mọi kênh chăm sóc khách hàng về Hộp thư đa kênh</p></div></div>
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Kênh kết nối</h1><p>Gom mọi kênh chăm sóc khách hàng về Hộp thư đa kênh</p></div><div class="actions"><a class="btn" href="#/calls?tab=setup">${icon("phone", "sm")}Tổng đài gọi điện (Asterisk / FreePBX)</a></div></div>
   <div class="card" style="margin-bottom:16px"><div class="card-b" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
     <label class="switch"><input type="checkbox" id="autoLead" ${c.auto_create_lead === "1" ? "checked" : ""}>Tự động tạo khách tiềm năng khi có người mới liên hệ lần đầu</label>
     <span class="muted" style="font-size:13px">Tương tác được phân bổ cho nhân viên theo cấu hình ở <a href="#/routing">Điều phối tương tác</a>.</span></div></div>

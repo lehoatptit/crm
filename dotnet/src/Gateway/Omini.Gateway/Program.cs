@@ -33,6 +33,7 @@ var services = new Dictionary<string, (string Url, string[] Prefixes)>
     ["files"] = (Url("FILES_URL", "http://files:8080"), ["/api/uploads", "/files"]),
     ["reporting"] = (Url("REPORTING_URL", "http://reporting:8080"), ["/api/reports", "/api/home"]),
     ["realtime"] = (Url("REALTIME_URL", "http://realtime:8080"), ["/api/stream"]),
+    ["telephony"] = (Url("TELEPHONY_URL", "http://telephony:8080"), ["/api/calls"]),
 };
 var routes = new List<RouteConfig>();
 var clusters = new List<ClusterConfig>();
@@ -68,7 +69,7 @@ string Read(string f) => File.ReadAllText(Path.Combine(webRoot, f), Encoding.UTF
 string AssetVersion()
 {
     using var sha = SHA256.Create();
-    foreach (var f in new[] { "app.js", "omni.js", "home.js", "style.css", "index.html" })
+    foreach (var f in new[] { "app.js", "omni.js", "home.js", "calls.js", "style.css", "index.html" })
     {
         var p = Path.Combine(webRoot, f);
         if (!File.Exists(p)) continue;
@@ -82,7 +83,7 @@ var version = AssetVersion();
 string IndexHtml()
 {
     var html = Read("index.html");
-    foreach (var a in new[] { "/style.css", "/omni.js", "/home.js", "/app.js" }) html = html.Replace($"\"{a}\"", $"\"{a}?v={version}\"");
+    foreach (var a in new[] { "/style.css", "/omni.js", "/home.js", "/calls.js", "/app.js" }) html = html.Replace($"\"{a}\"", $"\"{a}?v={version}\"");
     return html;
 }
 var index = IndexHtml();

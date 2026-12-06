@@ -12,7 +12,7 @@ US=$(val POSTGRES_USER); US=${US:-omini}
 read -r -p "Khôi phục sẽ GHI ĐÈ CSDL '$DB' hiện tại. Gõ YES để tiếp tục: " ok
 [ "$ok" = "YES" ] || { echo "Hủy."; exit 1; }
 
-SVCS="gateway identity crm omnichannel channels files reporting realtime"
+SVCS="gateway identity crm omnichannel channels files reporting realtime telephony"
 docker compose stop $SVCS
 docker compose exec -T postgres pg_restore -U "$US" -d "$DB" --clean --if-exists --no-owner < "$DUMP"
 if [ -n "$UPTAR" ]; then

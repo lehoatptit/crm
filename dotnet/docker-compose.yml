@@ -113,6 +113,20 @@ services:
     build: { context: ., args: { PROJECT: src/Services/Realtime/Omini.Realtime/Omini.Realtime.csproj } }
     image: omini-crm/realtime:${TAG:-latest}
 
+  telephony:   # kênh gọi điện: theo dõi tổng đài Asterisk/FreePBX qua AMI, click-to-call, ghi âm
+    <<: *service
+    build: { context: ., args: { PROJECT: src/Services/Telephony/Omini.Telephony/Omini.Telephony.csproj } }
+    image: omini-crm/telephony:${TAG:-latest}
+    volumes:
+      - ${LOG_PATH:-./data/logs}:/var/log/omini
+      # thư mục ghi âm của Asterisk (/var/spool/asterisk/monitor) — cùng máy chủ, hoặc gắn qua NFS/sshfs
+      - ${RECORDING_PATH:-./data/recordings}:/recordings:ro
+    environment:
+      <<: *env
+      RECORDING_DIR: /recordings
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # tổng đài cài cùng máy chủ: điền host.docker.internal làm địa chỉ AMI
+
   gateway:
     <<: *service
     build: { context: ., args: { PROJECT: src/Gateway/Omini.Gateway/Omini.Gateway.csproj } }
@@ -127,6 +141,7 @@ services:
       files: { condition: service_started }
       reporting: { condition: service_started }
       realtime: { condition: service_started }
+      telephony: { condition: service_started }
 
 volumes:
   pgdata:

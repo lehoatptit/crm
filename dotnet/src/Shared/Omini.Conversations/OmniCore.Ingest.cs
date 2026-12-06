@@ -178,7 +178,7 @@ public partial class OmniCore
             OpsLog.Event("msg.out", conv, sess, kv: new { source = "external", ext_msg = extMsgId, len = (text ?? "").Length, text = OpsLog.TextField(text) });
         }
         await db.SaveChangesAsync();
-        if (autoReply is not null)
+        if (autoReply is not null && channel != "call") // cuộc gọi: không tự nhắn ngoài giờ
         {
             var o = new Message { ConversationId = conv.Id, Direction = "out", Text = autoReply, SessionId = conv.SessionId, CreatedAt = Clock.Now };
             try { o.ExternalId = await Send(conv, autoReply); }

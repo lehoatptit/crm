@@ -42,6 +42,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<FbComment> FbComments => Set<FbComment>();
     public DbSet<Upload> Uploads => Set<Upload>();
     public DbSet<Setting> Settings => Set<Setting>();
+    public DbSet<Call> Calls => Set<Call>();
+    public DbSet<PbxExtension> PbxExtensions => Set<PbxExtension>();
 
     /// <summary>Bảng → (schema, tên bảng). Dùng chung cho Migrator khi chuyển dữ liệu từ bản Python.</summary>
     public static readonly (Type Type, string Schema, string Table)[] Map =
@@ -67,6 +69,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         (typeof(FbComment), "social", "fb_comments"),
         (typeof(Upload), "files", "uploads"),
         (typeof(Setting), "system", "settings"),
+        (typeof(Call), "voice", "calls"),
+        (typeof(PbxExtension), "voice", "extensions"),
     ];
 
     public static string Snake(string name)
@@ -202,6 +206,22 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.HasIndex(x => x.ConversationId);
         });
         b.Entity<Setting>(e => e.Property(x => x.Key).HasMaxLength(100));
+        b.Entity<Call>(e =>
+        {
+            e.Property(x => x.Linkedid).HasMaxLength(150); e.HasIndex(x => x.Linkedid).IsUnique();
+            e.Property(x => x.Direction).HasMaxLength(10); e.Property(x => x.State).HasMaxLength(10); e.Property(x => x.Result).HasMaxLength(10);
+            e.Property(x => x.Phone).HasMaxLength(40); e.Property(x => x.CallerName).HasMaxLength(200); e.Property(x => x.Did).HasMaxLength(40);
+            e.Property(x => x.Extension).HasMaxLength(20); e.Property(x => x.RingingExts).HasMaxLength(200); e.Property(x => x.Queue).HasMaxLength(60);
+            e.Property(x => x.Recording).HasMaxLength(500); e.Property(x => x.HangupCause).HasMaxLength(60); e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => x.StartedAt); e.HasIndex(x => x.Phone); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.State);
+            e.HasIndex(x => x.ConversationId); e.HasIndex(x => x.UpdatedAt);
+        });
+        b.Entity<PbxExtension>(e =>
+        {
+            e.HasKey(x => x.UserId); e.Property(x => x.UserId).ValueGeneratedNever();
+            e.Property(x => x.Extension).HasMaxLength(20); e.HasIndex(x => x.Extension).IsUnique();
+            e.Property(x => x.SipPassword).HasMaxLength(200);
+        });
 
         // snake_case cho mọi cột + thời gian không múi giờ (UTC naive như bản Python)
         foreach (var et in b.Model.GetEntityTypes())

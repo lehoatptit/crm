@@ -17,7 +17,8 @@
                      │ 127.0.0.1:8080
           ┌──────────▼───────────┐
           │  gateway (YARP)      │  giao diện web, /survey/{token}, /api/health, định tuyến /api/*
-          └─┬──┬──┬──┬──┬──┬──┬──┘
+          └─┬──┬──┬──┬──┬──┬──┬──┬──┘
+            │  │  │  │  │  │  │  └─ telephony /api/calls  ──AMI 5038──► Asterisk / FreePBX
             │  │  │  │  │  │  └─ realtime     /api/stream (SSE)
             │  │  │  │  │  └──── reporting    /api/reports, /api/home
             │  │  │  │  └─────── files        /api/uploads, /files/{token}/{tên}
@@ -26,7 +27,7 @@
             │  └──────────────── crm          khách hàng, khách tiềm năng, cơ hội, công việc, dashboard, AI CRM
             └─────────────────── identity     đăng nhập, người dùng, nhóm
                      │
-      PostgreSQL 17 (1 CSDL, 6 schema)   ·   Redis (kênh omini:poke)   ·   ./data/uploads   ·   ./data/logs
+      PostgreSQL 17 (1 CSDL, 7 schema)   ·   Redis (kênh omini:poke)   ·   ./data/uploads   ·   ./data/logs
       migrator: chạy 1 lần mỗi lần khởi động — tạo/nâng cấp schema, nhập dữ liệu bản Python, tạo admin đầu tiên
 ```
 
@@ -42,6 +43,7 @@
 | **files** | `src/Services/Files/Omini.Files` | `/api/uploads`, `/files/{token}/{tên}` | Lưu tệp vào `./data/uploads`; tải có hỗ trợ Range, chặn chạy mã (CSP sandbox, nosniff). |
 | **reporting** | `src/Services/Reporting/Omini.Reporting` | `/api/reports/cases`, `/api/reports/cases.csv`, `/api/home` | Báo cáo CSKH theo case (KPI, SLA, CSAT, theo kênh / nhân viên / giờ), bảng điều khiển trang chủ. Chỉ đọc. |
 | **realtime** | `src/Services/Realtime/Omini.Realtime` | `/api/stream` | Server-Sent Events: tin mới, hàng chờ, phân công, trạng thái nhân viên, chat nội bộ, bình luận Fanpage, khảo sát. |
+| **telephony** | `src/Services/Telephony/Omini.Telephony` | `/api/calls/*` | Kênh gọi điện (Asterisk / FreePBX). **Worker nền** giữ 1 kết nối AMI (chỉ 1 bản chạy nhờ khóa PostgreSQL `pg_advisory_lock`), dựng trạng thái từng cuộc gọi theo `Linkedid` từ sự kiện Newchannel / DialBegin / DialEnd / BridgeEnter / Hangup / VarSet(MIXMONITOR_FILENAME); kết thúc cuộc gọi → ghi tin vào hội thoại kênh `call` (đi qua hàng chờ / case / SLA như các kênh khác), hoạt động của khách. API: popup (`/live`), click-to-call (`Originate`), lịch sử, ghi âm (đọc thư mục `/recordings` hoặc tải HTTP, hỗ trợ Range), báo cáo, cấu hình tổng đài & máy lẻ. Trạng thái kết nối: khóa `pbx_status`; log `connection/ami.log`. |
 | **migrator** | `src/Tools/Omini.Migrator` | — | Chạy xong thì dừng; các service khác chỉ khởi động khi migrator thành công. |
 | postgres | `postgres:17-alpine` | — | Volume `pgdata`. |
 | redis | `redis:7-alpine` | — | Không lưu dữ liệu; nếu Redis dừng, realtime vẫn chạy (tự kiểm tra thay đổi mỗi giây). |
@@ -107,7 +109,16 @@ Một CSDL PostgreSQL, **mỗi nhóm nghiệp vụ một schema** (sau này tác
 | `settings` (`key`, `value`) | Cấu hình hệ thống dạng khóa–giá trị | **Kênh**: token / secret Zalo, Messenger, WhatsApp, SMS, SMTP/IMAP, khóa khung chat web · **Điều phối**: `routing_enabled`, `routing_mode` (claim/auto), `routing_strategy` (round_robin/least_active/longest_idle), `routing_require_online`, `routing_vip`, `routing_skills`, `sla_minutes`, `sla_vip_minutes`, `reassign_minutes`, `reassign_offline`, `presence_timeout`, `auto_close_hours` · **Giờ làm việc**: `bh_enabled`, `bh_days`, `bh_start`, `bh_end`, `bh_message`, `bh_offhours_route` · **Khảo sát & phiếu**: `survey_enabled`, `survey_hours`, `survey_on_auto_close`, `survey_text`, `survey_thanks`, `ticket_categories`, `ticket_note_required` · **AI**: khóa API, mô hình |
 | `__ef_migrations` | Lịch sử nâng cấp schema (EF Core) | — |
 
-**Tổng: 21 bảng nghiệp vụ** trong 6 schema (identity 3 · crm 5 · omni 9 · social 2 · files 1 · system 1).
+**Tổng: 23 bảng nghiệp vụ** trong 7 schema (identity 3 · crm 5 · omni 9 · social 2 · files 1 · voice 2 · system 1).
+
+### 3.6b `voice` — Kênh gọi điện (service: telephony)
+
+| Bảng | Dùng cho tính năng | Cột chính | Ràng buộc / chỉ mục |
+|---|---|---|---|
+| `calls` | Mỗi cuộc gọi qua tổng đài: popup, lịch sử, ghi âm, báo cáo | `id`, `linkedid`, `direction` (in/out/internal), `state` (dialing/ringing/talking/ended), `result` (answered/missed/noanswer/busy/failed), `phone`, `caller_name`, `did`, `extension`, `agent_id`, `ringing_exts`, `queue`, `started_at`, `answered_at`, `ended_at`, `ring_sec`, `talk_sec`, `recording`, `hangup_cause`, `conversation_id`, `customer_id`, `lead_id`, `created_by`, `note`, `updated_at` | UNIQUE(`linkedid`); chỉ mục `started_at`, `phone`, `agent_id`, `state`, `conversation_id`, `updated_at` |
+| `extensions` | Máy lẻ của nhân viên + mật khẩu SIP cho softphone trình duyệt | `user_id` (khóa chính), `extension`, `sip_password`, `webrtc`, `created_at` | UNIQUE(`extension`) |
+
+Cấu hình tổng đài nằm trong `system.settings`, khóa `pbx_*` (`pbx_enabled`, `pbx_ami_host/port/user/secret`, `pbx_context`, `pbx_originate_channel`, `pbx_dial_prefix`, `pbx_ext_maxlen`, `pbx_wss_url`, `pbx_sip_domain`, `pbx_ice`, `pbx_recording_url/user/pass`, `pbx_popup`, `pbx_status`).
 
 ### 3.7 Ai đọc / ghi bảng nào
 
@@ -115,10 +126,11 @@ Một CSDL PostgreSQL, **mỗi nhóm nghiệp vụ một schema** (sau này tác
 |---|---|---|---|
 | identity | identity | omnichannel (trạng thái, presence_logs), channels worker (tự ngoại tuyến) | tất cả (tên nhân viên, quyền) |
 | crm | crm | omnichannel / channels (tạo khách tiềm năng từ hội thoại, bình luận) | reporting, omnichannel |
-| omni | omnichannel, channels | — | reporting, realtime, crm (hội thoại liên quan) |
+| omni | omnichannel, channels | telephony (hội thoại kênh `call`) | reporting, realtime, crm (hội thoại liên quan) |
 | social | omnichannel | channels (webhook bình luận) | realtime |
 | files | files | omnichannel, channels | — |
-| system | omnichannel (`/api/channels`, `/api/routing`) | migrator | tất cả |
+| voice | telephony | — | realtime |
+| system | omnichannel (`/api/channels`, `/api/routing`) | migrator, telephony (`pbx_*`) | tất cả |
 
 ## 4. Nhập dữ liệu từ bản Python
 
