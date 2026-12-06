@@ -6,6 +6,8 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
 
 Bộ nhận diện nằm trong `static/brand/`: `logo.svg` (biểu tượng), `logo-full.svg` (biểu tượng + chữ), `favicon.svg`. Tên dịch vụ / thư mục trên máy chủ (`saleflow-crm`, `/opt/saleflow-crm`, lệnh `saleflow-logs`) giữ nguyên để không ảnh hưởng bản đã cài.
 
+> Kế hoạch chuyển sang .NET (microservice, CSDL, Docker): xem [docs/KIEN_TRUC_DOTNET.md](docs/KIEN_TRUC_DOTNET.md).
+
 ## Tính năng
 - **Thông báo thời gian thực**: tin nhắn / khách mới, khách vào hàng chờ, nhân viên đổi trạng thái, bình luận Facebook, chat nội bộ... hiện ngay (dưới 1–2 giây) trên menu, chuông, âm báo, Hộp thư, Bảng điều khiển, Giám sát, Điều phối — không cần F5 (Server-Sent Events; chấm xanh cạnh chuông = đang kết nối trực tiếp).
 - **Bảng điều khiển** (màn hình đầu tiên sau khi đăng nhập, tự cập nhật 30 giây):
