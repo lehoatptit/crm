@@ -117,15 +117,16 @@ def verify_zalo(raw: bytes, header: str, app_id: str, oa_secret: str) -> bool:
 
 
 # ---------------------------------------------------------------- platform clients
-def _http() -> httpx.Client:
-    return httpx.Client(timeout=10)
+def _http(channel: str = "", timeout: float = 10) -> httpx.Client:
+    from .chatlog import http_client  # every outbound call is written to connection/channel-api.log
+    return http_client(channel, timeout)
 
 
 def zalo_refresh(db: Session) -> str:
     cfg = get_settings(db)
     if not (cfg.get("zalo_refresh_token") and cfg.get("zalo_app_id") and cfg.get("zalo_app_secret")):
         raise ChannelError("Thiếu App ID / App Secret / Refresh token của Zalo")
-    with _http() as c:
+    with _http("zalo") as c:
         r = c.post(ZALO_OAUTH, headers={"secret_key": cfg["zalo_app_secret"]},
                    data={"refresh_token": cfg["zalo_refresh_token"], "app_id": cfg["zalo_app_id"],
                          "grant_type": "refresh_token"})
@@ -154,7 +155,7 @@ def zalo_token(db: Session) -> str:
 def _zalo_call(db: Session, method: str, path: str, **kw) -> dict:
     for attempt in range(2):
         token = zalo_token(db)
-        with _http() as c:
+        with _http("zalo", 30 if "files" in kw else 10) as c:
             r = c.request(method, ZALO_API + path, headers={"access_token": token}, **kw)
         data = r.json() if r.content else {}
         err = data.get("error", 0)
@@ -167,10 +168,31 @@ def _zalo_call(db: Session, method: str, path: str, **kw) -> dict:
     raise ChannelError("Zalo: không gọi được API")
 
 
-def zalo_send(db: Session, user_id: str, text: str) -> str | None:
-    data = _zalo_call(db, "POST", "/v3.0/oa/message/cs",
-                      json={"recipient": {"user_id": user_id}, "message": {"text": text}})
-    return (data.get("data") or {}).get("message_id")
+def zalo_send(db: Session, user_id: str, text: str, files: list | None = None) -> str | None:
+    from . import files as F
+    mid = None
+    links = []
+    for up in files or []:
+        ext = up.name.lower().rsplit(".", 1)[-1]
+        if up.kind == "image" and up.size <= 1024 * 1024 and ext in ("jpg", "jpeg", "png", "gif"):
+            path = "/v2.0/oa/upload/gif" if ext == "gif" else "/v2.0/oa/upload/image"
+            d = _zalo_call(db, "POST", path, files={"file": (up.name, F.read(up), up.mime)})
+            el = {"media_type": "gif" if ext == "gif" else "image", "attachment_id": (d.get("data") or {}).get("attachment_id")}
+            msg = {"attachment": {"type": "template", "payload": {"template_type": "media", "elements": [el]}}}
+        elif ext in ("pdf", "doc", "docx") and up.size <= 5 * 1024 * 1024:
+            d = _zalo_call(db, "POST", "/v2.0/oa/upload/file", files={"file": (up.name, F.read(up), up.mime)})
+            msg = {"attachment": {"type": "file", "payload": {"token": (d.get("data") or {}).get("token")}}}
+        else:  # Zalo OA only accepts jpg/png/gif ≤1MB and pdf/doc/docx ≤5MB: send a download link instead
+            links.append(f"{up.name}: {F.url(up)}")
+            continue
+        data = _zalo_call(db, "POST", "/v3.0/oa/message/cs", json={"recipient": {"user_id": user_id}, "message": msg})
+        mid = (data.get("data") or {}).get("message_id") or mid
+    body = "\n".join(x for x in [text or "", *links] if x)
+    if body:
+        data = _zalo_call(db, "POST", "/v3.0/oa/message/cs",
+                          json={"recipient": {"user_id": user_id}, "message": {"text": body}})
+        mid = (data.get("data") or {}).get("message_id") or mid
+    return mid
 
 
 def zalo_profile(db: Session, user_id: str) -> dict:
@@ -202,15 +224,23 @@ def _fb_check(r: httpx.Response) -> dict:
     return data
 
 
-def messenger_send(db: Session, psid: str, text: str) -> str | None:
-    with _http() as c:
-        r = c.post(f"{FB_GRAPH}/me/messages", params={"access_token": _fb_token(db)},
-                   json={"recipient": {"id": psid}, "messaging_type": "RESPONSE", "message": {"text": text}})
-    return _fb_check(r).get("message_id")
+def messenger_send(db: Session, psid: str, text: str, files: list | None = None) -> str | None:
+    from . import files as F
+    msgs = [{"text": text}] if text else []
+    for up in files or []:
+        typ = up.kind if up.kind in ("image", "video", "audio") else "file"
+        msgs.append({"attachment": {"type": typ, "payload": {"url": F.url(up), "is_reusable": False}}})
+    mid = None
+    with _http("messenger", 30) as c:
+        for m in msgs:
+            r = c.post(f"{FB_GRAPH}/me/messages", params={"access_token": _fb_token(db)},
+                       json={"recipient": {"id": psid}, "messaging_type": "RESPONSE", "message": m})
+            mid = _fb_check(r).get("message_id") or mid
+    return mid
 
 
 def messenger_profile(db: Session, psid: str) -> dict:
-    with _http() as c:
+    with _http("messenger") as c:
         r = c.get(f"{FB_GRAPH}/{psid}", params={"fields": "first_name,last_name,profile_pic",
                                                 "access_token": _fb_token(db)})
     d = _fb_check(r)
@@ -219,7 +249,7 @@ def messenger_profile(db: Session, psid: str) -> dict:
 
 
 def messenger_test(db: Session) -> str:
-    with _http() as c:
+    with _http("messenger") as c:
         r = c.get(f"{FB_GRAPH}/me", params={"fields": "name", "access_token": _fb_token(db)})
     data = r.json() if r.content else {}
     err = data.get("error") or {}
@@ -251,18 +281,32 @@ def _wa_check(r: httpx.Response) -> dict:
     return data
 
 
-def whatsapp_send(db: Session, wa_id: str, text: str) -> str | None:
+def whatsapp_send(db: Session, wa_id: str, text: str, files: list | None = None) -> str | None:
+    from . import files as F
     pid, tok = _wa(db)
-    with _http() as c:
-        r = c.post(f"{FB_GRAPH}/{pid}/messages", headers={"Authorization": f"Bearer {tok}"},
-                   json={"messaging_product": "whatsapp", "recipient_type": "individual", "to": wa_id,
-                         "type": "text", "text": {"preview_url": False, "body": text}})
-    return (_wa_check(r).get("messages") or [{}])[0].get("id")
+    bodies, caption = [], text
+    for up in files or []:
+        typ = up.kind if up.kind in ("image", "video", "audio") else "document"
+        media = {"link": F.url(up)}
+        if typ == "document":
+            media["filename"] = up.name
+        if caption and typ != "audio":
+            media["caption"], caption = caption[:1024], None  # the text rides on the first file
+        bodies.append({"type": typ, typ: media})
+    if caption:
+        bodies.insert(0, {"type": "text", "text": {"preview_url": False, "body": caption}})
+    mid = None
+    with _http("whatsapp", 30) as c:
+        for b in bodies:
+            r = c.post(f"{FB_GRAPH}/{pid}/messages", headers={"Authorization": f"Bearer {tok}"},
+                       json={"messaging_product": "whatsapp", "recipient_type": "individual", "to": wa_id, **b})
+            mid = (_wa_check(r).get("messages") or [{}])[0].get("id") or mid
+    return mid
 
 
 def whatsapp_test(db: Session) -> str:
     pid, tok = _wa(db)
-    with _http() as c:
+    with _http("whatsapp") as c:
         r = c.get(f"{FB_GRAPH}/{pid}", headers={"Authorization": f"Bearer {tok}"},
                   params={"fields": "display_phone_number,verified_name"})
     d = _wa_check(r)
@@ -282,7 +326,8 @@ def handle_whatsapp(db: Session, body: dict):
                     media = m.get(typ) or {}
                     text = media.get("caption")
                     atts.append({"type": "file" if typ == "document" else typ, "url": None,
-                                 "name": media.get("filename")})
+                                 "name": media.get("filename"), "_media_id": media.get("id"),
+                                 "mime": media.get("mime_type")})
                 elif typ == "location":
                     loc = m.get("location") or {}
                     text = f"[Vị trí] https://maps.google.com/?q={loc.get('latitude')},{loc.get('longitude')}"
@@ -301,7 +346,8 @@ def _email_cfg(db: Session) -> dict:
     return cfg
 
 
-def smtp_send(db: Session, to: str, subject: str, text: str, in_reply_to: str | None = None) -> str:
+def smtp_send(db: Session, to: str, subject: str, text: str, in_reply_to: str | None = None,
+              files: list | None = None) -> str:
     cfg = _email_cfg(db)
     msg = EmailMessage()
     msg["From"] = email.utils.formataddr((cfg.get("email_from_name") or "", cfg["email_address"]))
@@ -315,7 +361,13 @@ def smtp_send(db: Session, to: str, subject: str, text: str, in_reply_to: str | 
         msg["References"] = in_reply_to
     body = text + (("\n\n--\n" + cfg["email_signature"]) if cfg.get("email_signature") else "")
     msg.set_content(body)
+    from . import files as F
+    for up in files or []:
+        maintype, _, subtype = (up.mime or "application/octet-stream").partition("/")
+        msg.add_attachment(F.read(up), maintype=maintype, subtype=subtype or "octet-stream", filename=up.name)
     port = int(cfg.get("smtp_port") or 587)
+    from .chatlog import conn_event
+    t0 = time.monotonic()
     sec = cfg.get("smtp_security") or ("ssl" if port == 465 else "starttls")
     try:
         server = smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=20) if sec == "ssl" else smtplib.SMTP(cfg["smtp_host"], port, timeout=20)
@@ -326,17 +378,21 @@ def smtp_send(db: Session, to: str, subject: str, text: str, in_reply_to: str | 
                 server.login(cfg["smtp_user"], cfg.get("smtp_pass") or "")
             server.send_message(msg)
     except (smtplib.SMTPException, OSError) as e:
+        conn_event("api.call", channel="email", proto="smtp", host=cfg["smtp_host"], port=port, status="error",
+                   ms=int((time.monotonic() - t0) * 1000), error=str(e)[:300], level=40)
         raise ChannelError(f"Email: gửi thất bại — {e}")
+    conn_event("api.call", channel="email", proto="smtp", host=cfg["smtp_host"], port=port, status="ok",
+               ms=int((time.monotonic() - t0) * 1000), files=len(files or []) or None)
     return mid
 
 
-def email_send(db: Session, conv: Conversation, text: str) -> str:
+def email_send(db: Session, conv: Conversation, text: str, files: list | None = None) -> str:
     last_in = db.scalar(select(Message.external_id).where(Message.conversation_id == conv.id, Message.direction == "in",
                                                           Message.external_id.is_not(None)).order_by(Message.id.desc()))
     subj = conv.subject or "Phản hồi từ chúng tôi"
     if not subj.lower().startswith("re:"):
         subj = "Re: " + subj
-    return smtp_send(db, conv.external_user_id, subj, text, last_in)
+    return smtp_send(db, conv.external_user_id, subj, text or "(Tệp đính kèm)", last_in, files)
 
 
 def _imap(db: Session):
@@ -363,7 +419,8 @@ def _body(msg) -> tuple[str, list]:
             continue
         disp = (part.get("Content-Disposition") or "").lower()
         if "attachment" in disp or part.get_filename():
-            atts.append({"type": "file", "url": None, "name": _dec(part.get_filename())})
+            atts.append({"type": "file", "url": None, "name": _dec(part.get_filename()),
+                         "_data": part.get_payload(decode=True) or b"", "mime": part.get_content_type()})
             continue
         payload = part.get_payload(decode=True) or b""
         content = payload.decode(part.get_content_charset() or "utf-8", "replace")
@@ -470,10 +527,13 @@ def phone_e164(p: str) -> str:
     return "+" + d
 
 
-def sms_send(db: Session, phone: str, text: str) -> str | None:
+def sms_send(db: Session, phone: str, text: str, files: list | None = None) -> str | None:
+    if files:  # SMS cannot carry files: send download links
+        from . import files as F
+        text = "\n".join(x for x in [text or "", *(f"{up.name}: {F.url(up)}" for up in files)] if x)
     cfg = get_settings(db)
     prov = cfg.get("sms_provider")
-    with _http() as c:
+    with _http("sms") as c:
         if prov == "twilio":
             sid, tok = cfg.get("sms_twilio_sid"), cfg.get("sms_twilio_token")
             if not (sid and tok and cfg.get("sms_from")):
@@ -504,7 +564,7 @@ def sms_test(db: Session) -> str:
         sid, tok = cfg.get("sms_twilio_sid"), cfg.get("sms_twilio_token")
         if not (sid and tok):
             raise ChannelError("Thiếu Account SID / Auth token")
-        with _http() as c:
+        with _http("sms") as c:
             r = c.get(f"{TWILIO_API}/Accounts/{sid}.json", auth=(sid, tok))
         if r.status_code >= 400:
             raise ChannelError(f"Twilio: {(r.json() if r.content else {}).get('message') or r.status_code}")
@@ -523,14 +583,15 @@ def verify_twilio(url: str, params: dict, signature: str, token: str) -> bool:
 
 
 # ---------------------------------------------------------------- web / app chat (messages are pulled by the client)
-def noop_send(db: Session, ext_id: str, text: str) -> None:
+def noop_send(db: Session, ext_id: str, text: str, files: list | None = None) -> None:
     return None
 
 
-def send(db: Session, conv: Conversation, text: str) -> str | None:
+def send(db: Session, conv: Conversation, text: str, files: list | None = None) -> str | None:
+    """Send text and/or files (Upload rows) to the customer on the conversation's channel."""
     if conv.channel == "email":
-        return email_send(db, conv, text)
-    return SENDERS[conv.channel](db, conv.external_user_id, text)
+        return email_send(db, conv, text, files)
+    return SENDERS[conv.channel](db, conv.external_user_id, text, files)
 
 
 SENDERS = {"zalo": zalo_send, "messenger": messenger_send, "whatsapp": whatsapp_send, "sms": sms_send,
@@ -566,6 +627,38 @@ def preview(text: str | None, attachments: list) -> str:
     return ""
 
 
+def _localize(db: Session, channel: str, atts: list, conv_id: int) -> list:
+    """Keep a copy of every customer attachment on our server (platform links expire)."""
+    from . import files as F
+    out = []
+    for a in atts or []:
+        a = dict(a)
+        data, media_id = a.pop("_data", None), a.pop("_media_id", None)
+        up = None
+        try:
+            if a.get("upload_id"):
+                out.append(a)
+                continue
+            if data:
+                up = F.save(db, data, a.get("name"), a.get("mime"), source="customer", conversation_id=conv_id)
+            elif media_id and channel == "whatsapp":
+                pid, tok = _wa(db)
+                with _http("whatsapp") as c:
+                    info = _wa_check(c.get(f"{FB_GRAPH}/{media_id}", headers={"Authorization": f"Bearer {tok}"}))
+                if info.get("url"):
+                    up = F.fetch_remote(db, info["url"], a.get("name"), {"Authorization": f"Bearer {tok}"},
+                                        conversation_id=conv_id, kind_hint=a.get("type"))
+            elif (a.get("url") or "").startswith("http") and a.get("type") not in ("sticker", "location", "fallback", "link"):
+                up = F.fetch_remote(db, a["url"], a.get("name"), conversation_id=conv_id, kind_hint=a.get("type"))
+        except Exception as e:  # never lose the message because of an attachment
+            log.warning("attachment %s: %s", channel, e)
+        if up:
+            keep = a.get("type") if a.get("type") in ("sticker", "gif") else None
+            a = {**F.att(up), **({"type": keep} if keep else {}), "origin_url": a.get("url")}
+        out.append(a)
+    return out
+
+
 def link_customer(db: Session, conv: Conversation, contact: str | None):
     """Attach the conversation to an existing customer / lead with the same phone or email."""
     if not contact or conv.customer_id:
@@ -586,6 +679,7 @@ def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attach
            ext_msg_id: str | None, ts_ms: int | None, direction: str = "in", *, name: str | None = None,
            contact: str | None = None, subject: str | None = None, avatar: str | None = None) -> Message | None:
     from . import chatlog, routing, sessions  # lazy: routing is independent of channel clients
+    from .db import Upload
 
     if ext_msg_id and db.scalar(select(Message.id).where(Message.external_id == ext_msg_id)):
         return None  # duplicate delivery / echo of our own message
@@ -611,6 +705,10 @@ def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attach
         if subject and not conv.subject:
             conv.subject = subject
     link_customer(db, conv, contact)
+    attachments = _localize(db, channel, attachments, conv.id) if attachments else []
+    for a in attachments:
+        if a.get("upload_id") and (up := db.get(Upload, a["upload_id"])) and not up.conversation_id:
+            up.conversation_id = conv.id
     msg = Message(conversation_id=conv.id, direction=direction, text=text,
                   attachments=json.dumps(attachments, ensure_ascii=False) if attachments else None,
                   external_id=ext_msg_id, created_at=when)
@@ -618,6 +716,11 @@ def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attach
     conv.last_text = preview(text, attachments)
     conv.last_message_at = when
     auto_reply = None
+    if direction == "in" and conv.status == "closed" and not attachments:
+        from . import cases
+        if cases.survey_reply(db, conv, msg, text):  # "5" after a survey: record the rating, keep the case closed
+            db.commit()
+            return msg
     if direction == "in":
         conv.unread = (conv.unread or 0) + 1
         db.flush()
@@ -687,7 +790,7 @@ def handle_zalo(db: Session, body: dict):
     atts = []
     for a in m.get("attachments", []) or []:
         p = a.get("payload") or {}
-        atts.append({"type": a.get("type"), "url": p.get("url") or p.get("thumbnail")})
+        atts.append({"type": a.get("type"), "url": p.get("url") or p.get("thumbnail"), "name": p.get("name")})
     if ev in ZALO_IN:
         ingest(db, "zalo", body["sender"]["id"], m.get("text"), atts, m.get("msg_id"), ts)
     elif ev.startswith("oa_send_"):

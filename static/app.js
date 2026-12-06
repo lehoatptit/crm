@@ -61,6 +61,9 @@ const IC = {
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
   post: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+  clip: '<path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+  star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>',
   cog: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24">${IC[n] || ""}</svg>`;
@@ -210,7 +213,7 @@ const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.rol
 const ROUTES = {
   dashboard: ["Tổng quan", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
-  routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
+  routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
   assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
 };
 const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; };

@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import (APIRouter, Depends, FastAPI, File, Header, HTTPException,
                      Request, UploadFile)
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -18,13 +18,13 @@ from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, channels, chatlog, fbposts, omni, routing, sessions
+from . import ai, cases, channels, chatlog, fbposts, files, omni, reports, routing, sessions
 from .auth import (create_token, current_user, hash_password, require_admin,
                    sees_all, verify_password)
-from .db import (Activity, Conversation, Customer, Deal, Lead, Message,
-                 SessionLocal, Task, User, get_db, init_db)
+from .db import (Activity, CaseTicket, Conversation, ConversationSession, Customer, Deal, Lead, Message,
+                 SessionLocal, Survey, Task, Upload, User, get_db, init_db)
 from .schemas import (ActivityIn, AskIn, CustomerIn, DealIn, EmailIn, LeadIn,
-                      LoginIn, PasswordIn, PublicLeadIn, SendIn, TaskIn,
+                      CloseIn, LoginIn, PasswordIn, PublicLeadIn, SendIn, SurveyIn, TaskIn, TicketIn,
                       UserIn)
 
 log = logging.getLogger("crm")
@@ -587,7 +587,14 @@ def get_conversation(cid: int, after: int = 0, user: User = Depends(current_user
     from .db import ConversationSession
     ss = list(db.scalars(select(ConversationSession).where(ConversationSession.conversation_id == c.id)
                          .order_by(ConversationSession.id.desc()).limit(30)))
-    d["sessions"] = [sessions.as_dict(x, names) for x in ss]
+    tks = {t.session_id: t for t in db.scalars(select(CaseTicket).where(CaseTicket.session_id.in_([x.id for x in ss])))} if ss else {}
+    svs = {v.session_id: v for v in db.scalars(select(Survey).where(Survey.session_id.in_([x.id for x in ss])))} if ss else {}
+    d["sessions"] = [{**sessions.as_dict(x, names), "ticket": cases.ticket_dict(tks.get(x.id), names),
+                      "survey": cases.survey_dict(svs.get(x.id))} for x in ss]
+    cc = routing.cfg(db)
+    d["close_options"] = {"categories": cases.categories(cc), "results": {k: v for k, v in cases.RESULTS.items() if k != "auto"},
+                          "note_required": cc.get("ticket_note_required", "1") == "1",
+                          "survey_enabled": cc.get("survey_enabled") == "1"}
     cur = next((x for x in ss if x.id == c.session_id), None)
     d["session_code"] = cur.code if cur else None
     if c.lead_id and (l := db.get(Lead, c.lead_id)):
@@ -623,23 +630,32 @@ def send_message(cid: int, data: SendIn, user: User = Depends(current_user), db:
     if blocked:
         chatlog.event("msg.blocked", conv=c, user=user, level=logging.WARNING, owner=c.owner_id, reason=blocked[1])
         raise HTTPException(*blocked)
-    m = Message(conversation_id=c.id, direction="out", text=data.text, sender_user_id=user.id)
+    text = data.text.strip()
+    ups = _my_uploads(db, data.attachments, user)
+    if not text and not ups:
+        raise HTTPException(400, "Nhập tin nhắn hoặc chọn tệp đính kèm")
+    for up in ups:
+        up.conversation_id = c.id
+    atts = [files.att(up) for up in ups]
+    m = Message(conversation_id=c.id, direction="out", text=text or None, sender_user_id=user.id,
+                attachments=json.dumps(atts, ensure_ascii=False) if atts else None)
     t0 = time.monotonic()
     try:
-        m.external_id = channels.send(db, c, data.text)
+        m.external_id = channels.send(db, c, text, ups)
     except (channels.ChannelError, Exception) as e:  # network errors included
         m.status, m.error = "failed", str(e)[:500]
     latency = int((time.monotonic() - t0) * 1000)
     db.add(m)
     if m.status != "failed":
-        c.last_text, c.last_message_at = data.text[:300], datetime.utcnow()
+        c.last_text, c.last_message_at = channels.preview(text, atts), datetime.utcnow()
         routing.on_agent_reply(db, c, user)
         sess = sessions.on_message(db, c, "out", user)
     else:
         sess = sessions.current(db, c)
     m.session_id = sess.id if sess else c.session_id
     chatlog.event("msg.out", conv=c, sess=sess, user=user, source="crm", status=m.status or "ok", error=m.error,
-                  ext_msg=m.external_id, latency_ms=latency, len=len(data.text), text=chatlog.text_field(data.text),
+                  ext_msg=m.external_id, latency_ms=latency, len=len(text), text=chatlog.text_field(text),
+                  files=",".join(f"{up.name}({up.size}B)" for up in ups) or None,
                   level=logging.ERROR if m.status == "failed" else logging.INFO)
     db.commit()
     return msg_dict(m, user_names(db))
@@ -649,11 +665,127 @@ def send_message(cid: int, data: SendIn, user: User = Depends(current_user), db:
 def add_note(cid: int, data: SendIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Internal note visible to agents only (never sent to the customer)."""
     c = get_conv(cid, user, db)
+    if not data.text.strip():
+        raise HTTPException(400, "Nhập nội dung ghi chú")
     m = Message(conversation_id=c.id, direction="note", text=data.text, sender_user_id=user.id, session_id=c.session_id)
     db.add(m)
     chatlog.event("note.add", conv=c, user=user, len=len(data.text), text=chatlog.text_field(data.text))
     db.commit()
     return msg_dict(m, user_names(db))
+
+
+def _my_uploads(db: Session, ids: list[int], user: User) -> list[Upload]:
+    ups = []
+    for i in dict.fromkeys(ids or []):
+        up = db.get(Upload, i)
+        if not up or up.uploaded_by != user.id:
+            raise HTTPException(400, "Tệp đính kèm không hợp lệ, hãy tải lên lại")
+        ups.append(up)
+    return ups
+
+
+@api.post("/uploads")
+async def upload_file(request: Request, file: UploadFile = File(...), user: User = Depends(current_user)):
+    files.remember_base(str(request.base_url))
+    data = await file.read(files.MAX_MB * 1024 * 1024 + 1)
+
+    def work():
+        db = SessionLocal()
+        try:
+            up = files.save(db, data, file.filename, file.content_type, user_id=user.id)
+            db.commit()
+            return {"id": up.id, **files.att(up)}
+        finally:
+            db.close()
+    try:
+        return await run_in_threadpool(work)
+    except files.FileError as e:
+        raise HTTPException(400, str(e))
+
+
+def _can_close(c: Conversation, user: User, db: Session):
+    if c.owner_id == user.id or sees_all(user):
+        return
+    if is_claim(db) or c.owner_id:
+        raise HTTPException(403, "Chỉ người đang xử lý hoặc quản lý được đóng case")
+
+
+@api.post("/conversations/{cid}/close")
+def close_conversation(cid: int, data: CloseIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Close the case: write its (unique) support ticket, then send the satisfaction survey."""
+    c = get_conv(cid, user, db)
+    _can_close(c, user, db)
+    try:
+        t, sv = cases.close_case(db, c, user, category=data.category, result=data.result, note=data.note,
+                                 send_survey=data.send_survey)
+    except cases.CaseError as e:
+        db.rollback()
+        raise HTTPException(e.status, str(e))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Case này đã có phiếu hỗ trợ (vừa được lưu ở nơi khác)")
+    names = user_names(db)
+    return {"ticket": cases.ticket_dict(t, names), "survey": cases.survey_dict(sv),
+            "conversation": conv_dict(c, names, team_names(db))}
+
+
+@api.put("/tickets/{tid}")
+def update_ticket(tid: int, data: TicketIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    t = db.get(CaseTicket, tid)
+    if not t:
+        raise HTTPException(404, "Không tìm thấy phiếu")
+    if not (sees_all(user) or t.agent_id == user.id or t.created_by == user.id):
+        raise HTTPException(403, "Bạn không sửa được phiếu này")
+    if data.note is not None:
+        if not data.note.strip() and routing.cfg(db).get("ticket_note_required", "1") == "1":
+            raise HTTPException(400, "Ghi chú không được để trống")
+        t.note = data.note.strip()
+    if data.category is not None:
+        t.category = data.category.strip()[:60] or None
+    if data.result is not None and data.result in cases.RESULTS:
+        t.result = data.result
+    t.updated_at, t.updated_by = datetime.utcnow(), user.id
+    conv = db.get(Conversation, t.conversation_id)
+    chatlog.event("ticket.update", conv=conv, sess=db.get(ConversationSession, t.session_id), user=user, ticket=t.code,
+                  category=t.category, result=t.result, note=chatlog.text_field(t.note))
+    db.commit()
+    return cases.ticket_dict(t, user_names(db))
+
+
+@api.post("/conversations/{cid}/survey")
+def resend_survey(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Send the survey for the last closed case (if it was not sent at close time)."""
+    c = get_conv(cid, user, db)
+    _can_close(c, user, db)
+    sess = db.scalar(select(ConversationSession).where(ConversationSession.conversation_id == c.id,
+                                                       ConversationSession.closed_at.is_not(None))
+                     .order_by(ConversationSession.id.desc()))
+    if not sess:
+        raise HTTPException(400, "Chưa có case nào đã đóng")
+    sv = cases.send_survey_msg(db, c, sess, user)
+    if not sv:
+        raise HTTPException(409, f"Case {sess.code} đã gửi khảo sát")
+    return cases.survey_dict(sv)
+
+
+@api.post("/survey/{token}")
+def survey_answer(token: str, data: SurveyIn, db: Session = Depends(get_db)):
+    try:
+        sv = cases.answer(db, token, data.score, data.comment, "link")
+    except cases.CaseError as e:
+        raise HTTPException(e.status, str(e))
+    return {"ok": True, "score": sv.score}
+
+
+@api.get("/survey/{token}")
+def survey_info(token: str, db: Session = Depends(get_db)):
+    sv = db.scalar(select(Survey).where(Survey.token == token))
+    if not sv:
+        raise HTTPException(404, "Không tìm thấy khảo sát")
+    agent = db.get(User, sv.agent_id) if sv.agent_id else None
+    cfg = channels.get_settings(db)
+    return {"agent": agent.name if agent else None, "score": sv.score, "comment": sv.comment,
+            "brand": cfg.get("livechat_title") or "SaleFlow CRM", "color": cfg.get("livechat_color") or "#4f46e5"}
 
 
 @api.post("/conversations/{cid}/claim")
@@ -713,7 +845,13 @@ def update_conversation(cid: int, patch: dict, user: User = Depends(current_user
         c.tags = (patch["tags"] or "").strip()[:400] or None
     if "status" in patch:
         if patch["status"] == "closed":
-            routing.close(db, c, user)
+            _can_close(c, user, db)
+            try:
+                cases.close_case(db, c, user, category=patch.get("category"), result=patch.get("result"),
+                                 note=patch.get("note"), send_survey=patch.get("send_survey"))
+            except cases.CaseError as e:
+                db.rollback()
+                raise HTTPException(e.status, str(e))
         elif patch["status"] == "open" and c.status == "closed":
             c.status = "open"
             sessions.open_new(db, c, "agent", "agent_reopen", user)
@@ -825,10 +963,13 @@ def messenger_verify(request: Request, db: Session = Depends(get_db)):
 
 def _process(handler, body: dict):
     db = SessionLocal()
+    t0 = time.monotonic()
     try:
         handler(db, body)
-    except Exception:
+        chatlog.webhook_event("webhook.processed", handler=handler.__name__, ms=int((time.monotonic() - t0) * 1000))
+    except Exception as e:
         log.exception("webhook processing failed")
+        chatlog.webhook_event("webhook.failed", logging.ERROR, handler=handler.__name__, error=f"{type(e).__name__}: {e}"[:300])
         db.rollback()
     finally:
         db.close()
@@ -886,6 +1027,41 @@ async def public_cors(request: Request, call_next):
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-App-Key"
         resp.headers["Access-Control-Max-Age"] = "86400"
     return resp
+
+
+POLLS = ("/api/conversations/unread", "/api/livechat/messages", "/api/internal/unread", "/api/me/presence")
+
+
+@app.middleware("http")
+async def connection_and_access_log(request: Request, call_next):
+    """connection/webhook.log: every platform webhook. service/access.log: writes, HTTP errors, slow requests."""
+    p = request.url.path
+    if not p.startswith("/api/"):
+        return await call_next(request)
+    t0 = time.monotonic()
+    status, err = 500, None
+    try:
+        resp = await call_next(request)
+        status = resp.status_code
+        return resp
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"[:300]
+        raise
+    finally:
+        ms = int((time.monotonic() - t0) * 1000)
+        ip = request.headers.get("x-real-ip") or (request.client.host if request.client else None)
+        if p.startswith("/api/webhooks/"):
+            ch = p.split("/")[3]
+            lvl = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
+            chatlog.webhook_event("webhook.in", lvl, channel=ch, method=request.method, status=status, ms=ms,
+                                  bytes=request.headers.get("content-length"), ip=ip, error=err,
+                                  reason={403: "sai chữ ký / verify token"}.get(status),
+                                  ua=(request.headers.get("user-agent") or "")[:80])
+        elif request.method != "GET" or status >= 400 or ms > 1500:
+            if not (p.startswith(POLLS) and status < 400 and ms <= 1500):
+                lvl = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 or ms > 1500 else logging.INFO
+                chatlog.access_event(lvl, method=request.method, path=p[:200], status=status, ms=ms, ip=ip, error=err,
+                                     slow=1 if ms > 1500 else None)
 
 
 @app.exception_handler(HTTPException)
@@ -952,4 +1128,33 @@ async def no_stale_assets(request: Request, call_next):
     return resp
 
 
+@app.get("/files/{token}/{name}", include_in_schema=False)
+def serve_file(token: str, name: str):
+    db = SessionLocal()
+    try:
+        up = db.scalar(select(Upload).where(Upload.token == token))
+    finally:
+        db.close()
+    if not up:
+        raise HTTPException(404, "Không tìm thấy tệp")
+    try:
+        path = files.full_path(up)
+    except files.FileError:
+        raise HTTPException(404, "Không tìm thấy tệp")
+    if not os.path.exists(path):
+        raise HTTPException(404, "Tệp đã bị xóa")
+    inline = files.is_inline(up.mime)
+    return FileResponse(path, media_type=up.mime if inline else (up.mime if up.kind == "text" else "application/octet-stream"),
+                        filename=up.name, content_disposition_type="inline" if inline else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+                                 "Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/survey/{token}", include_in_schema=False)
+def survey_page(token: str):
+    with open(os.path.join(static_dir, "survey.html"), encoding="utf-8") as f:
+        return HTMLResponse(f.read(), headers={"Cache-Control": "no-cache"})
+
+
+app.include_router(reports.router)
 app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

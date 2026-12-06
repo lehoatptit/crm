@@ -50,7 +50,7 @@ def page_id(db: Session) -> str | None:
 def _graph(db: Session, method: str, path: str, params: dict | None = None, json: dict | None = None) -> dict:
     p = dict(params or {})
     p["access_token"] = channels._fb_token(db)
-    with channels._http() as c:
+    with channels._http("facebook") as c:
         r = c.request(method, f"{channels.FB_GRAPH}/{path}", params=p, json=json)
     data = r.json() if r.content else {}
     err = data.get("error") if isinstance(data, dict) else None

@@ -123,7 +123,30 @@ Mỗi lần khách nhắn mới (hoặc nhắn lại sau khi đã đóng) tạo 
 ```bash
 saleflow-logs -s C12-S3 --summary
 ```
-Log nằm ở `/var/log/saleflow-crm/` (`conversations.log`, `agents.log`, `app.log`), xoay vòng hằng ngày, giữ 90 ngày (bản cũ nén `.gz`, `saleflow-logs` vẫn đọc được). Hội thoại cũ có từ trước khi cập nhật sẽ có mã phiên từ lần nhắn tiếp theo.
+Log nằm ở `/var/log/saleflow-crm/`, chia theo loại:
+```
+/var/log/saleflow-crm/
+├── chat/
+│   ├── conversations.log      phiên hội thoại: mở, nhận, chuyển, tin vào/ra, lỗi gửi, phiếu hỗ trợ, khảo sát, đóng
+│   └── agents.log             nhân viên: đăng nhập, đăng xuất, Sẵn sàng / Bận (lý do) / Ngoại tuyến
+├── connection/                LOG KẾT NỐI
+│   ├── webhook.log            kết nối VÀO: mọi webhook Zalo / Messenger / WhatsApp / SMS (chữ ký sai, mã trả về, thời gian xử lý)
+│   └── channel-api.log        kết nối RA: mọi lệnh gọi API Zalo / Facebook / WhatsApp / SMS / SMTP / IMAP / Claude (mã lỗi, độ trễ)
+└── service/                   LOG DỊCH VỤ
+    ├── service.log            khởi động, tiến trình nền, cảnh báo của ứng dụng
+    ├── error.log              chỉ lỗi (kèm traceback) từ mọi thành phần — xem đầu tiên khi có sự cố
+    └── access.log             thao tác ghi qua API, lỗi HTTP 4xx/5xx, yêu cầu chậm > 1,5 giây
+```
+Xoay vòng hằng ngày (hoặc khi > 200 MB), giữ 90 bản, bản cũ nén `.gz` — `saleflow-logs` vẫn đọc được. Hội thoại cũ có từ trước khi cập nhật sẽ có mã phiên từ lần nhắn tiếp theo. File log kiểu cũ (`conversations.log`, `agents.log`, `app.log` ở thư mục gốc) vẫn được `saleflow-logs` đọc kèm.
+
+## 10f. Gửi ảnh / tệp, đóng case & khảo sát hài lòng
+- **Gửi ảnh / tệp**: trong ô soạn tin bấm **Đính kèm**, hoặc kéo-thả tệp vào khung chat, hoặc dán ảnh (Ctrl+V). Tối đa 10 tệp mỗi lần, mỗi tệp ≤ 25 MB (đổi bằng `UPLOAD_MAX_MB`); không cho gửi tệp chạy được (.exe, .bat...). Tệp lưu ở `/opt/saleflow-crm/data/uploads` và được sao lưu cùng CSDL.
+  - Messenger / WhatsApp: gửi ảnh, video, âm thanh, tệp thật (nền tảng tải tệp từ CRM nên **bắt buộc có HTTPS và `PUBLIC_URL`** trong `.env`).
+  - Zalo OA: ảnh JPG/PNG/GIF ≤ 1 MB và tệp PDF/DOC/DOCX ≤ 5 MB gửi trực tiếp; loại khác gửi dưới dạng liên kết tải về.
+  - Email: đính kèm thật. SMS: gửi liên kết tải về. Chat website: khách thấy ảnh / tệp ngay và cũng gửi tệp được.
+- **Đóng case**: nút **Đóng case** mở phiếu hỗ trợ: phân loại, kết quả (Đã giải quyết / Cần theo dõi / Chuyển bộ phận khác / Chưa giải quyết), ghi chú (bắt buộc). Mỗi case (phiên) có đúng một phiếu, mã `PH-yymmdd-xxxxx`. Xem / sửa phiếu ở khung bên phải (mục *Phiên hội thoại & phiếu hỗ trợ*). Case hệ thống tự đóng cũng có phiếu (kết quả *Tự đóng*).
+- **Khảo sát hài lòng**: gửi ngay khi đóng (có thể tắt từng lần). Khách nhắn một số 1–5 (trong 48 giờ), bấm sao trên khung chat website, hoặc mở liên kết khảo sát. Cấu hình nội dung, danh sách phân loại... ở **Điều phối tương tác → Đóng case & khảo sát**.
+- **Báo cáo CSKH** (menu bên trái): mọi case trên hệ thống, lọc theo thời gian (hôm nay, 7 ngày, tháng, một ngày, khoảng ngày-giờ cụ thể, một tháng), khung giờ trong ngày (vd 08:00–12:00 để đánh giá ca sáng), kênh, nhân viên, kết quả, phân loại, điểm hài lòng. Có KPI tổng, bảng hiệu suất từng nhân viên, theo kênh, phân bố theo giờ, phân bố điểm hài lòng, xuất Excel. Nhân viên chỉ thấy case của mình.
 
 ## 11. Vận hành hằng ngày
 | Việc | Lệnh |
@@ -135,6 +158,11 @@ Log nằm ở `/var/log/saleflow-crm/` (`conversations.log`, `agents.log`, `app.
 | Lỗi gửi tin 24 giờ qua | `saleflow-logs --errors --days 1` |
 | Lịch sử trạng thái nhân viên | `saleflow-logs --agents -a email@congty.vn` |
 | Theo dõi tin nhắn trực tiếp | `saleflow-logs -f` (thêm `-e msg.out` để chỉ xem tin nhân viên gửi) |
+| Tra theo mã phiếu hỗ trợ | `saleflow-logs -g PH-261207-00012` |
+| Webhook bị từ chối / lỗi (kết nối vào) | `saleflow-logs --webhook --errors` |
+| Lỗi gọi API kênh (kết nối ra) | `saleflow-logs --api --errors --days 1` (thêm `--channel zalo`...) |
+| Lỗi dịch vụ gần nhất | `saleflow-logs --error-log -n 50` |
+| Xem các file log & dung lượng | `saleflow-logs --list` |
 | Khởi động lại | `systemctl restart saleflow-crm` |
 | Sao lưu ngay | `saleflow-backup` (bản sao lưu ở `/var/backups/saleflow-crm`, giữ 14 bản) |
 | Khôi phục SQLite | `systemctl stop saleflow-crm && gunzip -c /var/backups/saleflow-crm/crm-XXXX.db.gz > /opt/saleflow-crm/data/crm.db && chown crm:crm /opt/saleflow-crm/data/crm.db && systemctl start saleflow-crm` |
@@ -152,6 +180,8 @@ Nên tải định kỳ thư mục `/var/backups/saleflow-crm` về máy khác �
 - **Gửi tin Messenger lỗi 24 giờ**: khách nhắn quá 24 giờ trước, chờ khách nhắn lại.
 - **Giao diện không đổi sau khi cập nhật**: từ bản này CRM tự nạp lại JS/CSS mới; nếu vẫn thấy giao diện cũ, bấm Ctrl+F5 một lần.
 - **Khách báo không được trả lời / nhân viên báo gửi lỗi**: lấy mã phiên ở đầu khung chat → `saleflow-logs -s <mã> --summary` để xem ai nhận lúc nào, tin nào gửi lỗi và lý do.
+- **Messenger / WhatsApp báo lỗi khi gửi ảnh, tệp**: kiểm tra `PUBLIC_URL=https://ten-mien` trong `/opt/saleflow-crm/.env` và tên miền đã có HTTPS; xem `saleflow-logs --api --errors`.
+- **Tải tệp lên báo lỗi 413**: Nginx giới hạn dung lượng — chạy lại `sudo bash deploy/update.sh` (tự nâng lên 30 MB).
 - **Quên mật khẩu admin**:
   ```bash
   cd /opt/saleflow-crm && sudo -u crm .venv/bin/python -c "from app.db import *; from app.auth import hash_password; s=SessionLocal(); u=s.query(User).filter_by(role='admin').first(); u.password_hash=hash_password('MatKhauMoi123'); s.commit(); print(u.email)"

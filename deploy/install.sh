@@ -33,10 +33,10 @@ python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -r "$APP_DIR/requirements.txt" -q
 chown -R crm:crm "$APP_DIR"
 
-# Nhật ký phiên hội thoại / nhân viên / lỗi ứng dụng (xem: saleflow-logs --help)
-mkdir -p /var/log/saleflow-crm
-chown crm:crm /var/log/saleflow-crm
-chmod 750 /var/log/saleflow-crm
+# Nhật ký (xem: saleflow-logs --help): chat/ (hội thoại, nhân viên), connection/ (kết nối), service/ (dịch vụ)
+mkdir -p /var/log/saleflow-crm/chat /var/log/saleflow-crm/connection /var/log/saleflow-crm/service
+chown -R crm:crm /var/log/saleflow-crm
+chmod 750 /var/log/saleflow-crm /var/log/saleflow-crm/chat /var/log/saleflow-crm/connection /var/log/saleflow-crm/service
 cp "$APP_DIR/deploy/logrotate.conf" /etc/logrotate.d/saleflow-crm
 cp "$APP_DIR/deploy/saleflow-logs" /usr/local/bin/saleflow-logs
 chmod +x /usr/local/bin/saleflow-logs
@@ -52,6 +52,7 @@ if [ -f "$NGX" ] && grep -q ssl_certificate "$NGX"; then
 else
   sed "s/DOMAIN_HERE/$DOMAIN/" "$APP_DIR/deploy/nginx.conf" > "$NGX"
 fi
+sed -i 's/client_max_body_size [0-9]*m;/client_max_body_size 30m;/' "$NGX"   # gửi ảnh / tệp tới 25 MB
 ln -sf /etc/nginx/sites-available/saleflow-crm /etc/nginx/sites-enabled/saleflow-crm
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx

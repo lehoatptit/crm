@@ -395,6 +395,7 @@ def tick(db: Session) -> dict:
                 out["reassigned"] += 1
     # 3. auto close idle interactions
     hours = _int(c, "auto_close_hours")
+    to_survey = []
     if hours:
         for conv in db.scalars(select(Conversation).where(Conversation.status == "open", Conversation.waiting_since.is_(None),
                                                           Conversation.last_message_at < now - timedelta(hours=hours))):
@@ -402,11 +403,24 @@ def tick(db: Session) -> dict:
             if conv.owner_id:
                 conv.last_owner_id = conv.owner_id
             sys_note(db, conv, f"Tự động đóng sau {hours} giờ không có tương tác")
+            from . import cases  # lazy: cases imports routing
+            sess = cases.auto_close_ticket(db, conv, hours)
             sessions.close(db, conv, None, "auto_idle")
+            if sess and c.get("survey_on_auto_close") == "1" and c.get("survey_enabled") == "1":
+                to_survey.append((conv.id, sess.id))
             out["closed"] += 1
     db.flush()
     out["dispatched"] = dispatch(db, c)
     db.commit()
+    if to_survey:
+        from . import cases
+        from .db import ConversationSession
+        for cid, sid in to_survey:
+            try:
+                cases.send_survey_msg(db, db.get(Conversation, cid), db.get(ConversationSession, sid), None)
+            except Exception:
+                logging.getLogger("crm.routing").exception("survey after auto close failed")
+                db.rollback()
     return out
 
 

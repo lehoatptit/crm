@@ -8,17 +8,17 @@ import os
 import secrets
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import channels, chatlog, routing, sessions
+from . import cases, channels, chatlog, files, routing, sessions
 from .auth import SECRET_KEY, current_user, require_admin, sees_all
 from .db import (Activity, Conversation, ConversationSession, Customer, FbComment, InternalMessage, InternalRead, Lead,
-                 Message, PresenceLog, QuickReply, RoutingRule, SessionLocal, Team, User, get_db)
+                 Message, PresenceLog, QuickReply, RoutingRule, SessionLocal, Survey, Team, User, get_db)
 
 log = logging.getLogger("crm.omni")
 router = APIRouter(prefix="/api")
@@ -35,11 +35,15 @@ def require_lead(user: User):
 
 
 def _process(handler, *args):
+    import time
     db = SessionLocal()
+    t0 = time.monotonic()
     try:
         handler(db, *args)
-    except Exception:
+        chatlog.webhook_event("webhook.processed", handler=handler.__name__, ms=int((time.monotonic() - t0) * 1000))
+    except Exception as e:
         log.exception("webhook processing failed")
+        chatlog.webhook_event("webhook.failed", 40, handler=handler.__name__, error=f"{type(e).__name__}: {e}"[:300])
         db.rollback()
     finally:
         db.close()
@@ -769,9 +773,67 @@ def chat_poll(visitor_id: str, token: str, channel: str = "web", after: int = 0,
                                             Message.direction.in_(("in", "out")), Message.status == "ok")
                       .order_by(Message.id).limit(200))
     agent = names.get(conv.owner_id)
+    svs = {v.token: v.score for v in db.scalars(select(Survey).where(Survey.conversation_id == conv.id))}
+
+    def atts(m):
+        out = []
+        for a in json.loads(m.attachments) if m.attachments else []:
+            if a.get("type") == "survey":
+                out.append({"type": "survey", "token": a.get("token"), "score": svs.get(a.get("token"))})
+            elif a.get("upload_id") or (a.get("url") or "").startswith("/files/"):
+                out.append({k: a.get(k) for k in ("type", "kind", "url", "name", "size", "mime")})
+        return out
     return {"messages": [{"id": m.id, "from": "me" if m.direction == "in" else "agent", "text": m.text,
-                          "agent": names.get(m.sender_user_id) or "Hỗ trợ viên", "at": m.created_at} for m in rows],
+                          "attachments": atts(m), "agent": names.get(m.sender_user_id) or "Hỗ trợ viên", "at": m.created_at}
+                         for m in rows],
             "agent": agent, "online": _online(db)}
+
+
+@router.post("/livechat/upload")
+async def chat_upload(request: Request, channel: str = Form("web"), visitor_id: str = Form(..., max_length=80),
+                      token: str = Form(..., max_length=80), text: str = Form("", max_length=1000),
+                      file: UploadFile = File(...)):
+    if channel not in ("web", "app"):
+        raise HTTPException(400, "Kênh không hợp lệ")
+    data = await file.read(files.MAX_MB * 1024 * 1024 + 1)
+
+    def work():
+        db = SessionLocal()
+        try:
+            _chat_conv(db, channel, visitor_id, token)
+            up = files.save(db, data, file.filename, file.content_type, source="customer")
+            db.commit()
+            m = channels.ingest(db, channel, visitor_id, text.strip() or None, [files.att(up)], None, None,
+                                name=f"Khách {'website' if channel == 'web' else 'ứng dụng'} #{visitor_id[-4:]}")
+            return {"ok": True, "id": m.id if m else None}
+        finally:
+            db.close()
+    try:
+        return await run_in_threadpool(work)
+    except files.FileError as e:
+        raise HTTPException(400, str(e))
+
+
+class ChatSurveyIn(BaseModel):
+    channel: str = Field("web", pattern="^(web|app)$")
+    visitor_id: str = Field(max_length=80)
+    token: str = Field(max_length=80)
+    survey: str = Field(max_length=40)
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(None, max_length=2000)
+
+
+@router.post("/livechat/survey")
+def chat_survey(data: ChatSurveyIn, db: Session = Depends(get_db)):
+    conv = _chat_conv(db, data.channel, data.visitor_id, data.token)
+    sv = db.scalar(select(Survey).where(Survey.token == data.survey))
+    if not conv or not sv or sv.conversation_id != conv.id:
+        raise HTTPException(404, "Không tìm thấy khảo sát")
+    try:
+        cases.answer(db, data.survey, data.score, data.comment, "widget")
+    except cases.CaseError as e:
+        raise HTTPException(e.status, str(e))
+    return {"ok": True}
 
 
 # ================================================================= background worker
@@ -794,14 +856,20 @@ def start_worker():
         while True:
             db = SessionLocal()
             try:
-                routing.tick(db)
+                r = routing.tick(db)
+                if any(r.values()):
+                    log.info("worker.tick %s", " ".join(f"{k}={v}" for k, v in r.items()))
                 if n % 3 == 0:
                     try:
-                        channels.email_fetch(db)
+                        got = channels.email_fetch(db)
+                        if got:
+                            chatlog.conn_event("email.fetch", channel="email", proto="imap", new_messages=got)
                     except Exception as e:
                         log.warning("email fetch failed: %s", e)
+                        chatlog.conn_event("api.call", 40, channel="email", proto="imap", status="error",
+                                           error=f"{type(e).__name__}: {e}"[:300])
             except Exception:
-                log.exception("background tick failed")
+                log.exception("background tick failed")  # → service/error.log
                 db.rollback()
             finally:
                 db.close()

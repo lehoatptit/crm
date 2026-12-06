@@ -64,7 +64,9 @@ def _get_client():
     key = api_key()
     if _client is None or key != _client_key:
         import anthropic
-        _client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+        from .chatlog import http_client  # each call is logged to connection/channel-api.log
+        hc = http_client("ai", 600)
+        _client = anthropic.Anthropic(api_key=key, http_client=hc) if key else anthropic.Anthropic(http_client=hc)
         _client_key = key
     return _client
 

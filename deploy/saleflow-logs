@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
-"""saleflow-logs — tra cứu nhật ký phiên hội thoại / nhân viên của SaleFlow CRM ngay trên máy chủ.
+"""saleflow-logs — tra cứu nhật ký SaleFlow CRM ngay trên máy chủ.
+
+Thư mục log (/var/log/saleflow-crm):
+  chat/conversations.log        phiên hội thoại, phiếu hỗ trợ, khảo sát          (mặc định)
+  chat/agents.log               nhân viên: đăng nhập, trạng thái                 --agents
+  connection/webhook.log        KẾT NỐI VÀO: webhook Zalo/Messenger/WhatsApp/SMS --webhook
+  connection/channel-api.log    KẾT NỐI RA: API Zalo/Facebook/WhatsApp/SMS/Email/AI --api
+  service/service.log           DỊCH VỤ: khởi động, tiến trình nền, cảnh báo     --service
+  service/error.log             DỊCH VỤ: mọi lỗi kèm traceback                   --error-log
+  service/access.log            DỊCH VỤ: thao tác ghi, lỗi HTTP, yêu cầu chậm    --access
 
 Ví dụ:
-  saleflow-logs -s C12-S3 --summary     # toàn bộ diễn biến + tóm tắt một phiên hội thoại
+  saleflow-logs -s C12-S3 --summary     # toàn bộ diễn biến + tóm tắt một phiên hội thoại (case)
+  saleflow-logs -g PH-261207-00012      # tìm theo mã phiếu hỗ trợ
   saleflow-logs -c 12                   # mọi phiên của hội thoại số 12
   saleflow-logs -a sale01@congty.vn --date 2026-12-07
-  saleflow-logs --errors --days 1       # lỗi gửi tin, nhận trùng, chặn gửi... trong 24 giờ
+  saleflow-logs --errors --days 1       # lỗi gửi tin, chặn gửi... trong 24 giờ
+  saleflow-logs -e survey.              # khảo sát đã gửi / khách đã đánh giá
   saleflow-logs -e msg.out -f           # theo dõi trực tiếp tin nhân viên gửi đi
-  saleflow-logs --agents -a sale01@congty.vn   # lịch sử Sẵn sàng / Bận (lý do) / Ngoại tuyến, đăng nhập
-  saleflow-logs --app --days 1          # lỗi ứng dụng (webhook, kênh, CSDL)
+  saleflow-logs --agents -a sale01      # lịch sử Sẵn sàng / Bận (lý do) / Ngoại tuyến, đăng nhập
+  saleflow-logs --webhook --errors      # webhook bị từ chối (sai chữ ký) / xử lý lỗi
+  saleflow-logs --api --channel zalo --days 1   # mọi lệnh gọi API Zalo trong 24 giờ (mã lỗi, thời gian)
+  saleflow-logs --error-log -n 50       # 50 lỗi dịch vụ gần nhất
+  saleflow-logs --list                  # liệt kê các file log và dung lượng
 """
 import argparse
 import glob
@@ -37,12 +51,37 @@ def log_dir() -> str:
     return "/var/log/saleflow-crm"
 
 
+KINDS = {
+    "conv": ["chat/conversations.log", "conversations.log"],  # second entry: layout before the split
+    "agents": ["chat/agents.log", "agents.log"],
+    "webhook": ["connection/webhook.log"],
+    "api": ["connection/channel-api.log"],
+    "service": ["service/service.log", "app.log"],
+    "error": ["service/error.log"],
+    "access": ["service/access.log"],
+}
+
+
 def files(base: str):
     """Rotated files first (oldest → newest), then the live file."""
     rotated = [p for p in glob.glob(base + "?*") if p != base]
     def age(p):
         return os.path.getmtime(p)
     return sorted(rotated, key=age) + ([base] if os.path.exists(base) else [])
+
+
+def list_logs(root: str):
+    total = 0
+    print(f"Thư mục log: {root}")
+    for kind, names in KINDS.items():
+        for n in names:
+            ps = files(os.path.join(root, n))
+            if not ps:
+                continue
+            size = sum(os.path.getsize(x) for x in ps)
+            total += size
+            print(f"  {n:<30} {len(ps):>3} file  {size / 1048576:8.2f} MB  ({ {'conv': 'mặc định', 'error': '--error-log'}.get(kind, '--' + kind) })")
+    print(f"  {'Tổng':<30}      {total / 1048576:12.2f} MB")
 
 
 def read(path):
@@ -78,6 +117,8 @@ def match(d, a) -> bool:
     if a.agent and not any(a.agent.lower() in (d.get(k) or "").lower() for k in AGENT_KEYS):
         return False
     if a.event and not d.get("event", "").startswith(a.event):
+        return False
+    if a.channel and d.get("channel") != a.channel:
         return False
     if a.errors and d["level"] not in ("WARNING", "ERROR", "CRITICAL"):
         return False
@@ -118,13 +159,20 @@ def summary(rows):
     print("Hội thoại   :", first.get("conv"))
     o = ev("session.open")
     print("Mở lúc      :", o[0]["ts"] if o else first["ts"], "| lý do:", o[0].get("reason") if o else "?")
-    for r in ev("conv.claim") + ev("conv.assign") + ev("conv.transfer") + ev("conv.requeue"):
+    for r in sorted(ev("conv.claim") + ev("conv.assign") + ev("conv.transfer") + ev("conv.requeue"), key=lambda x: x["ts"]):
         print(f"{r['event']:<12}:", r["ts"], r.get("agent") or "", r.get("to_agent") or "", r.get("reason") or r.get("note") or "")
     ins, outs = ev("msg.in"), ev("msg.out")
     fails = [r for r in outs if r.get("status") == "failed"]
     print(f"Tin khách   : {len(ins)} | Tin nhân viên: {len(outs)} (lỗi {len(fails)}) | Bị chặn: {len(ev('msg.blocked'))}")
     for r in fails:
         print("  ! gửi lỗi :", r["ts"], r.get("agent"), r.get("error"))
+    for r in ev("ticket.create") + ev("ticket.update"):
+        print(f"{'Phiếu' if r['event'] == 'ticket.create' else 'Sửa phiếu':<12}:", r["ts"], r.get("ticket"), r.get("result"),
+              r.get("category") or "", "|", r.get("note") or "")
+    for r in ev("survey.sent"):
+        print("Khảo sát    :", r["ts"], "gửi", r.get("status"), r.get("error") or "")
+    for r in ev("survey.answer"):
+        print("Đánh giá    :", r["ts"], f"{r.get('score')}/5 sao", f"qua {r.get('via')}", r.get("comment") or "")
     c = ev("session.close")
     if c:
         r = c[-1]
@@ -146,8 +194,14 @@ def main():
     p.add_argument("--errors", action="store_true", help="chỉ cảnh báo & lỗi")
     p.add_argument("--date", help="ngày YYYY-MM-DD (giờ Việt Nam)")
     p.add_argument("--days", type=float, help="trong N ngày gần nhất")
-    p.add_argument("--agents", action="store_true", help="đọc agents.log (trạng thái, đăng nhập)")
-    p.add_argument("--app", action="store_true", help="đọc app.log (lỗi ứng dụng)")
+    p.add_argument("--channel", help="lọc theo kênh: zalo, messenger, whatsapp, email, sms, web, app, ai...")
+    p.add_argument("--agents", action="store_const", dest="kind", const="agents", help="chat/agents.log (trạng thái, đăng nhập)")
+    p.add_argument("--webhook", action="store_const", dest="kind", const="webhook", help="connection/webhook.log (kết nối vào)")
+    p.add_argument("--api", action="store_const", dest="kind", const="api", help="connection/channel-api.log (kết nối ra)")
+    p.add_argument("--service", "--app", action="store_const", dest="kind", const="service", help="service/service.log")
+    p.add_argument("--error-log", action="store_const", dest="kind", const="error", help="service/error.log (mọi lỗi)")
+    p.add_argument("--access", action="store_const", dest="kind", const="access", help="service/access.log")
+    p.add_argument("--list", action="store_true", help="liệt kê các file log")
     p.add_argument("-f", "--follow", action="store_true", help="theo dõi trực tiếp (như tail -f)")
     p.add_argument("-n", "--lines", type=int, default=0, help="chỉ in N dòng cuối")
     p.add_argument("--summary", action="store_true", help="in tóm tắt phiên (dùng với -s)")
@@ -156,9 +210,12 @@ def main():
     a = p.parse_args()
     now_vn = datetime.now(timezone(timedelta(hours=7)))  # log timestamps are Vietnam time
     a.since = (now_vn - timedelta(days=a.days)).strftime("%Y-%m-%dT%H:%M:%S") if a.days else None
-    name = "agents.log" if a.agents else "app.log" if a.app else "conversations.log"
-    base = os.path.join(log_dir(), name)
-    paths = files(base)
+    root = log_dir()
+    if a.list:
+        return list_logs(root)
+    names = KINDS[a.kind or "conv"]
+    base = os.path.join(root, names[0])
+    paths = [x for n in reversed(names) for x in files(os.path.join(root, n))]  # legacy file first (older)
     if not paths:
         sys.exit(f"Không thấy file log {base} (đặt LOG_DIR nếu bạn đổi thư mục log)")
     rows = []

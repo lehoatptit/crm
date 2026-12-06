@@ -23,6 +23,78 @@ function slaChip(c) {
   if (left < 0) return `<span class="sla bad" title="Quá hạn cam kết phản hồi">${icon("clock", "sm")}Quá ${dur(left)}</span>`;
   return `<span class="sla ${left < 300 ? "warn" : ""}" title="Thời gian còn lại để phản hồi theo SLA">${icon("clock", "sm")}${dur(left)}</span>`;
 }
+const fsize = (n) => (n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1).replace(".0", "") + " MB");
+const extOf = (name) => ((name || "").split(".").pop() || "").slice(0, 4).toUpperCase();
+const stars = (n) => `<span class="stars" title="${n}/5">${"★".repeat(n)}<i>${"☆".repeat(5 - n)}</i></span>`;
+function attHtml(a) {
+  if (a.type === "survey") return `<div class="att-survey">${icon("star", "sm")}Đã gửi khảo sát mức độ hài lòng</div>`;
+  const u = a.url;
+  const label = a.name || { image: "Hình ảnh", file: "Tệp", audio: "Âm thanh", video: "Video", sticker: "Sticker" }[a.type] || "Đính kèm";
+  if (!u) return `<span class="att-missing">[${esc(label)}]</span>`;
+  if (["image", "sticker", "gif"].includes(a.type)) return `<a class="att-img" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(a.name || "")}" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.replaceWith('[Hình ảnh]')"></a>`;
+  if (a.type === "video") return `<video class="att-media" src="${esc(u)}" controls preload="metadata"></video>`;
+  if (a.type === "audio") return `<audio class="att-media" src="${esc(u)}" controls preload="none"></audio>`;
+  const text = a.kind === "text";
+  return `<div class="att-file"><span class="fext ${text ? "txt" : ""}">${esc(extOf(a.name) || "FILE")}</span><div class="fmeta"><b title="${esc(label)}">${esc(label)}</b><small>${fsize(a.size)}${fsize(a.size) ? " · " : ""}${text ? "Tệp văn bản" : "Tệp đính kèm"}</small></div>
+    ${text ? `<button type="button" class="btn xs" data-preview="${esc(u)}" data-name="${esc(label)}">Xem</button>` : ""}<a class="btn xs" href="${esc(u)}" target="_blank" rel="noopener" download>${icon("download", "sm")}</a></div>`;
+}
+async function previewText(url, name) {
+  const c = openModal(`<div class="m-head"><h2>${esc(name)}</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div><div class="m-body"><pre class="txt-preview">Đang tải...</pre></div>
+    <div class="m-foot"><a class="btn" href="${esc(url)}" download>${icon("download", "sm")}Tải xuống</a><button class="btn primary" data-close>Đóng</button></div>`, true);
+  try {
+    const r = await fetch(url); const t = await r.text();
+    $(".txt-preview", c).textContent = t.length > 200000 ? t.slice(0, 200000) + "\n… (đã cắt bớt, tải xuống để xem đầy đủ)" : t;
+  } catch (e) { $(".txt-preview", c).textContent = "Không đọc được tệp: " + e.message; }
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-preview]"); if (b) previewText(b.dataset.preview, b.dataset.name); });
+
+function closeCaseModal(c, done) {
+  const o = c.close_options || { categories: [], results: { resolved: "Đã giải quyết" }, note_required: true, survey_enabled: true };
+  const nIn = (c.messages || []).filter((m) => m.direction === "in").length, nOut = (c.messages || []).filter((m) => m.direction === "out").length;
+  const card = openModal(`<form id="ccf"><div class="m-head"><h2>Đóng case & lưu phiếu hỗ trợ</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div>
+    <div class="m-body"><div class="case-sum">${avatar(c.name, c.avatar, "sm", c.channel)}<div><b class="cs-name">${esc(c.name)}</b><small>${CHN[c.channel]?.label || c.channel}${c.session_code ? ` · Phiên <b>${c.session_code}</b>` : ""} · ${nIn} tin khách / ${nOut} tin trả lời</small></div></div>
+    <div class="form">
+      <label>Phân loại case<select name="category"><option value="">— Chọn phân loại —</option>${o.categories.map((x) => `<option>${esc(x)}</option>`).join("")}</select></label>
+      <label>Kết quả xử lý<select name="result">${opts(o.results, "resolved")}</select></label>
+      <label class="full"><span>Ghi chú nội dung hỗ trợ${o.note_required ? ' <span style="color:var(--bad)">*</span>' : ""}</span><textarea name="note" ${o.note_required ? "required" : ""} maxlength="4000" style="min-height:110px" placeholder="Khách cần gì, đã tư vấn / xử lý những gì, việc cần theo dõi tiếp..."></textarea></label>
+      <label class="switch full"><input type="checkbox" name="survey" ${o.survey_enabled ? "checked" : ""}>Gửi khảo sát mức độ hài lòng (1–5 sao) cho khách</label>
+    </div><p class="muted" style="font-size:12px;margin:10px 0 0">Mỗi case có đúng một phiếu hỗ trợ với mã riêng. Phiếu được lưu vào hệ thống và hiển thị trong menu Báo cáo.</p></div>
+    <div class="m-foot"><button type="button" class="btn" data-close>Hủy</button><button class="btn primary">${icon("check", "sm")}Đóng case & lưu phiếu</button></div></form>`);
+  $("textarea", card).focus();
+  $("#ccf", card).onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    busy(e.submitter, async () => {
+      const r = await api("POST", `/conversations/${c.id}/close`, { category: f.category.value || null, result: f.result.value, note: f.note.value, send_survey: f.survey.checked });
+      closeModal();
+      toast(`Đã lưu phiếu ${r.ticket.code}${r.survey ? (r.survey.send_status === "ok" ? " · đã gửi khảo sát" : " · gửi khảo sát lỗi") : ""}`, r.survey && r.survey.send_status !== "ok");
+      done && done(r);
+    });
+  };
+}
+function ticketModal(sess, c, done) {
+  const t = sess.ticket, o = c.close_options || { categories: [], results: {} };
+  const cats = Object.fromEntries([...(o.categories || []), ...(t.category ? [t.category] : [])].map((x) => [x, x]));
+  const canEdit = isManager() || t.agent_id === S.me.id || t.created_by === S.me.id;
+  const sv = sess.survey;
+  const info = `<div class="kv-mini" style="margin-bottom:12px"><span>Mã phiếu</span><b>${t.code}</b><span>Phiên</span><b>${sess.code}</b><span>Nhân viên</span><b>${esc(t.agent_name || "—")}</b><span>Lập lúc</span><b>${fmtTime(t.created_at)} · ${esc(t.created_by_name || "")}</b>
+    ${t.updated_at ? `<span>Sửa lúc</span><b>${fmtTime(t.updated_at)} · ${esc(t.updated_by_name || "")}</b>` : ""}<span>Khảo sát</span><b>${sv ? (sv.score ? stars(sv.score) + (sv.comment ? ` “${esc(sv.comment)}”` : "") : sv.send_status === "ok" ? "Chờ khách đánh giá" : "Gửi lỗi: " + esc(sv.send_error || "")) : "Không gửi"}</b></div>`;
+  if (!canEdit) {
+    openModal(`<div class="m-head"><h2>Phiếu hỗ trợ ${t.code}</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div><div class="m-body">${info}
+      <div class="kv-mini"><span>Phân loại</span><b>${esc(t.category || "—")}</b><span>Kết quả</span><b>${esc(t.result_label)}</b></div><p style="white-space:pre-wrap">${esc(t.note || "")}</p></div>`);
+    return;
+  }
+  const card = openModal(`<form id="tkf"><div class="m-head"><h2>Phiếu hỗ trợ ${t.code}</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div><div class="m-body">${info}<div class="form">
+    <label>Phân loại<select name="category"><option value="">— Không phân loại —</option>${opts(cats, t.category)}</select></label>
+    <label>Kết quả<select name="result">${opts({ ...o.results, ...(t.result === "auto" ? { auto: t.result_label } : {}) }, t.result)}</select></label>
+    <label class="full">Ghi chú<textarea name="note" style="min-height:110px">${esc(t.note || "")}</textarea></label></div></div>
+    <div class="m-foot"><button type="button" class="btn" data-close>Đóng</button><button class="btn primary">Lưu phiếu</button></div></form>`);
+  $("#tkf", card).onsubmit = (e) => {
+    e.preventDefault(); const f = e.target;
+    busy(e.submitter, async () => { await api("PUT", `/tickets/${t.id}`, { category: f.category.value, result: f.result.value, note: f.note.value }); closeModal(); toast("Đã cập nhật phiếu " + t.code); done && done(); });
+  };
+}
+
 const fillVars = (t, conv) => t.replaceAll("{ten_khach}", conv?.name || "anh/chị").replaceAll("{ten_nhan_vien}", S.me.name);
 const agentOpts = (val, empty = "— Hàng đợi (chưa giao) —") => `<option value="">${empty}</option>` + S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === val ? "selected" : ""}>${esc(u.name)}</option>`).join("");
 async function loadTeams() { S.teams = await api("GET", "/teams").catch(() => S.teams || []); return S.teams; }
@@ -81,6 +153,8 @@ async function viewInbox(params) {
       <div class="ib-chat" id="chat"></div>
       <div class="ib-info" id="cinfo"></div>
     </div>`;
+  const fit = () => { const box = $(".inbox"); if (box && innerWidth > 900) box.style.height = Math.max(520, innerHeight - box.getBoundingClientRect().top - ($("#view").scrollTop || 0) - (window.scrollY || 0)) + "px"; };
+  fit(); window.onresize = fit; if (window.ResizeObserver) new ResizeObserver(fit).observe($(".ib-bar"));
   let convs = [], lastMsgId = 0, chatData = null;
   const counts = async () => {
     const r = await api("GET", "/conversations/unread").catch(() => null);
@@ -103,13 +177,12 @@ async function viewInbox(params) {
          ${st.view === "mine" ? `<div style="margin-top:6px;font-size:12px">${claimMode ? "Tin nhắn mới hiện ở mục <b>Đang mở</b> / <b>Hàng đợi</b> — bấm «Nhận xử lý» để tiếp nhận." : "Tương tác mới sẽ tự phân bổ cho bạn khi trạng thái là <b>Sẵn sàng</b>."}</div>` : ""}</div>`;
     $$(".conv", $("#convs")).forEach((el) => (el.onclick = () => { st.active = +el.dataset.id; history.replaceState(null, "", "#/inbox"); openConv(); drawList(); }));
   };
-  const attHtml = (a) => (a.type === "image" || a.type === "sticker" || a.type === "gif") && a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith('[Hình ảnh]')"></a>`
-    : a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">[${esc(a.name || a.type || "tệp")}]</a>` : `<span>[${esc(a.name || { image: "Hình ảnh", file: "Tệp", audio: "Âm thanh", video: "Video", sticker: "Sticker" }[a.type] || "Đính kèm")}]</span>`;
   const bubble = (m) => {
     if (m.direction === "sys") return `<div class="sysmsg">${esc(m.text)} · ${hhmm(m.created_at)}</div>`;
     if (m.direction === "note") return `<div class="note-msg"><b>${icon("note", "sm")}Ghi chú nội bộ · ${esc(m.sender_name || "")}</b>${esc(m.text)}<small>${hhmm(m.created_at)} · chỉ nhân viên nhìn thấy</small></div>`;
     const cls = m.status === "failed" ? "out failed" : m.direction;
-    return `<div class="bubble ${cls}">${(m.attachments || []).map(attHtml).join("")}${esc(m.text || "")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Tự động") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
+    const atts = m.attachments || [], sv = atts.filter((a) => a.type === "survey"), files = atts.filter((a) => a.type !== "survey");
+    return `<div class="bubble ${cls}">${files.map(attHtml).join("")}${esc(m.text || "")}${sv.map(attHtml).join("")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Tự động") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
   };
   const renderMsgs = (msgs, append) => {
     const th = $("#thread");
@@ -147,7 +220,7 @@ async function viewInbox(params) {
     $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(c.name)}</b><div class="muted" style="font-size:12px">${CHN[c.channel]?.label || c.channel}${c.subject && c.channel === "email" ? " · " + esc(c.subject) : ""}${c.session_code ? ` · <span class="sess-code" title="Mã phiên — dùng để tra log: saleflow-logs -s ${c.session_code}">Phiên ${c.session_code}</span>` : ""}${c.status !== "open" ? " · Đã đóng" : c.owner_name ? " · " + (c.owner_id === S.me.id ? "Bạn đang xử lý" : esc(c.owner_name) + " đang xử lý") : claimMode ? " · Chờ tiếp nhận" : " · Đang ở hàng đợi"}</div></div>
         ${slaChip(c)}
         ${canClaim ? `<button class="btn sm primary" id="claim">${icon("check", "sm")}${c.owner_id && c.status === "open" ? "Chuyển cho tôi" : "Nhận xử lý"}</button>` : ""}
-        ${c.status === "open" ? (!claimMode || c.owner_id === S.me.id || lead ? `<button class="btn sm" id="closeC" title="Đóng tương tác khi đã xử lý xong">${icon("check", "sm")}Đóng</button>` : "")
+        ${c.status === "open" ? (!claimMode || c.owner_id === S.me.id || lead ? `<button class="btn sm" id="closeC" title="Đóng case: ghi phiếu hỗ trợ và gửi khảo sát hài lòng">${icon("check", "sm")}Đóng case</button>` : "")
           : claimMode ? "" : `<button class="btn sm" id="reopen">Mở lại</button>`}
         <button class="btn sm ai" id="aiReply" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý</button></div>
       <div class="thread" id="thread"></div>
@@ -156,8 +229,9 @@ async function viewInbox(params) {
         <div class="ctabs">${canSend ? `<button type="button" data-m="reply" class="${st.mode === "reply" ? "on" : ""}">Trả lời khách</button>` : ""}<button type="button" data-m="note" class="${st.mode === "note" ? "on" : ""}">${icon("note", "sm")}Ghi chú nội bộ</button>
           <span style="flex:1"></span><button type="button" class="btn sm ghost" id="qrBtn">${icon("copy", "sm")}Mẫu trả lời nhanh</button></div>
         <div class="qr-pop hidden" id="qrPop"></div>
+        <div class="att-pend hidden" id="attPend"></div>
         <textarea id="msgText" placeholder="${st.mode === "note" ? "Ghi chú nội bộ cho đồng nghiệp (khách không nhìn thấy)..." : "Nhập tin nhắn... Gõ / để chèn mẫu trả lời nhanh. Enter để gửi, Shift+Enter xuống dòng"}"></textarea>
-        <div class="row"><small class="muted" style="flex:1" id="cHint">${icon("info", "sm")} ${st.mode === "note" ? "Ghi chú chỉ hiển thị cho nhân viên, không gửi tới khách." : HINT[c.channel] || ""}</small><button class="btn primary" id="sendBtn">${icon("send", "sm")}${st.mode === "note" ? "Lưu ghi chú" : "Gửi"}</button></div></form>`;
+        <div class="row">${st.mode === "reply" ? `<button type="button" class="btn sm ghost" id="attBtn" title="Gửi ảnh / tệp (hoặc kéo-thả, dán ảnh vào ô soạn tin)">${icon("clip", "sm")}Đính kèm</button><input type="file" id="attIn" multiple hidden>` : ""}<small class="muted" style="flex:1" id="cHint">${icon("info", "sm")} ${st.mode === "note" ? "Ghi chú chỉ hiển thị cho nhân viên, không gửi tới khách." : HINT[c.channel] || ""}</small><button class="btn primary" id="sendBtn">${icon("send", "sm")}${st.mode === "note" ? "Lưu ghi chú" : "Gửi"}</button></div></form>`;
     renderMsgs(c.messages);
     drawInfo(c);
     const ta = $("#msgText");
@@ -190,17 +264,54 @@ async function viewInbox(params) {
       const m = ta.value.match(/(?:^|\s)\/([\w-]*)$/);
       if (m) showQr(m[1].toLowerCase()); else pop.classList.add("hidden");
     };
+    // ---- attachments (reply mode): button, drag & drop, paste
+    if (!st.pend || st.pend.cid !== c.id) st.pend = { cid: c.id, items: [] };
+    const pend = st.pend.items;
+    const drawPend = () => {
+      const box = $("#attPend"); if (!box) return;
+      box.classList.toggle("hidden", !pend.length || st.mode !== "reply");
+      box.innerHTML = pend.map((p, i) => `<div class="pchip ${p.status}">${p.kind === "image" && p.url ? `<img src="${esc(p.url)}" alt="">` : `<span class="fext">${esc(extOf(p.name) || "FILE")}</span>`}<div><b>${esc(p.name)}</b><small>${p.status === "up" ? "Đang tải lên..." : p.status === "err" ? esc(p.error) : fsize(p.size)}</small></div><button type="button" data-rm="${i}" title="Bỏ tệp">${icon("x", "sm")}</button></div>`).join("");
+      $$("[data-rm]", box).forEach((b) => (b.onclick = () => { pend.splice(+b.dataset.rm, 1); drawPend(); }));
+    };
+    const addFiles = (list) => {
+      if (st.mode !== "reply" || !canSend) return toast("Chỉ gửi tệp khi đang trả lời khách", true);
+      [...list].slice(0, 10 - pend.length).forEach(async (f) => {
+        const p = { name: f.name || "anh-dan.png", size: f.size, status: "up", kind: f.type.startsWith("image/") ? "image" : "file" };
+        pend.push(p); drawPend();
+        try {
+          const fd = new FormData(); fd.append("file", f, p.name);
+          const r = await api("POST", "/uploads", fd, true);
+          Object.assign(p, { id: r.id, url: r.url, kind: r.kind, status: "ok" });
+        } catch (err) { p.status = "err"; p.error = err.message; }
+        drawPend();
+      });
+    };
+    drawPend();
+    $("#attBtn")?.addEventListener("click", () => $("#attIn").click());
+    $("#attIn")?.addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+    ta.addEventListener("paste", (e) => { const fl = e.clipboardData?.files; if (fl && fl.length && st.mode === "reply") { e.preventDefault(); addFiles(fl); } });
+    const chatEl = $("#chat");
+    chatEl.ondragover = (e) => { if (canSend && st.mode === "reply" && e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); chatEl.classList.add("dropping"); } };
+    chatEl.ondragleave = (e) => { if (!chatEl.contains(e.relatedTarget)) chatEl.classList.remove("dropping"); };
+    chatEl.ondrop = (e) => { chatEl.classList.remove("dropping"); if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } };
     $("#composer").onsubmit = async (e) => {
       e.preventDefault();
       const text = ta.value.trim();
-      if (!text) return;
+      const reply = st.mode !== "note";
+      if (reply && pend.some((p) => p.status === "up")) return toast("Đợi tải tệp lên xong rồi gửi", true);
+      const ids = reply ? pend.filter((p) => p.status === "ok").map((p) => p.id) : [];
+      if (!text && !ids.length) return;
       ta.value = ""; ta.style.height = "";
+      let sent = false;
       await busy($("#sendBtn"), async () => {
-        const m = await api("POST", `/conversations/${c.id}/${st.mode === "note" ? "notes" : "messages"}`, { text });
+        const m = await api("POST", `/conversations/${c.id}/${reply ? "messages" : "notes"}`, reply ? { text, attachments: ids } : { text });
+        sent = true;
         renderMsgs([m], true);
         if (m.status === "failed") { toast("Gửi thất bại: " + m.error, true); ta.value = text; }
+        else if (reply) { pend.length = 0; drawPend(); }
         loadList();
       });
+      if (!sent && !ta.value) ta.value = text;
     };
     const doClaim = (e) => busy(e.currentTarget, async () => {
       try {
@@ -212,7 +323,7 @@ async function viewInbox(params) {
     });
     $("#claim")?.addEventListener("click", doClaim); $("#claim2")?.addEventListener("click", doClaim);
     $("#noteOpen")?.addEventListener("click", () => { st.noteFor = c.id; st.mode = "note"; openConv(); });
-    $("#closeC")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("PATCH", `/conversations/${c.id}`, { status: "closed" }); toast("Đã đóng tương tác"); openConv(); loadList(); }));
+    $("#closeC")?.addEventListener("click", () => closeCaseModal(c, () => { openConv(); loadList(); }));
     $("#reopen")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("PATCH", `/conversations/${c.id}`, { status: "open" }); openConv(); loadList(); }));
     $("#aiReply").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", `/ai/reply/${c.id}`); if (st.mode !== "reply") { st.mode = "reply"; await openConv(); } $("#msgText").value = r.text; $("#msgText").oninput(); $("#msgText").focus(); });
     pollUnread(); if (canSend || st.noteFor === c.id) ta.focus();
@@ -235,7 +346,9 @@ async function viewInbox(params) {
         : `<button class="btn block" id="mkLead">${icon("userplus", "sm")}Tạo khách tiềm năng</button>`}</section>
       <section><h3>Khách hàng</h3>${c.customer ? `<div class="link-card" id="goCust">${avatar(c.customer.name, null, "sm")}<div style="flex:1;min-width:0"><b>${c.customer.vip ? '<span class="vip">★</span>' : ""}${esc(c.customer.name)}</b><div class="muted" style="font-size:12px">${esc(c.customer.phone || c.customer.email || "")}</div></div>${icon("right", "sm")}</div>`
         : `<button class="btn block" id="linkCust">${icon("link", "sm")}Gắn với khách hàng có sẵn</button>`}</section>
-      ${(c.sessions || []).length ? `<section><h3>Phiên hội thoại</h3>${c.sessions.slice(0, 6).map((x) => `<div class="sess-row ${x.closed_at ? "" : "live"}"><b>${x.code}</b><span>${fmtTime(x.opened_at)}${x.closed_at ? " → " + fmtTime(x.closed_at) : " · đang mở"}</span><small>${esc(x.agent_name || "Chưa có người nhận")} · ${x.msgs_in} vào / ${x.msgs_out} ra${x.first_response_sec != null ? " · phản hồi đầu " + dur(x.first_response_sec) : ""}</small></div>`).join("")}</section>` : ""}
+      ${(c.sessions || []).length ? `<section><h3>Phiên hội thoại & phiếu hỗ trợ</h3>${c.sessions.slice(0, 6).map((x) => `<div class="sess-row ${x.closed_at ? "" : "live"}"><div class="sr-top"><b>${x.code}</b>${x.ticket ? `<button type="button" class="tk-chip r-${x.ticket.result}" data-tk="${x.id}" title="Xem / sửa phiếu hỗ trợ">${icon("note", "sm")}${x.ticket.code}</button>` : ""}</div><span>${fmtTime(x.opened_at)}${x.closed_at ? " → " + fmtTime(x.closed_at) : " · đang mở"}</span><small>${esc(x.agent_name || "Chưa có người nhận")} · ${x.msgs_in} vào / ${x.msgs_out} ra${x.first_response_sec != null ? " · phản hồi đầu " + dur(x.first_response_sec) : ""}</small>
+        ${x.ticket ? `<small class="tk-line">${esc(x.ticket.result_label)}${x.ticket.category ? " · " + esc(x.ticket.category) : ""}${x.ticket.note ? ` — ${esc(x.ticket.note.slice(0, 90))}` : ""}</small>` : ""}
+        ${x.survey ? `<small class="sv-line">${x.survey.score ? stars(x.survey.score) + (x.survey.comment ? ` “${esc(x.survey.comment.slice(0, 80))}”` : "") : x.survey.send_status === "ok" ? "Đã gửi khảo sát · chờ khách đánh giá" : "Gửi khảo sát lỗi"}</small>` : ""}</div>`).join("")}</section>` : ""}
       <section><h3>Lịch sử đa kênh</h3>${(c.related || []).length ? c.related.map((x) => `<a class="hist-row" href="#/inbox?c=${x.id}">${chBadge(x.channel)}<div style="flex:1;min-width:0"><div class="last">${esc(x.last_text || "")}</div><small class="muted">${CHN[x.channel]?.label} · ${ago(x.last_message_at)}${x.owner_name ? " · " + esc(x.owner_name) : ""}</small></div></a>`).join("")
         : '<p class="muted" style="margin:0;font-size:13px">Chưa có tương tác nào khác của khách này.</p>'}
         ${c.customer || c.lead ? `<button class="btn sm block" style="margin-top:8px" id="fullHist">${icon("clock", "sm")}Xem toàn bộ lịch sử tương tác</button>` : ""}</section>`;
@@ -246,6 +359,7 @@ async function viewInbox(params) {
     $("#cVip", box).onchange = (e) => patch({ vip: e.target.checked });
     $("#cSkill", box).onchange = (e) => patch({ skill: e.target.value });
     $("#cTags", box).onchange = (e) => patch({ tags: e.target.value }, "Đã lưu thẻ");
+    $$("[data-tk]", box).forEach((b) => (b.onclick = () => ticketModal(c.sessions.find((x) => x.id === +b.dataset.tk), c, openConv)));
     $("#goLead", box)?.addEventListener("click", () => openDetail("lead", c.lead.id, openConv));
     $("#goCust", box)?.addEventListener("click", () => openDetail("customer", c.customer.id, openConv));
     $("#mkLead", box)?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("POST", `/conversations/${c.id}/lead`); toast("Đã tạo khách tiềm năng"); openConv(); }));
@@ -321,7 +435,7 @@ async function viewRouting(params) {
   if (!isManager()) { $("#view").innerHTML = '<div class="empty">Chỉ quản lý hoặc trưởng nhóm được truy cập</div>'; return; }
   const st = (viewRouting.st ||= { tab: "monitor" });
   if (params.get("tab")) st.tab = params.get("tab");
-  const tabs = { monitor: "Giám sát", config: "Cấu hình phân bổ", hours: "Giờ làm việc", teams: "Nhóm & nhân viên", rules: "Quy tắc phân bổ" };
+  const tabs = { monitor: "Giám sát", config: "Cấu hình phân bổ", hours: "Giờ làm việc", closing: "Đóng case & khảo sát", teams: "Nhóm & nhân viên", rules: "Quy tắc phân bổ" };
   const v = $("#view");
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Điều phối tương tác</h1><p>Phân bổ tự động (Digital ACD) tin nhắn từ mọi kênh tới nhân viên phù hợp</p></div>
     <div class="seg" id="rtab">${Object.entries(tabs).map(([k, l]) => `<button data-t="${k}" class="${st.tab === k ? "on" : ""}">${l}</button>`).join("")}</div></div><div id="rbody"></div>`;
@@ -329,7 +443,7 @@ async function viewRouting(params) {
   await loadTeams();
   const body = $("#rbody");
   if (st.tab === "monitor") return routingMonitor(body);
-  if (st.tab === "config" || st.tab === "hours") return routingConfig(body, st.tab);
+  if (["config", "hours", "closing"].includes(st.tab)) return routingConfig(body, st.tab);
   if (st.tab === "teams") return routingTeams(body);
   return routingRules(body);
 }
@@ -382,7 +496,19 @@ async function routingConfig(body, tab) {
   const num = (k, label, sub) => `<label>${label}<input type="number" min="0" name="${k}" value="${esc(c[k])}">${sub ? `<small class="muted">${sub}</small>` : ""}</label>`;
   const DAYS = { 1: "T2", 2: "T3", 3: "T4", 4: "T5", 5: "T6", 6: "T7", 7: "CN" };
   const days = (c.bh_days || "").split(",");
-  body.innerHTML = tab === "config" ? `<form class="card" id="rcf"><div class="card-b rc-grid">
+  body.innerHTML = tab === "closing" ? `<form class="card" id="rcf"><div class="card-b rc-grid">
+      <div><h3 class="sec">Phiếu hỗ trợ khi đóng case</h3>
+        <p class="muted" style="margin:0 0 10px;font-size:13px">Mỗi lần đóng, nhân viên điền một phiếu riêng cho case (phiên hội thoại): phân loại, kết quả, ghi chú. Mỗi case chỉ có đúng một phiếu, mã dạng <b>PH-261206-00012</b>.</p>
+        ${chk("ticket_note_required", "Bắt buộc ghi chú khi đóng case", "Không cho đóng nếu chưa ghi nội dung hỗ trợ")}
+        <label class="lbl-block">Danh sách phân loại case (cách nhau bởi dấu phẩy)<input type="text" name="ticket_categories" value="${esc(c.ticket_categories)}"></label></div>
+      <div><h3 class="sec">Khảo sát mức độ hài lòng (CSAT)</h3>
+        ${chk("survey_enabled", "Gửi khảo sát cho khách khi đóng case", "Khách trả lời 1–5 sao: nhắn một con số, bấm sao trên khung chat website hoặc mở liên kết khảo sát")}
+        ${chk("survey_on_auto_close", "Gửi cả khi hệ thống tự đóng case", "Mặc định chỉ gửi khi nhân viên đóng")}
+        <div class="form">${num("survey_hours", "Nhận câu trả lời bằng tin nhắn trong … giờ", "Sau thời gian này, khách nhắn số sẽ được coi là tin nhắn mới")}</div>
+        <label class="lbl-block">Nội dung tin khảo sát<textarea name="survey_text" style="min-height:96px">${esc(c.survey_text)}</textarea><small class="muted">Biến: {ten_khach}, {ten_nhan_vien}, {lien_ket} (liên kết khảo sát — cần PUBLIC_URL)</small></label>
+        <label class="lbl-block">Tin cảm ơn sau khi khách đánh giá<textarea name="survey_thanks" style="min-height:60px">${esc(c.survey_thanks)}</textarea></label></div>
+    </div><div class="m-foot"><button class="btn primary">Lưu cấu hình</button></div></form>`
+    : tab === "config" ? `<form class="card" id="rcf"><div class="card-b rc-grid">
       <div><h3 class="sec">Cách tiếp nhận tương tác</h3><div class="radios">${Object.entries({ claim: ["Nhân viên tự nhận (mọi người cùng thấy)", "Tin nhắn mới báo cho tất cả nhân viên. Ai bấm «Nhận xử lý» trước thì người đó trả lời, người khác thấy «đang xử lý». Đóng xong, khách nhắn lại sẽ quay về chờ tiếp nhận."], auto: ["Tự động phân bổ (Digital ACD)", "Hệ thống tự giao tương tác cho nhân viên theo các quy tắc bên dưới."] })
           .map(([k, [l, s2]]) => `<label class="radio"><input type="radio" name="routing_mode" value="${k}" ${(c.routing_mode || "claim") === k ? "checked" : ""}><div><b>${l}</b><small>${s2}</small></div></label>`).join("")}</div>
         <h3 class="sec">Phân bổ tự động</h3>${chk("routing_enabled", "Bật phân bổ tự động (Digital ACD)", "Chỉ áp dụng khi chọn «Tự động phân bổ». Tắt: quản lý phân công thủ công")}
@@ -412,7 +538,7 @@ async function routingConfig(body, tab) {
     e.preventDefault();
     const f = e.target, data = {};
     $$("input[type=checkbox][name]:not([name=day])", f).forEach((i) => (data[i.name] = i.checked ? "1" : "0"));
-    $$("input[type=number], input[type=time], textarea", f).forEach((i) => (data[i.name] = i.value));
+    $$("input[type=number], input[type=time], input[type=text][name], textarea", f).forEach((i) => (data[i.name] = i.value));
     const r = $("input[name=routing_strategy]:checked", f); if (r) data.routing_strategy = r.value;
     const md = $("input[name=routing_mode]:checked", f); if (md) data.routing_mode = md.value;
     if (tab === "hours") data.bh_days = $$("input[name=day]:checked", f).map((i) => i.value).join(",");
@@ -734,5 +860,139 @@ async function monitorSessions(body, params) {
     $("#pn")?.addEventListener("click", () => { st.page++; load(); });
   };
   $("#sf").onsubmit = (e) => { e.preventDefault(); Object.assign(st, Object.fromEntries(new FormData(e.target)), { page: 1 }); load(); };
+  load();
+}
+
+/* ================================================================ Báo cáo CSKH: danh sách case + KPI chất lượng */
+const RESULT_CLS = { resolved: "won", follow_up: "contacted", escalated: "qualified", unresolved: "lost", auto: "plain" };
+const dsec = (v) => (v == null ? "—" : dur(v));
+const pct = (v) => (v == null ? "—" : String(v).replace(".", ",") + "%");
+function ymd(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function rangeOf(st) {
+  const t = new Date(), day = (n) => { const d = new Date(t); d.setDate(d.getDate() + n); return ymd(d); };
+  switch (st.preset) {
+    case "today": return [ymd(t), ymd(t)];
+    case "yesterday": return [day(-1), day(-1)];
+    case "7d": return [day(-6), ymd(t)];
+    case "30d": return [day(-29), ymd(t)];
+    case "month": return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)];
+    case "lastmonth": return [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))];
+    case "all": return ["", ""];
+  }
+  if (st.mode === "day") return [st.day, st.day];
+  if (st.mode === "monthpick" && st.monthv) { const [y, m] = st.monthv.split("-").map(Number); return [ymd(new Date(y, m - 1, 1)), ymd(new Date(y, m, 0))]; }
+  return [st.dt_from, st.dt_to];
+}
+async function viewReports(params) {
+  const today = ymd(new Date());
+  const st = (viewReports.st ||= { preset: "today", mode: "day", day: today, dt_from: today + "T08:00", dt_to: today + "T17:30", monthv: today.slice(0, 7),
+    hour_from: "", hour_to: "", channel: "", agent_id: "", result: "", category: "", csat: "", status: "", q: "", page: 1 });
+  if (params.get("agent_id")) st.agent_id = params.get("agent_id");
+  const v = $("#view");
+  const PRESETS = { today: "Hôm nay", yesterday: "Hôm qua", "7d": "7 ngày", "30d": "30 ngày", month: "Tháng này", lastmonth: "Tháng trước", all: "Tất cả", custom: "Tùy chọn" };
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Báo cáo CSKH</h1><p>Mọi case hỗ trợ trên hệ thống · đánh giá KPI và chất lượng nhân viên</p></div>
+      <div class="actions"><button class="btn" id="rpCsv">${icon("download", "sm")}Xuất Excel (CSV)</button></div></div>
+    <form class="card rp-filter" id="rpf"><div class="card-b">
+      <div class="rp-row"><span class="lbl">Thời gian</span><div class="seg" id="rpPreset">${Object.entries(PRESETS).map(([k, l]) => `<button type="button" data-p="${k}" class="${st.preset === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
+      <div class="rp-row ${st.preset === "custom" ? "" : "hidden"}" id="rpCustom"><span class="lbl">Lọc theo</span>
+        <select name="mode">${opts({ day: "Một ngày", range: "Khoảng ngày giờ cụ thể", monthpick: "Một tháng" }, st.mode)}</select>
+        <span data-m="day"><input type="date" name="day" value="${st.day}"></span>
+        <span data-m="range">Từ <input type="datetime-local" name="dt_from" value="${st.dt_from}"> đến <input type="datetime-local" name="dt_to" value="${st.dt_to}"></span>
+        <span data-m="monthpick"><input type="month" name="monthv" value="${st.monthv}"></span></div>
+      <div class="rp-grid">
+        <label>Khung giờ trong ngày<div class="hr2"><input type="time" name="hour_from" value="${st.hour_from}"><span>–</span><input type="time" name="hour_to" value="${st.hour_to}"></div></label>
+        <label>Kênh<select name="channel"><option value="">Tất cả kênh</option>${Object.entries(CHN).map(([k, c]) => `<option value="${k}" ${st.channel === k ? "selected" : ""}>${c.label}</option>`).join("")}</select></label>
+        <label>Nhân viên<select name="agent_id" id="rpAgent"><option value="">Tất cả nhân viên</option></select></label>
+        <label>Kết quả<select name="result" id="rpResult"><option value="">Tất cả</option></select></label>
+        <label>Phân loại<select name="category" id="rpCat"><option value="">Tất cả</option></select></label>
+        <label>Đánh giá hài lòng<select name="csat">${opts({ "": "Tất cả", answered: "Đã đánh giá", unanswered: "Đã gửi, chưa đánh giá", 5: "5 sao", 4: "4 sao", 3: "3 sao", 2: "2 sao", 1: "1 sao", low: "Không hài lòng (1–2 sao)" }, st.csat)}</select></label>
+        <label>Trạng thái case<select name="status">${opts({ "": "Tất cả", closed: "Đã đóng", open: "Đang mở" }, st.status)}</select></label>
+        <label>Tìm<input name="q" value="${esc(st.q)}" placeholder="Mã phiếu, mã phiên, khách, ghi chú..."></label>
+      </div>
+      <div class="rp-row" style="justify-content:flex-end;margin:0"><small class="muted" id="rpRange" style="margin-right:auto"></small><button type="button" class="btn" id="rpReset">Đặt lại</button><button class="btn primary">${icon("search", "sm")}Lọc</button></div>
+    </div></form>
+    <div id="rpOut"><div class="empty"><span class="spin"></span></div></div>`;
+  const f = $("#rpf");
+  const showMode = () => $$("#rpCustom [data-m]").forEach((x) => x.classList.toggle("hidden", x.dataset.m !== f.mode.value));
+  showMode(); f.mode.onchange = showMode;
+  $$("#rpPreset button").forEach((b) => (b.onclick = () => { st.preset = b.dataset.p; $$("#rpPreset button").forEach((x) => x.classList.toggle("on", x === b)); $("#rpCustom").classList.toggle("hidden", st.preset !== "custom"); if (st.preset !== "custom") { st.page = 1; load(); } }));
+  const read = () => { for (const k of ["mode", "day", "dt_from", "dt_to", "monthv", "hour_from", "hour_to", "channel", "agent_id", "result", "category", "csat", "status", "q"]) st[k] = f[k].value; };
+  const query = () => { const [a, b] = rangeOf(st); const q = { date_from: a || "", date_to: b || "" }; for (const k of ["hour_from", "hour_to", "channel", "agent_id", "result", "category", "csat", "status", "q"]) if (st[k]) q[k] = st[k]; return q; };
+  f.onsubmit = (e) => { e.preventDefault(); read(); st.page = 1; load(); };
+  $("#rpReset").onclick = () => { viewReports.st = null; viewReports(new URLSearchParams()); };
+  $("#rpCsv").onclick = (e) => busy(e.currentTarget, async () => {
+    read();
+    const r = await fetch("/api/reports/cases.csv?" + new URLSearchParams(Object.entries(query()).filter(([, x]) => x)), { headers: { Authorization: "Bearer " + S.token } });
+    if (!r.ok) throw new Error("Không xuất được báo cáo");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob());
+    a.download = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "bao-cao-case.csv"; a.click();
+  });
+  let filtersFilled = false;
+  async function load() {
+    const q = query();
+    const [a, b] = [q.date_from, q.date_to];
+    const fmtR = (x, end) => !x ? "" : x.length > 10 ? x.replace("T", " ").split(" ").map((p, i) => (i ? p : p.split("-").reverse().join("/"))).join(" ") : x.split("-").reverse().join("/") + (end ? " 23:59" : " 00:00");
+    $("#rpRange").textContent = (a || b ? `Đang xem: ${fmtR(a) || "…"} → ${fmtR(b, true) || "…"}` : "Đang xem: toàn bộ thời gian") + (st.hour_from || st.hour_to ? ` · khung giờ ${st.hour_from || "00:00"}–${st.hour_to || "24:00"} mỗi ngày` : "") + " (giờ Việt Nam)";
+    const d = await api("GET", "/reports/cases?" + new URLSearchParams({ ...Object.fromEntries(Object.entries(q).filter(([, x]) => x)), page: st.page, size: 50 })).catch(fail);
+    if (!d) return;
+    if (!filtersFilled) {
+      filtersFilled = true;
+      $("#rpAgent").innerHTML = (d.filters.all_agents ? `<option value="">Tất cả nhân viên</option><option value="none" ${st.agent_id === "none" ? "selected" : ""}>Chưa có người nhận</option>` : "") + d.filters.agents.map((u) => `<option value="${u.id}" ${String(u.id) === String(st.agent_id) ? "selected" : ""}>${esc(u.name)}</option>`).join("");
+      $("#rpResult").innerHTML = `<option value="">Tất cả</option>` + opts(d.filters.results, st.result);
+      $("#rpCat").innerHTML = `<option value="">Tất cả</option>` + d.filters.categories.map((x) => `<option ${x === st.category ? "selected" : ""}>${esc(x)}</option>`).join("");
+    }
+    render(d);
+  }
+  function render(d) {
+    const k = d.kpi;
+    const kpi = (ic, cls, label, val, sub) => `<div class="card kpi"><div class="ic ${cls}">${icon(ic)}</div><div><div class="l">${label}</div><div class="v">${val}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div></div>`;
+    const maxH = Math.max(1, ...d.by_hour);
+    const dist = k.csat_dist, maxD = Math.max(1, ...Object.values(dist));
+    const agentRow = (x) => `<tr class="click" data-ag="${x.agent_id ?? "none"}"><td><div class="cell-main">${avatar(x.agent_name, null, "sm")}<b>${esc(x.agent_name)}</b></div></td><td>${x.cases}</td><td>${x.closed}</td><td>${pct(x.resolution_rate)}</td><td>${dsec(x.avg_wait_sec)}</td><td>${dsec(x.avg_first_response_sec)}</td><td>${pct(x.sla_met_rate)}</td><td>${dsec(x.avg_handle_sec)}</td><td>${x.msgs_out}</td><td>${pct(x.transfer_rate)}</td><td>${x.no_response ? `<span class="bad-txt">${x.no_response}</span>` : 0}</td><td>${x.csat_avg != null ? `<b>${String(x.csat_avg).replace(".", ",")}</b> ★` : "—"}</td><td>${pct(x.csat_rate)}</td><td>${x.surveys_answered}/${x.surveys_sent}</td></tr>`;
+    $("#rpOut").innerHTML = `${d.truncated ? '<div class="claim-bar">Kết quả quá nhiều, chỉ tính 50.000 case mới nhất — hãy thu hẹp khoảng thời gian.</div>' : ""}
+      <div class="grid kpis rp-kpis">
+        ${kpi("inbox", "c-indigo", "Tổng case", d.total, `${k.closed} đã đóng · ${k.open} đang mở`)}
+        ${kpi("check", "c-green", "Tỷ lệ giải quyết", pct(k.resolution_rate), `${k.resolved} giải quyết · ${k.follow_up} cần theo dõi/chuyển`)}
+        ${kpi("clock", "c-amber", "Chờ tiếp nhận TB", dsec(k.avg_wait_sec), "từ lúc khách nhắn tới lúc có người nhận")}
+        ${kpi("send", "c-sky", "Phản hồi đầu TB", dsec(k.avg_first_response_sec), `P90: ${dsec(k.p90_first_response_sec)} · đạt SLA ${k.sla_sec ? dur(k.sla_sec) : ""}: ${pct(k.sla_met_rate)}`)}
+        ${kpi("route", "c-indigo", "Thời gian xử lý TB", dsec(k.avg_handle_sec), `chuyển người: ${pct(k.transfer_rate)} · không phản hồi: ${k.no_response}`)}
+        ${kpi("star", "c-amber", "Hài lòng (CSAT)", k.csat_avg != null ? String(k.csat_avg).replace(".", ",") + " / 5" : "—", `${pct(k.csat_rate)} khách 4–5 sao`)}
+        ${kpi("mail", "c-sky", "Khảo sát đã trả lời", `${k.surveys_answered}/${k.surveys_sent}`, `tỷ lệ phản hồi ${pct(k.survey_response_rate)}`)}
+        ${kpi("inbox", "c-green", "Tin nhắn", `${k.msgs_in} / ${k.msgs_out}`, "tin khách / tin nhân viên")}
+      </div>
+      <div class="card table-card"><div class="card-h"><h2>Hiệu suất theo nhân viên</h2><small class="muted">Bấm một dòng để lọc case của nhân viên đó</small></div><div class="table-wrap"><table class="tbl rp-tbl"><thead><tr><th>Nhân viên</th><th>Case</th><th>Đã đóng</th><th>Giải quyết</th><th>Chờ nhận TB</th><th>Phản hồi đầu TB</th><th>Đạt SLA</th><th>Xử lý TB</th><th>Tin gửi</th><th>Chuyển</th><th>Không phản hồi</th><th>CSAT TB</th><th>Hài lòng</th><th>Khảo sát</th></tr></thead>
+        <tbody>${d.by_agent.map(agentRow).join("") || '<tr><td colspan="14" class="empty">Không có dữ liệu</td></tr>'}</tbody></table></div></div>
+      <div class="rp-3">
+        <div class="card"><div class="card-h"><h2>Theo kênh</h2></div><div class="card-b" style="padding-top:0"><table class="tbl rp-tbl"><thead><tr><th>Kênh</th><th>Case</th><th>Phản hồi đầu</th><th>Giải quyết</th><th>CSAT</th></tr></thead><tbody>
+          ${d.by_channel.map((x) => `<tr><td>${chBadge(x.channel)} ${esc(x.label)}</td><td>${x.cases}</td><td>${dsec(x.avg_first_response_sec)}</td><td>${pct(x.resolution_rate)}</td><td>${x.csat_avg != null ? String(x.csat_avg).replace(".", ",") + " ★" : "—"}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Không có dữ liệu</td></tr>'}</tbody></table></div></div>
+        <div class="card"><div class="card-h"><h2>Case theo giờ trong ngày</h2></div><div class="card-b"><div class="hbars">${d.by_hour.map((n, h) => `<div title="${h}:00–${h}:59 · ${n} case"><i style="height:${Math.round((n / maxH) * 100)}%"></i><small>${h % 3 === 0 ? h : ""}</small></div>`).join("")}</div></div></div>
+        <div class="card"><div class="card-h"><h2>Phân bố điểm hài lòng</h2></div><div class="card-b csat-dist">${[5, 4, 3, 2, 1].map((i) => `<div><span>${i} ★</span><i><b class="s${i}" style="width:${Math.round((dist[i] / maxD) * 100)}%"></b></i><em>${dist[i]}</em></div>`).join("")}</div></div>
+      </div>
+      <div class="card table-card"><div class="card-h"><h2>Danh sách case (${d.total})</h2><small class="muted">Bấm một dòng để xem chi tiết phiếu</small></div><div class="table-wrap"><table class="tbl rp-tbl"><thead><tr><th>Mã phiếu</th><th>Phiên</th><th>Khách</th><th>Nhân viên</th><th>Mở lúc</th><th>Chờ nhận</th><th>Phản hồi đầu</th><th>Xử lý</th><th>Tin vào/ra</th><th>Phân loại · Kết quả</th><th>Đánh giá</th></tr></thead><tbody>
+        ${d.items.map((r, i) => `<tr class="click" data-i="${i}"><td>${r.ticket ? `<b>${r.ticket.code}</b>` : `<span class="muted">${r.closed_at ? "—" : "Đang mở"}</span>`}</td><td><span class="sess-code">${r.code}</span></td>
+          <td><div class="cell-main">${chBadge(r.channel)}<div style="min-width:0"><b>${esc(r.customer)}</b><small>${esc(r.contact || r.channel_label)}</small></div></div></td><td>${esc(r.agent_name || "—")}</td><td>${fmtTime(r.opened_at)}</td>
+          <td>${dsec(r.wait_sec)}</td><td>${r.first_response_sec == null && r.closed_at && r.msgs_in ? '<span class="bad-txt">Không phản hồi</span>' : dsec(r.first_response_sec)}</td><td>${dsec(r.handle_sec)}</td><td>${r.msgs_in} / ${r.msgs_out}</td>
+          <td>${r.ticket ? `${pill(RESULT_CLS[r.ticket.result] || "plain", r.ticket.result_label)}${r.ticket.category ? `<small class="muted" style="display:block">${esc(r.ticket.category)}</small>` : ""}` : "—"}</td>
+          <td>${r.csat ? stars(r.csat) : r.survey_sent ? `<small class="muted">${r.survey_status === "failed" ? "Gửi lỗi" : "Chưa đánh giá"}</small>` : "—"}</td></tr>`).join("") || '<tr><td colspan="11" class="empty">Không có case nào phù hợp bộ lọc</td></tr>'}</tbody></table></div>
+        ${d.total > d.size ? `<div class="pager"><button class="btn sm" id="pgPrev" ${d.page <= 1 ? "disabled" : ""}>${icon("left", "sm")}</button><span>Trang ${d.page} / ${Math.ceil(d.total / d.size)}</span><button class="btn sm" id="pgNext" ${d.page * d.size >= d.total ? "disabled" : ""}>${icon("right", "sm")}</button></div>` : ""}</div>`;
+    $("#pgPrev")?.addEventListener("click", () => { st.page--; load(); });
+    $("#pgNext")?.addEventListener("click", () => { st.page++; load(); });
+    $$("[data-ag]", $("#rpOut")).forEach((tr) => (tr.onclick = () => { st.agent_id = tr.dataset.ag === "null" ? "none" : tr.dataset.ag; f.agent_id.value = st.agent_id; st.page = 1; load(); }));
+    $$("[data-i]", $("#rpOut")).forEach((tr) => (tr.onclick = () => caseDetail(d.items[+tr.dataset.i])));
+  }
+  function caseDetail(r) {
+    const t = r.ticket;
+    const row = (l, v) => `<span>${l}</span><b>${v}</b>`;
+    openModal(`<div class="m-head"><h2>${t ? "Phiếu " + t.code : "Case " + r.code}</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div><div class="m-body">
+      <div class="kv-mini case-kv">${row("Phiên", r.code)}${row("Khách", esc(r.customer) + (r.contact ? " · " + esc(r.contact) : ""))}${row("Kênh", esc(r.channel_label))}${row("Nhân viên", esc(r.agent_name || "—"))}
+        ${row("Khách nhắn lúc", fmtTime(r.opened_at))}${row("Nhận xử lý lúc", r.claimed_at ? fmtTime(r.claimed_at) + " (chờ " + dsec(r.wait_sec) + ")" : "—")}${row("Phản hồi đầu", r.first_response_at ? fmtTime(r.first_response_at) + " (sau " + dsec(r.first_response_sec) + ")" : "—")}
+        ${row("Đóng lúc", r.closed_at ? fmtTime(r.closed_at) + " · " + esc(r.closed_by_name || (r.close_reason === "auto_idle" ? "hệ thống tự đóng" : "")) : "Đang mở")}${row("Thời gian xử lý", dsec(r.handle_sec))}
+        ${row("Tin nhắn", `${r.msgs_in} của khách / ${r.msgs_out} của nhân viên`)}${row("Số lần chuyển", r.transfers)}
+        ${row("Phân loại", esc(t?.category || "—"))}${row("Kết quả", t ? esc(t.result_label) : "—")}${row("Đánh giá", r.csat ? stars(r.csat) + (r.csat_comment ? ` “${esc(r.csat_comment)}”` : "") : r.survey_sent ? "Chưa đánh giá" : "Không gửi khảo sát")}</div>
+      ${t ? `<h3 class="sec">Ghi chú phiếu${t.created_by_name ? ` · ${esc(t.created_by_name)}, ${fmtTime(t.created_at)}` : ""}</h3><p class="tk-note">${esc(t.note || "(trống)")}</p>` : ""}
+      <p class="muted" style="font-size:12px">Tra log trên máy chủ: <code>saleflow-logs -s ${r.code} --summary</code></p></div>
+      <div class="m-foot"><a class="btn" href="#/inbox?c=${r.conversation_id}">${icon("inbox", "sm")}Mở hội thoại</a><button class="btn primary" data-close>Đóng</button></div>`, true);
+    $$("#modalCard a[href^='#/inbox']").forEach((a) => (a.onclick = closeModal));
+  }
   load();
 }

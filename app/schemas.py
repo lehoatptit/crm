@@ -95,4 +95,23 @@ class AskIn(BaseModel):
 
 
 class SendIn(BaseModel):
-    text: str = Field(min_length=1, max_length=2000)
+    text: str = Field("", max_length=2000)
+    attachments: list[int] = Field(default_factory=list, max_length=10)  # Upload ids from POST /api/uploads
+
+
+class CloseIn(BaseModel):
+    category: str | None = Field(None, max_length=60)
+    result: str | None = Field("resolved", max_length=20)
+    note: str | None = Field(None, max_length=4000)
+    send_survey: bool | None = None
+
+
+class TicketIn(BaseModel):
+    category: str | None = Field(None, max_length=60)
+    result: str | None = Field(None, max_length=20)
+    note: str | None = Field(None, max_length=4000)
+
+
+class SurveyIn(BaseModel):
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(None, max_length=2000)

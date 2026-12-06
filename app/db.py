@@ -295,6 +295,59 @@ class PresenceLog(Base):
     source: Mapped[str | None] = mapped_column(String(20))  # user | timeout | supervisor | login
 
 
+class Upload(Base):
+    """A stored file (sent by an agent or received from a customer). Served at /files/<token>/<name>."""
+    __tablename__ = "uploads"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    mime: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(10))  # image | video | audio | text | file
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    path: Mapped[str] = mapped_column(String(500))  # relative to the upload dir
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(10), default="agent")  # agent | customer
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    conversation_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class CaseTicket(Base):
+    """Phiếu hỗ trợ: exactly one per support session (case), written when the case is closed."""
+    __tablename__ = "case_tickets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str | None] = mapped_column(String(30), unique=True, index=True)  # PH-261206-00012
+    session_id: Mapped[int] = mapped_column(ForeignKey("conversation_sessions.id", ondelete="CASCADE"), unique=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20), index=True)
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    category: Mapped[str | None] = mapped_column(String(60))
+    result: Mapped[str] = mapped_column(String(20), default="resolved")  # resolved|unresolved|follow_up|escalated|auto
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class Survey(Base):
+    """Khảo sát mức độ hài lòng (CSAT 1–5) of one support session."""
+    __tablename__ = "surveys"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("conversation_sessions.id", ondelete="CASCADE"), unique=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    send_status: Mapped[str] = mapped_column(String(10), default="ok")  # ok | failed
+    send_error: Mapped[str | None] = mapped_column(String(500))
+    score: Mapped[int | None] = mapped_column(Integer)  # 1..5
+    comment: Mapped[str | None] = mapped_column(Text)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    answered_via: Mapped[str | None] = mapped_column(String(10))  # link | reply | widget
+
+
 def _migrate():
     """create_all() never alters existing tables: add any new column so upgrades keep old data."""
     insp = inspect(engine)

@@ -21,7 +21,11 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
   - Giờ làm việc (giữ hàng đợi + tin trả lời tự động ngoài giờ), quy tắc phân bổ theo kênh / từ khóa / khách VIP, phân công thủ công, màn hình giám sát trực tiếp.
   - Trạng thái nhân viên: Sẵn sàng / **Bận + lý do** (nghỉ trưa, đang họp, đào tạo...) / Ngoại tuyến (tự ngoại tuyến khi đóng CRM).
 - **Giám sát nhân viên** (quản lý / trưởng nhóm): ai đang sẵn sàng, ai bận và vì sao, bận bao lâu, đang xử lý khách nào, số phiên & tin đã gửi hôm nay, thời gian phản hồi đầu, dòng thời gian trạng thái; đặt trạng thái hộ nhân viên.
-- **Phiên hội thoại & nhật ký hệ thống**: mỗi lần khách nhắn mới / nhắn lại là một phiên có mã (vd `C12-S3`) hiện trong CRM; mọi sự kiện (nhận, chuyển, tin vào/ra, lỗi gửi, đóng) ghi ra file log trên máy chủ, tra bằng lệnh `saleflow-logs`.
+- **Phiên hội thoại & nhật ký hệ thống**: mỗi lần khách nhắn mới / nhắn lại là một phiên (case) có mã (vd `C12-S3`) hiện trong CRM; mọi sự kiện ghi ra file log trên máy chủ, chia thư mục hội thoại / kết nối / dịch vụ, tra bằng lệnh `saleflow-logs`.
+- **Gửi ảnh / tệp** (văn bản: txt, csv, json, log... và nhị phân: ảnh, PDF, Word, Excel, zip, âm thanh, video — tối đa 25 MB): nút *Đính kèm*, kéo-thả hoặc dán ảnh vào ô soạn tin; tệp khách gửi đến được lưu lại trên máy chủ (không mất khi link của Facebook/Zalo hết hạn); xem nhanh tệp văn bản ngay trong CRM. Khách trên website cũng gửi được tệp.
+- **Phiếu hỗ trợ khi đóng case**: nhân viên chọn phân loại, kết quả xử lý và ghi chú; mỗi case có đúng **một** phiếu với mã riêng (vd `PH-261206-00012`, ràng buộc duy nhất trong CSDL); xem / sửa phiếu từ hội thoại.
+- **Khảo sát mức độ hài lòng (CSAT 1–5 sao)**: gửi tự động khi đóng case; khách trả lời bằng một con số, bấm sao trên khung chat website hoặc mở liên kết khảo sát; điểm và góp ý lưu vào CSDL.
+- **Báo cáo CSKH**: danh sách mọi case trên hệ thống, lọc theo kênh, nhân viên, một ngày / khoảng ngày-giờ cụ thể / tháng, khung giờ trong ngày, kết quả, phân loại, điểm hài lòng; chỉ số KPI (thời gian chờ nhận, phản hồi đầu, tỷ lệ đạt SLA, thời gian xử lý, tỷ lệ giải quyết, CSAT...) theo từng nhân viên và kênh; xuất Excel (CSV).
 - **Chat nội bộ**: kênh chung, kênh nhóm, nhắn riêng giữa nhân viên.
 - **Bình luận Facebook**: bài đăng của Page tự hiện trong CRM; bình luận mới tự giao cho nhân viên đang sẵn sàng, hoặc quản lý/trưởng nhóm phân bổ theo bài / từng bình luận / chia đều; trả lời công khai, nhắn riêng qua Messenger, ẩn, tạo khách tiềm năng.
 - **Trợ lý AI** (Claude): tóm tắt khách hàng/cơ hội, soạn email, hỏi đáp về số liệu kinh doanh.
@@ -85,16 +89,30 @@ curl -X POST https://crm.congty.vn/api/public/leads \
 Gọi API này từ backend của website, đừng để lộ key trong JavaScript phía trình duyệt.
 
 ## Nhật ký (log) trên máy chủ
-Thư mục `/var/log/saleflow-crm` (đổi bằng `LOG_DIR` trong `.env`), xoay vòng hằng ngày, giữ 90 ngày:
-- `conversations.log` — phiên hội thoại: `session.open`, `conv.claim`, `conv.transfer`, `msg.in`, `msg.out`, `msg.blocked`, `session.close`...
-- `agents.log` — đăng nhập / đăng xuất, đổi trạng thái Sẵn sàng / Bận (lý do) / Ngoại tuyến.
-- `app.log` — cảnh báo & lỗi ứng dụng.
+Thư mục `/var/log/saleflow-crm` (đổi bằng `LOG_DIR` trong `.env`), xoay vòng hằng ngày (hoặc khi > 200 MB), giữ 90 bản, nén gzip:
+```
+/var/log/saleflow-crm/
+├── chat/
+│   ├── conversations.log      phiên hội thoại: mở, nhận, chuyển, tin vào/ra, lỗi gửi, phiếu hỗ trợ, khảo sát, đóng
+│   └── agents.log             nhân viên: đăng nhập, đăng xuất, Sẵn sàng / Bận (lý do) / Ngoại tuyến
+├── connection/                LOG KẾT NỐI
+│   ├── webhook.log            kết nối VÀO: mọi webhook Zalo / Messenger / WhatsApp / SMS (chữ ký sai, mã trả về, thời gian xử lý)
+│   └── channel-api.log        kết nối RA: mọi lệnh gọi API Zalo / Facebook / WhatsApp / SMS / SMTP / IMAP / Claude (mã lỗi, độ trễ)
+└── service/                   LOG DỊCH VỤ
+    ├── service.log            khởi động, tiến trình nền, cảnh báo của ứng dụng
+    ├── error.log              chỉ lỗi (kèm traceback) từ mọi thành phần — xem đầu tiên khi có sự cố
+    └── access.log             thao tác ghi qua API, lỗi HTTP 4xx/5xx, yêu cầu chậm > 1,5 giây
+```
 
 ```bash
 saleflow-logs -s C12-S3 --summary        # toàn bộ diễn biến + tóm tắt một phiên
 saleflow-logs -a sale01@congty.vn --date 2026-12-07
 saleflow-logs --errors --days 1          # lỗi gửi tin, bị chặn... 24 giờ qua
 saleflow-logs --agents -a sale01         # lịch sử trạng thái nhân viên
+saleflow-logs --webhook --errors         # webhook bị từ chối / xử lý lỗi
+saleflow-logs --api --channel zalo --days 1   # các lệnh gọi API Zalo trong 24 giờ
+saleflow-logs --error-log -n 50          # 50 lỗi dịch vụ gần nhất
+saleflow-logs --list                     # các file log và dung lượng
 saleflow-logs -f                         # theo dõi trực tiếp
 ```
 `LOG_MESSAGE_TEXT=short|full|off` quyết định có ghi nội dung tin nhắn vào log (mặc định 200 ký tự đầu).
