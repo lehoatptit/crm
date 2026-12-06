@@ -1,0 +1,117 @@
+# Hướng dẫn cài SaleFlow CRM lên VPS Linux
+
+## 0. Chuẩn bị
+- VPS chạy **Ubuntu 22.04 / 24.04** hoặc **Debian 12**, tối thiểu 1 CPU, 1 GB RAM, 10 GB ổ đĩa.
+- Quyền `root` (hoặc user có `sudo`) và địa chỉ IP của VPS.
+- Một **tên miền** (vd `crm.congty.vn`). Vào trang quản lý DNS, tạo bản ghi **A**: `crm` → `IP-VPS`. Đợi 5–30 phút để có hiệu lực (kiểm tra: `ping crm.congty.vn` ra đúng IP).
+- Nên dùng VPS mới, chưa chạy website khác (script sẽ thay cấu hình Nginx mặc định).
+
+## 1. Đăng nhập VPS
+```bash
+ssh root@IP-VPS
+```
+
+## 2. Tải mã nguồn từ GitHub
+```bash
+apt-get update && apt-get install -y git
+git clone https://github.com/lehoatptit/crm.git /root/crm && cd /root/crm
+```
+Nếu repo để **Private**, GitHub sẽ hỏi tài khoản: nhập username và một **Personal Access Token** (GitHub → Settings → Developer settings → Personal access tokens) thay cho mật khẩu.
+
+## 3. (Bỏ qua nếu cài mới) Đã cài bản cũ từ file tar.gz?
+Dữ liệu và cấu hình nằm ở `/opt/saleflow-crm` nên không mất khi chuyển sang dùng GitHub — chỉ cần clone như bước 2 rồi chạy bước 5.
+
+## 4. Mở tường lửa
+```bash
+ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
+```
+Nếu nhà cung cấp VPS có tường lửa riêng trên trang quản trị (Security Group), mở thêm cổng 80 và 443 ở đó.
+
+## 5. Chạy script cài đặt
+```bash
+bash deploy/install.sh crm.congty.vn
+```
+Script tự cài Python, Nginx, Certbot, tạo dịch vụ `saleflow-crm`, sao lưu hằng ngày.
+Cuối quá trình sẽ in dòng **`>>> Mật khẩu admin ban đầu: ...`** — hãy chép lại.
+
+## 6. Bật HTTPS (bắt buộc cho Zalo/Messenger)
+```bash
+certbot --nginx -d crm.congty.vn
+```
+Nhập email, đồng ý điều khoản. Chứng chỉ tự gia hạn.
+
+## 7. Cấu hình
+```bash
+nano /opt/saleflow-crm/.env
+```
+- `ANTHROPIC_API_KEY=` → dán API key để bật AI (lấy tại console.anthropic.com). Bỏ trống nếu chưa dùng AI.
+- `PUBLIC_URL=https://crm.congty.vn` (script đã điền sẵn, kiểm tra lại).
+- `PUBLIC_LEAD_KEY=` → đặt một chuỗi bí mật nếu muốn đổ lead từ website.
+
+Lưu (Ctrl+O, Enter, Ctrl+X) rồi khởi động lại:
+```bash
+systemctl restart saleflow-crm
+```
+
+## 8. Đăng nhập lần đầu
+Mở `https://crm.congty.vn`, đăng nhập `admin@example.com` + mật khẩu ở bước 5.
+1. **Cài đặt** → đổi mật khẩu.
+2. **Người dùng** → tạo tài khoản cho nhân viên (vai trò *Nhân viên kinh doanh* để được chia lead tự động). Có thể sửa email admin tại đây.
+
+## 9. Kết nối Zalo OA
+Cần: Zalo Official Account đã xác thực, tài khoản Zalo là quản trị viên OA.
+1. Vào **developers.zalo.me** → đăng nhập → **Tạo ứng dụng mới**.
+2. Trong ứng dụng: **Official Account → Liên kết OA** với OA của bạn.
+3. Mục **Thông tin ứng dụng**: chép **ID ứng dụng (App ID)** và **Khóa bí mật (App Secret Key)**.
+4. Mục **Webhook**: dán URL `https://crm.congty.vn/api/webhooks/zalo`, chép **OA Secret Key**, bật các sự kiện: *người dùng gửi tin nhắn văn bản / hình ảnh / file / sticker*, *người dùng quan tâm OA*, *OA gửi tin nhắn văn bản*.
+5. Vào **API Explorer** của Zalo, chọn loại **OA Access Token**, lấy **Access Token** và **Refresh Token**.
+6. Trong CRM: **Kênh kết nối** → thẻ Zalo → điền 5 giá trị trên → **Lưu** → **Kiểm tra kết nối** (phải hiện tên OA).
+7. Dùng một tài khoản Zalo khác nhắn tin cho OA → tin xuất hiện trong **Hộp thư**.
+
+## 10. Kết nối Facebook Messenger
+Cần: Fanpage, tài khoản Facebook là quản trị viên Page.
+1. Trong CRM: **Kênh kết nối** → thẻ Messenger → điền **Verify Token** (tự đặt, vd `saleflow-abc123`) → **Lưu** *(làm bước này trước)*.
+2. Vào **developers.facebook.com** → **My Apps → Create App** → loại **Business** → thêm sản phẩm **Messenger**.
+3. **App settings → Basic**: chép **App Secret**, dán vào CRM.
+4. **Messenger → Settings → Access Tokens**: thêm Page, bấm **Generate token**, dán **Page Access Token** vào CRM → **Lưu**.
+5. **Messenger → Settings → Webhooks**: Callback URL `https://crm.congty.vn/api/webhooks/messenger`, Verify Token giống bước 1 → **Verify and save**. Đăng ký (Subscribe) Page với các trường `messages`, `message_echoes`.
+6. CRM → **Kiểm tra kết nối** (phải hiện tên Fanpage). Nhắn tin vào Page → tin hiện trong **Hộp thư**.
+7. Khi App còn ở chế độ *Development*, chỉ tài khoản có vai trò trong App mới nhắn thử được. Để nhận tin từ khách thật: hoàn tất **App Review** xin quyền `pages_messaging` rồi chuyển App sang *Live*.
+
+## 10b. Bài viết & bình luận Fanpage
+CRM hiển thị toàn bộ bài đăng của Page ở menu **Bài viết Fanpage**; mỗi bình luận của khách là một việc cần xử lý.
+1. **Page Access Token** phải có thêm quyền `pages_read_engagement`, `pages_read_user_content`, `pages_manage_engagement`, `pages_manage_metadata` (Messenger → Settings → Access Tokens → *Generate token*, tick đủ quyền). Khi App ở chế độ *Live* cần Meta duyệt các quyền này.
+2. Trong phần **Webhooks** của App, mục Page: bật thêm trường **`feed`**.
+3. Đăng ký Page nhận đủ sự kiện (chạy trên VPS, thay `PAGE_TOKEN`):
+   ```bash
+   curl -X POST "https://graph.facebook.com/v21.0/me/subscribed_apps?subscribed_fields=messages,message_echoes,feed&access_token=PAGE_TOKEN"
+   ```
+4. Vào **Bài viết Fanpage** → **Đồng bộ từ Facebook** để lấy các bài đã đăng trước đó. Bài và bình luận mới sau này tự hiện.
+
+Quy trình làm việc:
+- **Quản trị / Quản lý / Trưởng nhóm**: giao cả bài viết cho một nhân viên (mọi bình luận mới của bài sẽ tự về người đó), giao từng bình luận, chọn nhiều bình luận để giao, hoặc bấm **Chia đều tự động** cho các nhân viên kinh doanh.
+- **Nhân viên**: thấy các bình luận được giao (số đỏ trên menu), bấm **Trả lời** (đăng công khai dưới tên Trang), **Nhắn riêng** (gửi Messenger cho người bình luận, mở hội thoại trong Hộp thư), **Tạo lead**, **Ẩn**, **Đánh dấu xong**. Có nút **Gợi ý** AI khi đã bật AI.
+- Tạo tài khoản Trưởng nhóm tại **Người dùng** → vai trò *Trưởng nhóm*.
+
+## 11. Vận hành hằng ngày
+| Việc | Lệnh |
+|---|---|
+| Xem trạng thái | `systemctl status saleflow-crm` |
+| Xem log trực tiếp | `journalctl -u saleflow-crm -f` |
+| Khởi động lại | `systemctl restart saleflow-crm` |
+| Sao lưu ngay | `saleflow-backup` (bản sao lưu ở `/var/backups/saleflow-crm`, giữ 14 bản) |
+| Khôi phục SQLite | `systemctl stop saleflow-crm && gunzip -c /var/backups/saleflow-crm/crm-XXXX.db.gz > /opt/saleflow-crm/data/crm.db && chown crm:crm /opt/saleflow-crm/data/crm.db && systemctl start saleflow-crm` |
+| Cập nhật phiên bản | `cd /root/crm && bash deploy/update.sh` — tự `git pull`, sao lưu, cài lại; giữ nguyên dữ liệu, `.env` và HTTPS |
+
+Nên tải định kỳ thư mục `/var/backups/saleflow-crm` về máy khác để phòng hỏng VPS.
+
+## 12. Xử lý sự cố
+- **Không vào được web**: `systemctl status saleflow-crm nginx`; kiểm tra cổng 80/443 đã mở; tên miền trỏ đúng IP.
+- **certbot báo lỗi**: DNS chưa trỏ đúng hoặc cổng 80 bị chặn.
+- **Zalo/Messenger không nhận tin**: xem `journalctl -u saleflow-crm -f` khi nhắn thử. Thấy `403` trên `/api/webhooks/...` nghĩa là sai *OA Secret Key / App ID* (Zalo) hoặc *App Secret* (Messenger).
+- **Bài viết/bình luận không tự hiện**: kiểm tra đã bật trường `feed` và chạy lệnh `subscribed_apps` ở mục 10b; bấm *Đồng bộ từ Facebook* — nếu báo thiếu quyền thì tạo lại Page Access Token với đủ quyền.
+- **Gửi tin Messenger lỗi 24 giờ**: khách nhắn quá 24 giờ trước, chờ khách nhắn lại.
+- **Quên mật khẩu admin**:
+  ```bash
+  cd /opt/saleflow-crm && sudo -u crm .venv/bin/python -c "from app.db import *; from app.auth import hash_password; s=SessionLocal(); u=s.query(User).filter_by(role='admin').first(); u.password_hash=hash_password('MatKhauMoi123'); s.commit(); print(u.email)"
+  ```

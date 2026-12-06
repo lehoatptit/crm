@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SaleFlow CRM</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M9 20l5-5 4 4 6-7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <div class="login-hero">
+    <div class="logo"><span class="logo-mark" data-icon="logo"></span>SaleFlow CRM</div>
+    <div>
+      <h2>Quản lý khách hàng, hội thoại và doanh số trên một nền tảng.</h2>
+      <ul>
+        <li><span data-icon="inbox"></span>Hộp thư hợp nhất Zalo OA &amp; Messenger</li>
+        <li><span data-icon="briefcase"></span>Pipeline bán hàng trực quan, kéo-thả</li>
+        <li><span data-icon="sparkles"></span>AI chấm điểm lead, gợi ý trả lời, soạn email</li>
+      </ul>
+    </div>
+    <div style="opacity:.6;font-size:13px">Triển khai trên máy chủ của bạn — dữ liệu thuộc về bạn.</div>
+  </div>
+  <div class="login-form">
+    <form id="loginForm" class="login-card">
+      <div>
+        <h1>Đăng nhập</h1>
+        <p class="muted" style="margin:6px 0 0">Chào mừng trở lại! Nhập thông tin tài khoản.</p>
+      </div>
+      <label>Email<input name="email" type="email" required autocomplete="username" placeholder="ban@congty.vn"></label>
+      <label>Mật khẩu<input name="password" type="password" required autocomplete="current-password" placeholder="••••••••"></label>
+      <button class="btn primary block" type="submit">Đăng nhập</button>
+      <div id="loginErr" class="err"></div>
+    </form>
+  </div>
+</div>
+
+<div id="shell" class="shell hidden">
+  <aside class="side">
+    <div class="logo"><span class="logo-mark" data-icon="logo"></span>SaleFlow</div>
+    <nav id="nav">
+      <div class="nav-group">Bán hàng</div>
+      <a href="#/dashboard" data-r="dashboard"><span data-icon="grid"></span>Tổng quan</a>
+      <a href="#/inbox" data-r="inbox"><span data-icon="inbox"></span>Hộp thư<span class="count hidden" id="navUnread"></span></a>
+      <a href="#/posts" data-r="posts"><span data-icon="post"></span>Bài viết Fanpage<span class="count hidden" id="navPosts"></span></a>
+      <a href="#/leads" data-r="leads"><span data-icon="target"></span>Lead</a>
+      <a href="#/customers" data-r="customers"><span data-icon="users"></span>Khách hàng</a>
+      <a href="#/deals" data-r="deals"><span data-icon="briefcase"></span>Cơ hội bán hàng</a>
+      <a href="#/tasks" data-r="tasks"><span data-icon="check"></span>Công việc</a>
+      <div class="nav-group">Công cụ</div>
+      <a href="#/assistant" data-r="assistant"><span data-icon="sparkles"></span>Trợ lý AI</a>
+      <div class="nav-group">Hệ thống</div>
+      <a href="#/channels" data-r="channels" class="admin-only"><span data-icon="plug"></span>Kênh kết nối</a>
+      <a href="#/users" data-r="users" class="admin-only"><span data-icon="shield"></span>Người dùng</a>
+      <a href="#/settings" data-r="settings"><span data-icon="settings"></span>Cài đặt</a>
+    </nav>
+    <div class="side-card">
+      <div id="meAv"></div>
+      <div class="who"><b id="meName"></b><span id="meRole"></span></div>
+      <button class="icon-btn" id="logout" title="Đăng xuất"><span data-icon="logout"></span></button>
+    </div>
+  </aside>
+  <div class="content">
+    <header class="topbar">
+      <div class="crumb" id="crumb"></div>
+      <div class="gsearch">
+        <span data-icon="search"></span>
+        <input id="gq" placeholder="Tìm khách hàng, lead, số điện thoại..." autocomplete="off">
+        <div class="gresults hidden" id="gres"></div>
+      </div>
+      <a class="icon-btn" href="#/inbox" title="Tin nhắn mới"><span data-icon="bell"></span><span class="dot hidden" id="bellDot"></span></a>
+    </header>
+    <main id="view" class="main"></main>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

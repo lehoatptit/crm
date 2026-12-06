@@ -1,0 +1,18 @@
+[Unit]
+Description=SaleFlow CRM
+After=network.target
+
+[Service]
+User=crm
+Group=crm
+WorkingDirectory=/opt/saleflow-crm
+EnvironmentFile=/opt/saleflow-crm/.env
+ExecStart=/opt/saleflow-crm/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
