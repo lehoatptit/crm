@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trang thử khung chat — SaleFlow CRM</title>
+<style>body{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;max-width:760px;margin:60px auto;padding:0 20px;color:#1f2937;line-height:1.6}code{background:#f3f4f6;padding:2px 6px;border-radius:6px}</style></head>
+<body>
+<h1>Trang thử khung chat website</h1>
+<p>Đây là trang mô phỏng website của bạn. Bấm vào nút chat ở góc dưới bên phải và gửi thử một tin nhắn — tin sẽ hiện ngay trong <b>Hộp thư đa kênh</b> của CRM (kênh <i>Chat website</i>).</p>
+<p>Để nhúng lên website thật, dán mã nhúng ở mục <b>Kênh kết nối → Chat trực tiếp trên website</b> trước thẻ <code>&lt;/body&gt;</code>.</p>
+<script>
+  var k = new URLSearchParams(location.search).get("key");
+  if (!k) document.write("<p style='color:#dc2626'>Thiếu mã nhúng — hãy mở trang này từ nút “Mở trang thử khung chat” trong CRM.</p>");
+  else { var s = document.createElement("script"); s.src = "/widget.js"; s.async = true; s.setAttribute("data-key", k); document.body.appendChild(s); }
+</script>
+</body>
+</html>

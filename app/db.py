@@ -1,8 +1,10 @@
 import os
 from datetime import datetime, date
 
+import logging
+
 from sqlalchemy import (Boolean, Date, DateTime, Float, ForeignKey, Integer,
-                        String, Text, UniqueConstraint, create_engine)
+                        String, Text, UniqueConstraint, create_engine, inspect, text)
 from sqlalchemy.orm import (DeclarativeBase, Mapped, mapped_column,
                             sessionmaker)
 
@@ -30,9 +32,18 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200))
     password_hash: Mapped[str] = mapped_column(String(300))
-    role: Mapped[str] = mapped_column(String(20), default="sales")  # admin | manager | sales
+    role: Mapped[str] = mapped_column(String(20), default="sales")  # admin | manager | leader | sales
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    # --- agent / routing profile
+    accept_chats: Mapped[bool] = mapped_column(Boolean, default=True)  # receives routed interactions
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"))
+    skills: Mapped[str | None] = mapped_column(String(400))  # comma separated, e.g. "zalo,bao-hanh,tieng-anh"
+    max_chats: Mapped[int] = mapped_column(Integer, default=5)  # concurrent open conversations
+    presence: Mapped[str] = mapped_column(String(10), default="offline")  # online | away | offline
+    presence_at: Mapped[datetime | None] = mapped_column(DateTime)  # last heartbeat
+    last_assigned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_reply_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Customer(Base):
@@ -49,6 +60,7 @@ class Customer(Base):
     note: Mapped[str | None] = mapped_column(Text)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    vip: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Lead(Base):
@@ -115,7 +127,7 @@ class Conversation(Base):
     __tablename__ = "conversations"
     __table_args__ = (UniqueConstraint("channel", "external_user_id"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    channel: Mapped[str] = mapped_column(String(20))  # zalo | messenger
+    channel: Mapped[str] = mapped_column(String(20))  # zalo|messenger|whatsapp|email|sms|web|app
     external_user_id: Mapped[str] = mapped_column(String(100))
     name: Mapped[str | None] = mapped_column(String(200))
     avatar: Mapped[str | None] = mapped_column(String(600))
@@ -126,13 +138,29 @@ class Conversation(Base):
     last_message_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     unread: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    # --- routing / workflow
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open | closed
+    priority: Mapped[int] = mapped_column(Integer, default=1)  # 0 thấp, 1 bình thường, 2 cao, 3 khẩn cấp
+    vip: Mapped[bool] = mapped_column(Boolean, default=False)
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"))
+    skill: Mapped[str | None] = mapped_column(String(100))
+    tags: Mapped[str | None] = mapped_column(String(400))
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # for last-agent routing
+    skip_agent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # agent it was taken from
+    waiting_since: Mapped[datetime | None] = mapped_column(DateTime, index=True)  # customer waiting for reply
+    sla_due_at: Mapped[datetime | None] = mapped_column(DateTime)
+    first_response_at: Mapped[datetime | None] = mapped_column(DateTime)
+    after_hours_replied_at: Mapped[datetime | None] = mapped_column(DateTime)
+    subject: Mapped[str | None] = mapped_column(String(300))  # email thread subject
+    contact: Mapped[str | None] = mapped_column(String(300))  # phone / email captured from the customer
 
 
 class Message(Base):
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
-    direction: Mapped[str] = mapped_column(String(3))  # in | out
+    direction: Mapped[str] = mapped_column(String(4))  # in | out | note (internal) | sys
     text: Mapped[str | None] = mapped_column(Text)
     attachments: Mapped[str | None] = mapped_column(Text)  # JSON list [{type,url}]
     external_id: Mapped[str | None] = mapped_column(String(200), index=True)
@@ -176,8 +204,96 @@ class FbComment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class Team(Base):
+    """A group of agents. Interactions routed to a team overflow to `overflow_team_id` when it is full."""
+    __tablename__ = "teams"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(String(400))
+    overflow_team_id: Mapped[int | None] = mapped_column(Integer)
+    overflow_minutes: Mapped[int] = mapped_column(Integer, default=0)  # 0 = overflow as soon as team is full
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class RoutingRule(Base):
+    """First matching rule (by position) sets team / skill / priority of a new interaction."""
+    __tablename__ = "routing_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    channel: Mapped[str | None] = mapped_column(String(20))  # empty = any
+    keywords: Mapped[str | None] = mapped_column(String(500))  # comma separated; empty = any
+    vip_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"))
+    skill: Mapped[str | None] = mapped_column(String(100))
+    priority: Mapped[int | None] = mapped_column(Integer)
+
+
+class QuickReply(Base):
+    __tablename__ = "quick_replies"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    shortcut: Mapped[str] = mapped_column(String(50), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))  # None = dùng chung
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class InternalMessage(Base):
+    """Agent-to-agent chat. room: 'all' | 'team:<id>' | 'dm:<a>:<b>' (a < b)."""
+    __tablename__ = "internal_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    room: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(Text)
+    conversation_id: Mapped[int | None] = mapped_column(Integer)  # optional link to a customer conversation
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class InternalRead(Base):
+    __tablename__ = "internal_reads"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    room: Mapped[str] = mapped_column(String(50), primary_key=True)
+    last_id: Mapped[int] = mapped_column(Integer, default=0)
+
+
+def _migrate():
+    """create_all() never alters existing tables: add any new column so upgrades keep old data."""
+    insp = inspect(engine)
+    log = logging.getLogger("crm.db")
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        cols = {c["name"]: c for c in insp.get_columns(table.name)}
+        have = set(cols)
+        for col in table.columns:
+            if col.name in have:
+                old_len = getattr(cols[col.name]["type"], "length", None)
+                new_len = getattr(col.type, "length", None)
+                if engine.dialect.name != "sqlite" and old_len and new_len and new_len > old_len:
+                    with engine.begin() as conn:  # widen VARCHAR (SQLite does not enforce lengths)
+                        conn.execute(text(f"ALTER TABLE {table.name} ALTER COLUMN {col.name} TYPE VARCHAR({new_len})"))
+                continue
+            ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(engine.dialect)}'
+            d = col.default.arg if col.default is not None and not callable(col.default.arg) else None
+            if isinstance(d, bool):
+                ddl += f" DEFAULT {'TRUE' if d else 'FALSE'}" if engine.dialect.name != "sqlite" else f" DEFAULT {int(d)}"
+            elif isinstance(d, (int, float)):
+                ddl += f" DEFAULT {d}"
+            elif isinstance(d, str):
+                ddl += " DEFAULT '" + d.replace("'", "''") + "'"
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+                log.warning("Nâng cấp CSDL: thêm cột %s.%s", table.name, col.name)
+            except Exception as e:  # another worker added it first
+                log.info("skip %s.%s: %s", table.name, col.name, e)
+
+
 def init_db():
     Base.metadata.create_all(engine)
+    _migrate()
 
 
 def get_db():

@@ -56,6 +56,7 @@ const IC = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   arrow: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
   post: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
   cog: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
@@ -65,14 +66,14 @@ const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach((el) =
 const PALETTE = ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
 function avatar(name, img, cls = "", channel) {
   const n = String(name || "?").trim();
-  const parts = n.split(/\s+/);
-  const ini = (parts.length > 1 ? parts[parts.length - 1][0] + parts[0][0] : n.slice(0, 2)).toUpperCase();
+  const parts = n.split(/\s+/).map((p) => p.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean);
+  const ini = (parts.length > 1 ? parts[parts.length - 1][0] + parts[0][0] : (parts[0] || "?").slice(0, 2)).toUpperCase();
   let h = 0; for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const ch = channel ? `<span class="ch">${chBadge(channel)}</span>` : "";
   const inner = img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
   return `<span class="av ${cls}" style="background:${PALETTE[h % PALETTE.length]}">${esc(ini)}${inner}${ch}</span>`;
 }
-const chBadge = (c) => `<span class="ch-badge ch-${c}" title="${c === "zalo" ? "Zalo" : "Messenger"}">${c === "zalo" ? "Z" : "M"}</span>`;
+const chBadge = (c) => `<span class="ch-badge ${CHN[c]?.cls || ""}" title="${esc(CHN[c]?.label || c)}">${CHN[c]?.short || "?"}</span>`;
 
 const S = { token: localStorage.getItem("token"), me: null, users: [], timers: [] };
 const LABELS = {
@@ -83,8 +84,8 @@ const LABELS = {
   role: { admin: "Quản trị viên", manager: "Quản lý", leader: "Trưởng nhóm", sales: "Nhân viên kinh doanh" },
   cstatus: { new: "Chờ trả lời", replied: "Đã trả lời", done: "Đã xong", hidden: "Đã ẩn", removed: "Đã xóa" },
   act: { note: "Ghi chú", call: "Cuộc gọi", email: "Email", meeting: "Cuộc họp", system: "Hệ thống" },
-  rtype: { customer: "Khách hàng", lead: "Lead", deal: "Cơ hội" },
-  channel: { zalo: "Zalo", messenger: "Messenger" },
+  rtype: { customer: "Khách hàng", lead: "Khách tiềm năng", deal: "Cơ hội" },
+  channel: { zalo: "Zalo", messenger: "Messenger", whatsapp: "WhatsApp", email: "Email", sms: "SMS", web: "Chat website", app: "Chat ứng dụng" },
 };
 const STAGE_COLOR = { prospect: "#6366f1", proposal: "#0ea5e9", negotiation: "#f59e0b", won: "#10b981", lost: "#ef4444" };
 const ACT_STYLE = { note: ["note", "c-indigo"], call: ["phone", "c-green"], email: ["mail", "c-sky"], meeting: ["meeting", "c-amber"], system: ["cog", "c-violet"] };
@@ -137,7 +138,9 @@ $("#loginForm").addEventListener("submit", async (e) => {
 $("#logout").onclick = logout;
 function logout() {
   S.token = null; localStorage.removeItem("token");
-  clearTimers(); clearInterval(S.unreadTimer);
+  clearTimers(); clearInterval(S.unreadTimer); clearInterval(S.hbTimer);
+  if (S.token && S.me) fetch("/api/me/presence", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.token }, body: '{"status":"offline"}' }).catch(() => {});
+  S.me = null;
   $("#shell").classList.add("hidden"); $("#login").classList.remove("hidden");
 }
 async function boot() {
@@ -150,25 +153,30 @@ async function boot() {
   $("#meName").textContent = S.me.name;
   $("#meRole").textContent = LABELS.role[S.me.role];
   $$(".admin-only").forEach((el) => el.classList.toggle("hidden", S.me.role !== "admin"));
+  $$(".lead-only").forEach((el) => el.classList.toggle("hidden", !isManager()));
+  await heartbeat(); renderPresence();
   pollUnread(); clearInterval(S.unreadTimer); S.unreadTimer = setInterval(pollUnread, 15000);
+  clearInterval(S.hbTimer); S.hbTimer = setInterval(heartbeat, 60000);
   route();
 }
 async function pollUnread() {
   try {
-    const { count } = await api("GET", "/conversations/unread");
-    $("#navUnread").textContent = count; $("#navUnread").classList.toggle("hidden", !count);
-    const fb = await api("GET", "/fb/counts").catch(() => ({ badge: 0 }));
-    $("#navPosts").textContent = fb.badge; $("#navPosts").classList.toggle("hidden", !fb.badge);
-    $("#bellDot").classList.toggle("hidden", !count && !fb.badge);
+    const [c, fb, ic] = await Promise.all([api("GET", "/conversations/unread"), api("GET", "/fb/counts").catch(() => ({ badge: 0 })), api("GET", "/internal/unread").catch(() => ({ count: 0 }))]);
+    const set = (id, n) => { const el = $(id); if (el) { el.textContent = n; el.classList.toggle("hidden", !n); } };
+    set("#navUnread", c.count); set("#navPosts", fb.badge); set("#navInternal", ic.count); set("#navQueue", isManager() ? c.queue : 0);
+    if (c.presence && S.me && c.presence !== S.me.presence) { S.me.presence = c.presence; renderPresence(); }
+    $("#bellDot").classList.toggle("hidden", !c.count && !fb.badge && !ic.count);
+    document.title = (c.count + ic.count ? `(${c.count + ic.count}) ` : "") + "SaleFlow CRM";
   } catch {}
 }
 const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.role);
 
 /* ------------------------------------------------------------ router */
 const ROUTES = {
-  dashboard: ["Tổng quan", viewDashboard], inbox: ["Hộp thư", viewInbox], posts: ["Bài viết Fanpage", viewPosts], leads: ["Lead", () => viewList("lead")],
+  dashboard: ["Tổng quan", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
-  assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", viewChannels], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
+  routing: ["Điều phối tương tác", (p) => viewRouting(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
+  assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
 };
 const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; };
 window.addEventListener("hashchange", route);
@@ -179,7 +187,7 @@ function route() {
   const [title, fn] = ROUTES[r] || ROUTES.dashboard;
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === r));
   $("#crumb").textContent = title;
-  $("#view").style.padding = r === "inbox" ? "0" : "";
+  $("#view").style.padding = r === "inbox" || r === "internal" ? "0" : "";
   fn(new URLSearchParams(qs || ""));
 }
 
@@ -261,7 +269,7 @@ const ownerCell = (r) => (r.owner_name ? `<div class="cell-main">${avatar(r.owne
 
 const ENT = {
   lead: {
-    title: "Lead", plural: "leads", sub: "Khách hàng tiềm năng từ mọi kênh",
+    title: "Khách tiềm năng", plural: "leads", sub: "Khách hàng tiềm năng từ mọi kênh",
     fields: () => [
       { k: "name", label: "Họ tên / Tên công ty", required: true },
       { k: "phone", label: "Điện thoại", type: "tel" },
@@ -274,7 +282,7 @@ const ENT = {
     ],
     filters: [{ k: "status", label: "Trạng thái", options: LABELS.status }, { k: "source", label: "Nguồn", options: Object.fromEntries(SOURCES.map((s) => [s, s])) }],
     cols: [
-      ["Lead", (r) => nameCell(r, r.company)],
+      ["Khách tiềm năng", (r) => nameCell(r, r.company)],
       ["Liên hệ", contactCell],
       ["Nguồn", (r) => (r.source ? `<span class="tag">${esc(r.source)}</span>` : "")],
       ["Trạng thái", (r) => pill(r.status, LABELS.status[r.status])],
@@ -293,7 +301,8 @@ const ENT = {
       { k: "email", label: "Email", type: "email" },
       { k: "company", label: "Công ty" },
       { k: "source", label: "Nguồn", type: "datalist", options: SOURCES },
-      { k: "tags", label: "Thẻ", ph: "VIP, Bán lẻ, ..." },
+      { k: "tags", label: "Thẻ", ph: "Bán lẻ, Đại lý, ..." },
+      { k: "vip", label: "Khách VIP (ưu tiên phân bổ & phản hồi)", type: "select", options: { false: "Không", true: "Có" } },
       { k: "owner_id", label: "Phụ trách", type: "user" },
       { k: "address", label: "Địa chỉ", full: true },
       { k: "note", label: "Ghi chú", type: "textarea", full: true },
@@ -403,7 +412,7 @@ async function openDetail(type, id, onChange) {
   const refresh = () => { openDetail(type, id, onChange); onChange && onChange(); };
   const info = {
     lead: [["Điện thoại", d.phone], ["Email", d.email], ["Công ty", d.company], ["Nguồn", d.source], ["Phụ trách", d.owner_name], ["Ngày tạo", fmtDate(d.created_at)], ["Nhu cầu", d.need]],
-    customer: [["Loại", LABELS.kind[d.kind]], ["Điện thoại", d.phone], ["Email", d.email], ["Công ty", d.company], ["Địa chỉ", d.address], ["Nguồn", d.source], ["Thẻ", d.tags], ["Phụ trách", d.owner_name], ["Ghi chú", d.note]],
+    customer: [["Loại", LABELS.kind[d.kind]], ["Khách VIP", d.vip ? "Có" : "Không"], ["Điện thoại", d.phone], ["Email", d.email], ["Công ty", d.company], ["Địa chỉ", d.address], ["Nguồn", d.source], ["Thẻ", d.tags], ["Phụ trách", d.owner_name], ["Ghi chú", d.note]],
     deal: [["Khách hàng", d.customer_name], ["Giá trị", money(d.value)], ["Ngày chốt", fmtDate(d.close_date)], ["Phụ trách", d.owner_name], ["Ghi chú", d.note]],
   }[type];
   const status = type === "lead" ? pill(d.status, LABELS.status[d.status]) : type === "deal" ? pill(d.stage, LABELS.stage[d.stage]) : "";
@@ -411,8 +420,9 @@ async function openDetail(type, id, onChange) {
   const convs = d.conversations || [];
   const c = openModal(`
     <div class="m-head">${avatar(d.name || d.title, null, "lg")}
-      <div style="margin-right:auto;min-width:0"><div class="muted" style="font-size:12px;font-weight:500">${LABELS.rtype[type]}</div><h2 style="margin:0">${esc(d.name || d.title)}</h2></div>
+      <div style="margin-right:auto;min-width:0"><div class="muted" style="font-size:12px;font-weight:500">${LABELS.rtype[type]}</div><h2 style="margin:0">${d.vip ? '<span class="vip" title="Khách VIP">★</span>' : ""}${esc(d.name || d.title)}</h2></div>
       ${status}
+      ${d.email && ["customer", "lead"].includes(type) ? `<button class="btn" id="dMail">${icon("mail", "sm")}Gửi email</button>` : ""}
       <button class="btn" id="dEdit">${icon("edit", "sm")}Sửa</button><button class="btn danger" id="dDel">${icon("trash", "sm")}</button><button class="icon-btn" data-close>${icon("x")}</button></div>
     <div class="detail">
       <div class="stack">
@@ -436,7 +446,8 @@ async function openDetail(type, id, onChange) {
           <input id="aiPurpose" placeholder="Mục đích email: gửi báo giá, cảm ơn, nhắc thanh toán..." style="flex:1;min-width:200px">
           <button class="btn ai" id="aiMail" ${aiOn ? "" : "disabled"}>Soạn email</button></div>
           <div id="aiOut"></div></div></div>
-        <div class="card"><div class="card-h"><h2>Lịch sử tương tác</h2></div><div class="card-b">
+        ${["customer", "lead"].includes(type) ? `<div class="card" id="omniHist"><div class="card-b muted">Đang tải lịch sử đa kênh...</div></div>` : ""}
+        <div class="card"><div class="card-h"><h2>Ghi chú & hoạt động</h2></div><div class="card-b">
           <form id="actForm" style="display:grid;gap:8px;margin-bottom:18px">
             <div class="seg" id="actKind">${["note", "call", "email", "meeting"].map((k, i) => `<button type="button" data-k="${k}" class="${i ? "" : "on"}">${icon(ACT_STYLE[k][0], "sm")}${LABELS.act[k]}</button>`).join("")}</div>
             <div style="display:flex;gap:8px"><input name="content" placeholder="Ghi lại nội dung trao đổi..." required><button class="btn primary">Lưu</button></div></form>
@@ -444,6 +455,8 @@ async function openDetail(type, id, onChange) {
         </div></div>
       </div>
     </div>`, true);
+  loadHistoryInto(type, id, $("#omniHist", c));
+  $("#dMail", c)?.addEventListener("click", () => composeEmail({ to: d.email, name: d.name, [type + "_id"]: id }, () => refresh()));
   let kind = "note";
   $$("#actKind button", c).forEach((b) => (b.onclick = () => { kind = b.dataset.k; $$("#actKind button", c).forEach((x) => x.classList.toggle("on", x === b)); }));
   $("#dEdit", c).onclick = async () => {
@@ -539,7 +552,7 @@ function donut(obj, labels) {
   if (!total) return '<div class="empty">Chưa có dữ liệu</div>';
   let acc = 0;
   const stops = entries.map(([, v], i) => { const a = acc; acc += (v / total) * 360; return `${PALETTE[i % PALETTE.length]} ${a}deg ${acc}deg`; }).join(",");
-  return `<div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops})"><span><div><b>${total}</b>lead</div></span></div>
+  return `<div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops})"><span><div><b>${total}</b>khách</div></span></div>
     <div class="legend" style="flex:1">${entries.map(([k, v], i) => `<div><i style="background:${PALETTE[i % PALETTE.length]}"></i>${esc((labels && labels[k]) || k)}<b>${v}</b><span class="muted" style="width:38px;text-align:right">${Math.round((100 * v) / total)}%</span></div>`).join("")}</div></div>`;
 }
 async function viewDashboard() {
@@ -552,23 +565,23 @@ async function viewDashboard() {
   const stageMax = Math.max(1, ...Object.values(d.by_stage).map((s) => s.value));
   const kpi = (ic, cls, l, val, s) => `<div class="card kpi"><div class="ic ${cls}">${icon(ic)}</div><div><div class="l">${l}</div><div class="v">${val}</div>${s ? `<div class="s">${s}</div>` : ""}</div></div>`;
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>${greet}, ${esc(S.me.name)} 👋</h1><p>Đây là tình hình kinh doanh hôm nay, ${new Date().toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long" })}.</p></div>
-    <a class="btn" href="#/inbox">${icon("inbox", "sm")}Hộp thư</a><a class="btn primary" href="#/leads">${icon("plus", "sm")}Thêm lead</a></div>
+    <a class="btn" href="#/inbox">${icon("inbox", "sm")}Hộp thư</a><a class="btn primary" href="#/leads">${icon("plus", "sm")}Thêm khách tiềm năng</a></div>
   <div class="grid kpis">
     ${kpi("coin", "c-green", "Doanh số tháng này", short(d.won_month) + (d.won_month >= 1e6 ? "" : " ₫"), `Tỉ lệ thắng ${d.win_rate}%`)}
-    ${kpi("briefcase", "c-indigo", "Pipeline đang mở", short(d.open_pipeline), `${d.open_deals} cơ hội`)}
-    ${kpi("target", "c-amber", "Lead mới tháng này", d.new_leads_month, `Tổng ${d.leads} lead`)}
+    ${kpi("briefcase", "c-indigo", "Giá trị cơ hội đang mở", short(d.open_pipeline), `${d.open_deals} cơ hội`)}
+    ${kpi("target", "c-amber", "Khách tiềm năng mới tháng này", d.new_leads_month, `Tổng ${d.leads} khách tiềm năng`)}
     ${kpi("users", "c-sky", "Khách hàng", d.customers)}
     ${kpi("clock", d.overdue_tasks ? "c-red" : "c-violet", "Việc quá hạn", d.overdue_tasks, d.overdue_tasks ? "Cần xử lý ngay" : "Tuyệt vời!")}
   </div>
   <div class="grid dash" style="margin-top:16px">
     <div class="card span-2"><div class="card-h"><h2>Doanh số 6 tháng</h2><span class="sub">Cơ hội thành công</span></div><div class="card-b">${areaChart(d.revenue)}</div></div>
-    <div class="card"><div class="card-h"><h2>Lead theo nguồn</h2></div><div class="card-b">${donut(d.lead_source)}</div></div>
-    <div class="card span-2"><div class="card-h"><h2>Pipeline theo giai đoạn</h2></div><div class="card-b">
+    <div class="card"><div class="card-h"><h2>Khách tiềm năng theo nguồn</h2></div><div class="card-b">${donut(d.lead_source)}</div></div>
+    <div class="card span-2"><div class="card-h"><h2>Cơ hội theo giai đoạn</h2></div><div class="card-b">
       ${Object.entries(LABELS.stage).map(([k, l]) => { const s = d.by_stage[k] || { count: 0, value: 0 }; return `<div class="funnel-row"><span class="t2">${l}</span><div class="bar"><i style="width:${Math.max(4, (100 * s.value) / stageMax)}%;background:${STAGE_COLOR[k]}">${s.count}</i></div><span class="v">${short(s.value)}</span></div>`; }).join("")}
     </div></div>
     <div class="card"><div class="card-h"><h2>Top nhân viên</h2><span class="sub">Doanh số</span></div><div class="card-b">
       ${d.top_sales.map((s, i) => `<div class="list-row"><b style="width:18px;color:var(--muted)">${i + 1}</b>${avatar(s.name, null, "sm")}<div class="grow">${esc(s.name)}</div><b>${short(s.value)}</b></div>`).join("") || '<div class="empty">Chưa có dữ liệu</div>'}</div></div>
-    <div class="card"><div class="card-h"><h2>Lead theo trạng thái</h2></div><div class="card-b">${donut(d.lead_status, LABELS.status)}</div></div>
+    <div class="card"><div class="card-h"><h2>Khách tiềm năng theo trạng thái</h2></div><div class="card-b">${donut(d.lead_status, LABELS.status)}</div></div>
     <div class="card"><div class="card-h"><h2>Việc cần làm 7 ngày tới</h2><a class="sub" href="#/tasks">Xem tất cả</a></div><div class="card-b">
       ${d.upcoming_tasks.map((t) => `<div class="list-row"><span class="ic" style="color:var(--muted)">${icon("check", "sm")}</span><div class="grow">${esc(t.title)}</div>${pill(t.priority, LABELS.priority[t.priority])}<small class="muted">${fmtDate(t.due_date)}</small></div>`).join("") || '<div class="empty">Không có việc sắp tới</div>'}</div></div>
     <div class="card"><div class="card-h"><h2>Hoạt động gần đây</h2></div><div class="card-b timeline" style="max-height:340px">
@@ -577,122 +590,6 @@ async function viewDashboard() {
 }
 
 /* ------------------------------------------------------------ inbox */
-async function viewInbox(params) {
-  const st = (viewInbox.st ||= { q: "", channel: "", unread: false, mine: false, active: null });
-  if (params.get("c")) st.active = +params.get("c");
-  const v = $("#view");
-  v.innerHTML = `<div class="ib-bar" style="padding:16px 28px;border-bottom:1px solid var(--line);background:#fff;display:flex;gap:12px;align-items:center;height:56px">
-      <div class="seg" id="chFilter">${[["", "Tất cả"], ["zalo", "Zalo"], ["messenger", "Messenger"]].map(([k, l]) => `<button data-c="${k}" class="${st.channel === k ? "on" : ""}">${k ? chBadge(k) : ""}${l}</button>`).join("")}</div>
-      <label class="switch" style="font-size:13px"><input type="checkbox" id="fUnread" ${st.unread ? "checked" : ""}>Chưa đọc</label>
-      <label class="switch" style="font-size:13px"><input type="checkbox" id="fMine" ${st.mine ? "checked" : ""}>Của tôi</label>
-      ${S.me.role === "admin" ? `<a class="btn sm" href="#/channels" style="margin-left:auto">${icon("plug", "sm")}Cấu hình kênh</a>` : ""}
-    </div>
-    <div class="inbox" style="background:#fff">
-      <div class="ib-list"><div class="head"><div class="search">${icon("search", "sm")}<input id="cq" placeholder="Tìm hội thoại..." value="${esc(st.q)}" style="min-width:0"></div></div><div class="ib-items" id="convs"></div></div>
-      <div class="ib-chat" id="chat"></div>
-      <div class="ib-info" id="cinfo"></div>
-    </div>`;
-  let convs = [], lastMsgId = 0, chatData = null;
-  const loadList = async () => {
-    const p = new URLSearchParams({ q: st.q, channel: st.channel, unread: st.unread, mine: st.mine });
-    convs = await api("GET", "/conversations?" + p).catch(() => convs);
-    drawList();
-  };
-  const drawList = () => {
-    $("#convs").innerHTML = convs.length ? convs.map((c) => `<div class="conv ${c.id === st.active ? "on" : ""} ${c.unread ? "unread" : ""}" data-id="${c.id}">
-      ${avatar(c.name, c.avatar, "", c.channel)}<div class="grow"><div class="top"><b>${esc(c.name)}</b><small>${ago(c.last_message_at)}</small></div>
-      <div style="display:flex;gap:6px"><div class="last" style="flex:1">${esc(c.last_text || "")}</div>${c.unread ? `<span class="badge-n">${c.unread}</span>` : ""}</div></div></div>`).join("")
-      : `<div class="empty"><div class="ic">${icon("inbox", "lg")}</div>${st.q || st.unread || st.mine ? "Không có hội thoại phù hợp bộ lọc"
-          : `Chưa nhận được tin nhắn ${st.channel ? LABELS.channel[st.channel] + " " : ""}nào`}<div style="margin-top:6px;font-size:12px">Tin nhắn khách gửi tới ${st.channel === "zalo" ? "Zalo OA" : st.channel === "messenger" ? "Fanpage" : "Zalo OA / Fanpage"} sẽ tự hiện ở đây.</div>${S.me.role === "admin" ? '<div style="margin-top:8px"><a href="#/channels">Xem cấu hình kênh</a></div>' : ""}</div>`;
-    $$(".conv", $("#convs")).forEach((el) => (el.onclick = () => { st.active = +el.dataset.id; history.replaceState(null, "", "#/inbox"); openConv(); drawList(); }));
-  };
-  const bubble = (m) => {
-    const atts = (m.attachments || []).map((a) => (a.type === "image" || a.type === "sticker" || a.type === "gif") && a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith('[Hình ảnh]')"></a>` : a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">[${esc(a.type || "tệp")}]</a>` : `[${esc(a.type || "đính kèm")}]`).join("");
-    const cls = m.status === "failed" ? "out failed" : m.direction;
-    return `<div class="bubble ${cls}">${atts}${esc(m.text || "")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Trang/OA") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
-  };
-  const renderMsgs = (msgs, append) => {
-    const th = $("#thread");
-    if (!th) return;
-    const atBottom = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
-    let html = "", lastDay = append ? th.dataset.day : "";
-    for (const m of msgs) {
-      const day = parseDt(m.created_at).toLocaleDateString("vi-VN");
-      if (day !== lastDay) { html += `<div class="day">${day}</div>`; lastDay = day; }
-      html += bubble(m);
-    }
-    th.dataset.day = lastDay;
-    if (append) th.insertAdjacentHTML("beforeend", html); else th.innerHTML = html || '<div class="empty">Chưa có tin nhắn</div>';
-    if (!append || atBottom) th.scrollTop = th.scrollHeight;
-    if (msgs.length) lastMsgId = msgs[msgs.length - 1].id;
-  };
-  async function openConv() {
-    if (!st.active) {
-      $("#chat").innerHTML = `<div class="empty" style="margin:auto"><div class="ic">${icon("inbox", "lg")}</div>Chọn một hội thoại để bắt đầu</div>`;
-      $("#cinfo").innerHTML = ""; return;
-    }
-    let c;
-    try { c = await api("GET", `/conversations/${st.active}`); } catch (e) { st.active = null; return fail(e); }
-    chatData = c; lastMsgId = 0;
-    const hint = c.channel === "messenger" ? "Messenger chỉ cho phép trả lời trong 24 giờ kể từ tin nhắn cuối của khách." : "Zalo OA: tin tư vấn gửi được khi khách đã tương tác với OA gần đây.";
-    $("#chat").innerHTML = `<div class="head">${avatar(c.name, c.avatar, "", c.channel)}<div style="flex:1;min-width:0"><b>${esc(c.name)}</b><div class="muted" style="font-size:12px">${LABELS.channel[c.channel]}${c.owner_name ? " · Phụ trách: " + esc(c.owner_name) : ""}</div></div>
-        <button class="btn sm ai" id="aiReply" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý trả lời</button></div>
-      <div class="thread" id="thread"></div>
-      <form class="composer" id="composer"><textarea id="msgText" placeholder="Nhập tin nhắn... (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
-        <div class="row"><small class="muted" style="flex:1">${icon("info", "sm")} ${hint}</small><button class="btn primary">${icon("send", "sm")}Gửi</button></div></form>`;
-    renderMsgs(c.messages);
-    drawInfo(c);
-    const ta = $("#msgText");
-    ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } };
-    ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px"; };
-    $("#composer").onsubmit = async (e) => {
-      e.preventDefault();
-      const text = ta.value.trim();
-      if (!text) return;
-      ta.value = ""; ta.style.height = "";
-      const btn = e.submitter || $("button.primary", e.target);
-      await busy(btn, async () => {
-        const m = await api("POST", `/conversations/${c.id}/messages`, { text });
-        renderMsgs([m], true);
-        if (m.status === "failed") { toast("Gửi thất bại: " + m.error, true); ta.value = text; }
-        loadList();
-      });
-    };
-    $("#aiReply").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", `/ai/reply/${c.id}`); ta.value = r.text; ta.oninput(); ta.focus(); });
-    pollUnread(); ta.focus();
-  }
-  function drawInfo(c) {
-    const box = $("#cinfo");
-    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${LABELS.channel[c.channel]} · ID …${esc(c.external_user_id.slice(-6))}</div></div>
-      <section><h3>Người phụ trách</h3><select id="cOwner" ${isManager() ? "" : "disabled"}><option value="">— Chưa phân công —</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === c.owner_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></section>
-      <section><h3>Lead</h3>${c.lead ? `<div class="link-card" id="goLead">${icon("target")}<div style="flex:1;min-width:0"><b>${esc(c.lead.name)}</b><div>${pill(c.lead.status, LABELS.status[c.lead.status])}</div></div>${icon("right", "sm")}</div>`
-        : `<button class="btn block" id="mkLead">${icon("userplus", "sm")}Tạo lead từ hội thoại</button>`}</section>
-      <section><h3>Khách hàng</h3>${c.customer ? `<div class="link-card" id="goCust">${avatar(c.customer.name, null, "sm")}<div style="flex:1;min-width:0"><b>${esc(c.customer.name)}</b><div class="muted" style="font-size:12px">${esc(c.customer.phone || c.customer.email || "")}</div></div>${icon("right", "sm")}</div>`
-        : `<button class="btn block" id="linkCust">${icon("link", "sm")}Gắn với khách hàng có sẵn</button>`}</section>`;
-    $("#cOwner", box).onchange = async (e) => { await api("PATCH", `/conversations/${c.id}`, { owner_id: e.target.value ? +e.target.value : null }).catch(fail); toast("Đã phân công"); openConv(); loadList(); };
-    $("#goLead", box)?.addEventListener("click", () => openDetail("lead", c.lead.id, openConv));
-    $("#goCust", box)?.addEventListener("click", () => openDetail("customer", c.customer.id, openConv));
-    $("#mkLead", box)?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("POST", `/conversations/${c.id}/lead`); toast("Đã tạo lead"); openConv(); }));
-    $("#linkCust", box)?.addEventListener("click", async () => {
-      const list = (await api("GET", "/customers?size=1000")).items;
-      formModal("Gắn với khách hàng", [{ k: "customer_id", label: "Khách hàng", type: "customer", list, full: true }], {}, async (d) => { await api("PATCH", `/conversations/${c.id}`, d); openConv(); });
-    });
-  }
-  let qt;
-  $("#cq").oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; loadList(); }, 250); };
-  $$("#chFilter button").forEach((b) => (b.onclick = () => { st.channel = b.dataset.c; $$("#chFilter button").forEach((x) => x.classList.toggle("on", x === b)); loadList(); }));
-  $("#fUnread").onchange = (e) => { st.unread = e.target.checked; loadList(); };
-  $("#fMine").onchange = (e) => { st.mine = e.target.checked; loadList(); };
-  await loadList();
-  openConv();
-  S.timers.push(setInterval(loadList, 8000));
-  S.timers.push(setInterval(async () => {
-    if (!chatData || chatData.id !== st.active) return;
-    const c = await api("GET", `/conversations/${st.active}?after=${lastMsgId}`).catch(() => null);
-    if (c && c.messages.length) renderMsgs(c.messages, true);
-  }, 4000));
-}
-
 /* ------------------------------------------------------------ fanpage posts & comments */
 const CSTAT_PILL = { new: "qualified", replied: "won", done: "low", hidden: "low", removed: "lost" };
 const userSelect = (val, attrs = "", empty = "— Chưa giao —") => `<select ${attrs}><option value="">${empty}</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === val ? "selected" : ""}>${esc(u.name)} · ${esc(LABELS.role[u.role] || "")}</option>`).join("")}</select>`;
@@ -774,7 +671,7 @@ function commentHtml(c, replies = [], withPost) {
       ${x.is_page ? "" : `${pill(CSTAT_PILL[x.status] || "low", LABELS.cstatus[x.status] || x.status)}
         ${lead ? userSelect(x.assignee_id, `class="cassign" data-id="${x.id}"`) : x.assignee_name ? `<span>${icon("users", "sm")}${esc(x.assignee_name)}</span>` : ""}
         ${x.status !== "removed" && (lead || x.assignee_id === S.me.id || !x.assignee_id) ? `<a data-a="reply">Trả lời</a><a data-a="private">Nhắn riêng</a>
-          ${x.lead_id ? `<a data-a="openlead">Xem lead</a>` : `<a data-a="lead">Tạo lead</a>`}
+          ${x.lead_id ? `<a data-a="openlead">Xem khách tiềm năng</a>` : `<a data-a="lead">Tạo khách tiềm năng</a>`}
           ${x.status === "hidden" ? '<a data-a="unhide">Bỏ ẩn</a>' : '<a data-a="hide">Ẩn</a>'}
           ${x.status === "new" ? '<a data-a="done">Đánh dấu xong</a>' : x.status === "done" ? '<a data-a="reopen">Mở lại</a>' : ""}` : ""}`}
       ${fbLink(x.fb_id) ? `<a href="${fbLink(x.fb_id)}" target="_blank" rel="noopener" class="muted">Facebook</a>` : ""}</div>
@@ -812,7 +709,7 @@ function bindComments(root, comments, refresh) {
       return;
     }
     try {
-      if (act === "lead") { const r = await api("POST", `/fb/comments/${c.id}/lead`); toast("Đã tạo lead"); return openDetail("lead", r.lead_id, refresh); }
+      if (act === "lead") { const r = await api("POST", `/fb/comments/${c.id}/lead`); toast("Đã tạo khách tiềm năng"); return openDetail("lead", r.lead_id, refresh); }
       if (act === "openlead") return openDetail("lead", c.lead_id, refresh);
       if (act === "hide" || act === "unhide") { await api("POST", `/fb/comments/${c.id}/hide?hidden=${act === "hide"}`); toast(act === "hide" ? "Đã ẩn bình luận trên Facebook" : "Đã bỏ ẩn"); }
       if (act === "done" || act === "reopen") await api("PATCH", `/fb/comments/${c.id}`, { status: act === "done" ? "done" : "new" });
@@ -852,7 +749,7 @@ async function drawQueue() {
 /* ------------------------------------------------------------ assistant */
 function viewAssistant() {
   const v = $("#view");
-  const sugg = ["Tình hình pipeline hiện tại thế nào?", "Nên ưu tiên chăm sóc nguồn lead nào?", "Tóm tắt kết quả kinh doanh tháng này", "Đề xuất 3 việc cần làm tuần này"];
+  const sugg = ["Tình hình các cơ hội bán hàng hiện tại thế nào?", "Nên ưu tiên chăm sóc nguồn khách tiềm năng nào?", "Tóm tắt kết quả kinh doanh tháng này", "Đề xuất 3 việc cần làm tuần này"];
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Trợ lý AI</h1><p>Hỏi đáp dựa trên số liệu CRM của bạn</p></div></div>
     ${S.me.ai_enabled ? "" : `<div class="notice" style="margin-bottom:16px">${icon("info", "sm")}<div>AI chưa được bật. Quản trị viên cần đặt <code>ANTHROPIC_API_KEY</code> trong file <code>.env</code> trên server.</div></div>`}
     <div class="card" style="max-width:900px"><div class="chat" id="chat"><div class="bubble in">Xin chào! Tôi có thể phân tích dữ liệu bán hàng và đưa ra gợi ý cho bạn. Hãy thử một câu hỏi bên dưới.</div></div>
@@ -870,84 +767,33 @@ function viewAssistant() {
 }
 
 /* ------------------------------------------------------------ channels (admin) */
-async function viewChannels() {
-  const v = $("#view");
-  let c;
-  try { c = await api("GET", "/channels"); } catch (e) { v.innerHTML = ""; return fail(e); }
-  // Secrets use a text input masked by CSS (no type=password) so browsers never pair these fields with the saved CRM login.
-  const inp = (k, label, ph, type = "text") => `<label>${label}<input name="${k}" type="text" value="${esc(c[k])}" placeholder="${esc(ph || "")}" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other"${type === "password" ? ' class="secret"' : ""}></label>`;
-  const copy = (val) => `<div class="copy-field"><input readonly value="${esc(val)}"><button type="button" class="btn sm" data-copy="${esc(val)}">${icon("copy", "sm")}</button></div>`;
-  const status = (on) => `<span class="status ${on ? "on" : "off"}">${on ? "● Đã cấu hình" : "Chưa kết nối"}</span>`;
-  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Kênh kết nối</h1><p>Nhận và trả lời tin nhắn Zalo OA, Facebook Messenger ngay trong CRM</p></div></div>
-  <div class="card" style="margin-bottom:16px"><div class="card-b" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-    <label class="switch"><input type="checkbox" id="autoLead" ${c.auto_create_lead === "1" ? "checked" : ""}>Tự động tạo lead khi có người lạ nhắn tin lần đầu</label>
-    <span class="muted" style="font-size:13px">Lead được chia đều cho nhân viên kinh doanh đang hoạt động.</span></div></div>
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(460px,1fr))">
-    <form class="card ch-card" id="fZalo"><div class="card-h"><div class="ch-logo" style="background:var(--zalo)">Z</div><div style="margin-right:auto"><h2>Zalo Official Account</h2><div class="muted" style="font-size:12px">Nhắn tin tư vấn qua Zalo OA</div></div>${status(c.zalo_ready)}</div>
-      <div class="card-b" style="display:grid;gap:12px">
-        <label>Webhook URL (dán vào Zalo Developers)${copy(c.zalo_webhook)}</label>
-        <div class="form">${inp("zalo_app_id", "App ID")}${inp("zalo_app_secret", "App Secret Key", "", "password")}</div>
-        ${inp("zalo_oa_secret_key", "OA Secret Key (dùng xác thực webhook)", "", "password")}
-        ${inp("zalo_access_token", "OA Access Token", "", "password")}
-        ${inp("zalo_refresh_token", "OA Refresh Token (để tự gia hạn access token)", "", "password")}
-        ${c.zalo_token_expires ? `<small class="muted">Access token hết hạn lúc ${new Date(+c.zalo_token_expires * 1000).toLocaleString("vi-VN")} — hệ thống tự gia hạn.</small>` : ""}
-        <details><summary class="t2" style="cursor:pointer;font-weight:500">Hướng dẫn kết nối</summary><ol class="steps" style="margin-top:8px">
-          <li>Vào <b>developers.zalo.me</b> → tạo ứng dụng, liên kết với Official Account của bạn.</li>
-          <li>Lấy <b>App ID</b>, <b>App Secret Key</b>; trong mục Webhook lấy <b>OA Secret Key</b>.</li>
-          <li>Dán Webhook URL ở trên, bật các sự kiện <code>user_send_text</code>, <code>user_send_image</code>, <code>follow</code>, <code>oa_send_text</code>.</li>
-          <li>Dùng công cụ <b>API Explorer</b> để lấy OA Access Token và Refresh Token, dán vào đây.</li>
-          <li>Webhook URL phải là <b>HTTPS</b> và truy cập được từ Internet.</li></ol></details>
-      </div>
-      <div class="m-foot"><button type="button" class="btn" data-test="zalo">${icon("refresh", "sm")}Kiểm tra kết nối</button><button type="button" class="btn" id="zRefresh">Gia hạn token</button><button class="btn primary">Lưu</button></div></form>
-
-    <form class="card ch-card" id="fFb"><div class="card-h"><div class="ch-logo ch-messenger">M</div><div style="margin-right:auto"><h2>Facebook Messenger</h2><div class="muted" style="font-size:12px">Tin nhắn Fanpage</div></div>${status(c.messenger_ready)}</div>
-      <div class="card-b" style="display:grid;gap:12px">
-        <label>Callback URL (dán vào Meta for Developers)${copy(c.messenger_webhook)}</label>
-        ${inp("fb_verify_token", "Verify Token (tự đặt, dán giống hệt bên Meta)", "vd: saleflow-" + Math.random().toString(36).slice(2, 8))}
-        ${inp("fb_app_secret", "App Secret", "", "password")}
-        ${inp("fb_page_token", "Page Access Token", "", "password")}
-        <details><summary class="t2" style="cursor:pointer;font-weight:500">Hướng dẫn kết nối</summary><ol class="steps" style="margin-top:8px">
-          <li>Vào <b>developers.facebook.com</b> → tạo App loại Business, thêm sản phẩm <b>Messenger</b>.</li>
-          <li>Lưu Verify Token ở đây trước, rồi cấu hình Webhook với Callback URL + Verify Token, đăng ký <code>messages</code>, <code>message_echoes</code> và <code>feed</code> (để nhận bài viết &amp; bình luận).</li>
-          <li>Tạo <b>Page Access Token</b> cho Fanpage và subscribe Page vào App.</li>
-          <li>Lấy <b>App Secret</b> trong Cài đặt ứng dụng → Thông tin cơ bản.</li>
-          <li>App cần quyền <code>pages_messaging</code>; để quản lý bài viết/bình luận cần thêm <code>pages_read_engagement</code>, <code>pages_read_user_content</code>, <code>pages_manage_engagement</code>, <code>pages_manage_metadata</code> (cần Meta duyệt khi dùng với khách thật).</li></ol></details>
-      </div>
-      <div class="m-foot"><button type="button" class="btn" data-test="messenger">${icon("refresh", "sm")}Kiểm tra kết nối</button><button class="btn primary">Lưu</button></div></form>
-  </div>`;
-  $$("[data-copy]", v).forEach((b) => (b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast("Đã sao chép"); }));
-  const save = async (form) => {
-    const data = {};
-    $$("input[name]", form).forEach((i) => { data[i.name] = i.value; });
-    await api("PUT", "/channels", data);
-    toast("Đã lưu cấu hình"); viewChannels();
-  };
-  $("#fZalo").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, () => save(e.target)); };
-  $("#fFb").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, () => save(e.target)); };
-  $("#autoLead").onchange = (e) => api("PUT", "/channels", { auto_create_lead: e.target.checked ? "1" : "0" }).then(() => toast("Đã lưu")).catch(fail);
-  $$("[data-test]", v).forEach((b) => (b.onclick = () => busy(b, async () => { const r = await api("POST", `/channels/${b.dataset.test}/test`); toast("Kết nối thành công: " + r.name); })));
-  $("#zRefresh").onclick = (e) => busy(e.currentTarget, async () => { await api("POST", "/channels/zalo/refresh"); toast("Đã gia hạn token Zalo"); viewChannels(); });
-}
-
 /* ------------------------------------------------------------ users */
 async function viewUsers() {
   const v = $("#view");
   S.users = await api("GET", "/users");
+  await loadTeams();
   const fields = (isNew) => [
-    { k: "name", label: "Họ tên", required: true }, { k: "email", label: "Email", type: "email", required: true },
+    { k: "name", label: "Họ tên", required: true }, { k: "email", label: "Email đăng nhập", type: "email", required: true },
     { k: "role", label: "Vai trò", type: "select", options: LABELS.role, default: "sales" },
     { k: "active", label: "Trạng thái", type: "select", options: { true: "Hoạt động", false: "Khóa" }, default: "true" },
+    { k: "team_id", label: "Nhóm", type: "select", options: { "": "— Không nhóm —", ...Object.fromEntries((S.teams || []).map((t) => [t.id, t.name])) } },
+    { k: "max_chats", label: "Số tương tác tối đa cùng lúc", type: "number" },
+    { k: "skills", label: "Kỹ năng (cách nhau dấu phẩy)", ph: "vd: bao-hanh, tieng-anh" },
+    { k: "accept_chats", label: "Nhận tương tác phân bổ tự động", type: "select", options: { true: "Có", false: "Không" }, default: "true" },
     { k: "password", label: isNew ? "Mật khẩu" : "Mật khẩu mới (để trống nếu giữ nguyên)", type: "password", required: isNew, full: true },
   ];
-  const save = (u) => async (d) => { d.active = d.active === "true"; await api(u ? "PUT" : "POST", u ? `/users/${u.id}` : "/users", d); toast("Đã lưu"); viewUsers(); };
+  const save = (u) => async (d) => {
+    d.active = d.active === "true"; d.accept_chats = d.accept_chats === "true"; d.team_id = d.team_id ? +d.team_id : null; d.max_chats = d.max_chats ? Math.round(d.max_chats) : null;
+    await api(u ? "PUT" : "POST", u ? `/users/${u.id}` : "/users", d); toast("Đã lưu"); viewUsers();
+  };
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Người dùng</h1><p>Quản trị, Quản lý & Trưởng nhóm xem toàn bộ dữ liệu và phân bổ việc; Nhân viên kinh doanh chỉ xem dữ liệu mình phụ trách.</p></div>
     <button class="btn primary" id="add">${icon("userplus", "sm")}Thêm người dùng</button></div>
-    <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Ngày tạo</th></tr></thead><tbody>
-    ${S.users.map((u) => `<tr class="click" data-id="${u.id}"><td>${nameCell(u, u.email)}</td><td>${pill(u.role === "admin" ? "converted" : u.role === "manager" ? "proposal" : u.role === "leader" ? "qualified" : "low", LABELS.role[u.role])}</td><td>${u.active ? pill("won", "Hoạt động") : pill("lost", "Đã khóa")}</td><td class="t2">${fmtDate(u.created_at)}</td></tr>`).join("")}</tbody></table></div></div>`;
+    <div class="card table-card"><div class="table-wrap"><table><thead><tr><th>Người dùng</th><th>Vai trò</th><th>Nhóm</th><th>Trạng thái</th><th>Ngày tạo</th></tr></thead><tbody>
+    ${S.users.map((u) => `<tr class="click" data-id="${u.id}"><td>${nameCell(u, u.email)}</td><td>${pill(u.role === "admin" ? "converted" : u.role === "manager" ? "proposal" : u.role === "leader" ? "qualified" : "low", LABELS.role[u.role])}</td><td class="t2">${esc((S.teams || []).find((t) => t.id === u.team_id)?.name || "—")}</td><td>${u.active ? pill("won", "Hoạt động") : pill("lost", "Đã khóa")}</td><td class="t2">${fmtDate(u.created_at)}</td></tr>`).join("")}</tbody></table></div></div>`;
   $("#add").onclick = () => formModal("Thêm người dùng", fields(true), {}, save(null));
   $$("tr.click", v).forEach((tr) => (tr.onclick = () => {
     const u = S.users.find((x) => x.id == tr.dataset.id);
-    formModal("Sửa người dùng", fields(false), { ...u, active: String(u.active), password: "" }, save(u));
+    formModal("Sửa người dùng", fields(false), { ...u, active: String(u.active), accept_chats: String(u.accept_chats ?? true), team_id: u.team_id ?? "", password: "" }, save(u));
   }));
 }
 
@@ -961,9 +807,9 @@ function viewSettings() {
       <label>Mật khẩu mới (tối thiểu 6 ký tự)<input type="password" name="new" required minlength="6"></label></div>
       <div class="m-foot"><button class="btn primary">Cập nhật mật khẩu</button></div></form>
     <div class="card"><div class="card-h"><h2>Trí tuệ nhân tạo</h2><span class="sub">${S.me.ai_enabled ? '<span class="status on">● Đang bật</span>' : '<span class="status off">Chưa bật</span>'}</span></div><div class="card-b t2" style="font-size:13px">
-      ${S.me.ai_enabled ? "AI đang hoạt động: chấm điểm lead, gợi ý trả lời tin nhắn, soạn email, tóm tắt và trợ lý phân tích." : "Đặt <code>ANTHROPIC_API_KEY</code> trong file <code>.env</code> trên server rồi khởi động lại dịch vụ để bật AI."}</div></div>
-    <div class="card" style="grid-column:1/-1"><div class="card-h"><h2>Thu lead tự động từ website / landing page</h2></div><div class="card-b">
-      <p class="t2" style="margin-top:0">Đặt <code>PUBLIC_LEAD_KEY</code> trong <code>.env</code>, sau đó gọi API từ <b>backend</b> của website. Lead được tự động chia đều cho nhân viên kinh doanh.</p>
+      ${S.me.ai_enabled ? "AI đang hoạt động: chấm điểm khách tiềm năng, gợi ý trả lời tin nhắn, soạn email, tóm tắt và trợ lý phân tích." : "Đặt <code>ANTHROPIC_API_KEY</code> trong file <code>.env</code> trên server rồi khởi động lại dịch vụ để bật AI."}</div></div>
+    <div class="card" style="grid-column:1/-1"><div class="card-h"><h2>Thu khách tiềm năng tự động từ website / trang đích</h2></div><div class="card-b">
+      <p class="t2" style="margin-top:0">Đặt <code>PUBLIC_LEAD_KEY</code> trong <code>.env</code>, sau đó gọi API từ <b>backend</b> của website. Khách tiềm năng được tự động chia đều cho nhân viên kinh doanh.</p>
 <pre>curl -X POST ${esc(location.origin)}/api/public/leads \\
   -H "Content-Type: application/json" -H "X-API-Key: &lt;PUBLIC_LEAD_KEY&gt;" \\
   -d '{"name":"Nguyễn Văn A","phone":"0900000000","email":"a@example.com","need":"Cần tư vấn","source":"Website"}'</pre></div></div>

@@ -93,6 +93,23 @@ Quy trình làm việc:
 - **Nhân viên**: thấy các bình luận được giao (số đỏ trên menu), bấm **Trả lời** (đăng công khai dưới tên Trang), **Nhắn riêng** (gửi Messenger cho người bình luận, mở hội thoại trong Hộp thư), **Tạo lead**, **Ẩn**, **Đánh dấu xong**. Có nút **Gợi ý** AI khi đã bật AI.
 - Tạo tài khoản Trưởng nhóm tại **Người dùng** → vai trò *Trưởng nhóm*.
 
+## 10c. Các kênh khác (WhatsApp, Email, SMS, chat website, chat ứng dụng)
+Tất cả cấu hình ở **Kênh kết nối**, mỗi thẻ có hướng dẫn chi tiết và nút **Kiểm tra kết nối**.
+- **Chat website**: bật kênh → chép **mã nhúng** dán trước thẻ `</body>` của website. Bấm *Mở trang thử khung chat* để thử ngay.
+- **Email**: Gmail/Google Workspace cần bật xác minh 2 bước và tạo *Mật khẩu ứng dụng*. Nên dùng hộp thư riêng cho CSKH (CRM đánh dấu đã đọc các thư nó nhận).
+- **WhatsApp**: cần tài khoản WhatsApp Business Platform trên Meta; Callback URL hiển thị trong thẻ cấu hình.
+- **SMS**: chọn Twilio, hoặc *Cổng SMS khác* nếu nhà cung cấp của bạn hỗ trợ gọi API qua HTTP.
+
+## 10d. Điều phối tương tác (phân bổ tự động)
+Menu **Điều phối tương tác** (Quản trị / Quản lý / Trưởng nhóm):
+1. **Nhóm & nhân viên**: tạo nhóm (vd CSKH, Kinh doanh), gán nhân viên, kỹ năng, số tương tác tối đa cùng lúc; chọn nhóm dự phòng khi quá tải.
+2. **Cấu hình phân bổ**: bật/tắt phân bổ tự động, chọn cách chia (Luân phiên / Ít tương tác nhất / Rảnh lâu nhất), SLA phản hồi, tự chuyển người khi quá … phút chưa trả lời.
+3. **Giờ làm việc**: ngày, giờ, tin trả lời tự động ngoài giờ.
+4. **Quy tắc phân bổ**: vd tin nhắn chứa “bảo hành, hỏng” → nhóm Kỹ thuật, ưu tiên Cao.
+5. **Giám sát**: xem nhân viên đang sẵn sàng, tải từng người, hàng đợi, tương tác quá hạn SLA; giao thủ công.
+
+Nhân viên chỉ nhận tương tác tự động khi trạng thái (góc trên bên phải) là **Sẵn sàng**. Mở CRM là tự Sẵn sàng; đóng CRM quá 3 phút sẽ tự Ngoại tuyến.
+
 ## 11. Vận hành hằng ngày
 | Việc | Lệnh |
 |---|---|
@@ -109,6 +126,8 @@ Nên tải định kỳ thư mục `/var/backups/saleflow-crm` về máy khác �
 - **Không vào được web**: `systemctl status saleflow-crm nginx`; kiểm tra cổng 80/443 đã mở; tên miền trỏ đúng IP.
 - **certbot báo lỗi**: DNS chưa trỏ đúng hoặc cổng 80 bị chặn.
 - **Zalo/Messenger không nhận tin**: xem `journalctl -u saleflow-crm -f` khi nhắn thử. Thấy `403` trên `/api/webhooks/...` nghĩa là sai *OA Secret Key / App ID* (Zalo) hoặc *App Secret* (Messenger).
+- **Tin nhắn mới không được giao cho ai**: không có nhân viên nào đang *Sẵn sàng*, đang ngoài giờ làm việc, hoặc mọi người đã đủ số tương tác tối đa — xem màn **Điều phối tương tác → Giám sát**. Tương tác vẫn nằm ở *Hàng đợi*, nhân viên có thể bấm *Nhận xử lý*.
+- **Email không về CRM**: kiểm tra đã bật kênh Email, đúng máy chủ/cổng IMAP, dùng mật khẩu ứng dụng; xem `journalctl -u saleflow-crm -f`.
 - **Bài viết/bình luận không tự hiện**: kiểm tra đã bật trường `feed` và chạy lệnh `subscribed_apps` ở mục 10b; bấm *Đồng bộ từ Facebook* — nếu báo thiếu quyền thì tạo lại Page Access Token với đủ quyền.
 - **Gửi tin Messenger lỗi 24 giờ**: khách nhắn quá 24 giờ trước, chờ khách nhắn lại.
 - **Quên mật khẩu admin**:

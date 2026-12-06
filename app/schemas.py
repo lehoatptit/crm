@@ -14,6 +14,10 @@ class UserIn(BaseModel):
     role: str = Field("sales", pattern="^(admin|manager|leader|sales)$")
     password: str | None = None
     active: bool = True
+    team_id: int | None = None
+    skills: str | None = Field(None, max_length=400)
+    max_chats: int | None = Field(None, ge=1, le=100)
+    accept_chats: bool | None = None
 
 
 class PasswordIn(BaseModel):
@@ -32,6 +36,7 @@ class CustomerIn(BaseModel):
     tags: str | None = None
     note: str | None = None
     owner_id: int | None = None
+    vip: bool = False
 
 
 class LeadIn(BaseModel):

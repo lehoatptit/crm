@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, channels, fbposts
+from . import ai, channels, fbposts, omni, routing
 from .auth import (create_token, current_user, hash_password, require_admin,
                    sees_all, verify_password)
 from .db import (Activity, Conversation, Customer, Deal, Lead, Message,
@@ -93,7 +93,8 @@ def create_user(data: UserIn, _: User = Depends(require_admin), db: Session = De
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(400, "Email đã tồn tại")
     u = User(email=email, name=data.name, role=data.role, active=data.active,
-             password_hash=hash_password(data.password))
+             password_hash=hash_password(data.password), team_id=data.team_id, skills=data.skills,
+             max_chats=data.max_chats or 5, accept_chats=True if data.accept_chats is None else data.accept_chats)
     db.add(u)
     db.commit()
     return to_dict(u)
@@ -107,6 +108,11 @@ def update_user(uid: int, data: UserIn, admin: User = Depends(require_admin), db
     if u.id == admin.id and (data.role != "admin" or not data.active):
         raise HTTPException(400, "Không thể tự hạ quyền hoặc khóa chính mình")
     u.email, u.name, u.role, u.active = data.email.lower().strip(), data.name, data.role, data.active
+    u.team_id, u.skills = data.team_id, (data.skills or "").strip() or None
+    if data.max_chats:
+        u.max_chats = data.max_chats
+    if data.accept_chats is not None:
+        u.accept_chats = data.accept_chats
     if data.password:
         if len(data.password) < 6:
             raise HTTPException(400, "Mật khẩu tối thiểu 6 ký tự")
@@ -258,12 +264,12 @@ def convert_lead(lead_id: int, create_deal: bool = True, deal_value: float = 0,
                     owner_id=cust.owner_id, note=lead.need)
         db.add(deal)
         db.flush()
-        log_activity(db, "deal", deal.id, f"Tạo từ lead #{lead.id}", user)
+        log_activity(db, "deal", deal.id, f"Tạo từ khách tiềm năng #{lead.id}", user)
     lead.status = "converted"
     for conv in db.scalars(select(Conversation).where(Conversation.lead_id == lead.id)):
         conv.customer_id = cust.id
     log_activity(db, "lead", lead.id, f"{user.name} chuyển đổi thành khách hàng #{cust.id}", user)
-    log_activity(db, "customer", cust.id, f"Chuyển đổi từ lead #{lead.id}", user)
+    log_activity(db, "customer", cust.id, f"Chuyển đổi từ khách tiềm năng #{lead.id}", user)
     db.commit()
     return {"customer_id": cust.id, "deal_id": deal.id if deal else None}
 
@@ -403,7 +409,7 @@ def public_lead(data: PublicLeadIn, x_api_key: str = Header(""), db: Session = D
     lead = Lead(**data.model_dump(), owner_id=pick_owner(db))
     db.add(lead)
     db.flush()
-    log_activity(db, "lead", lead.id, f"Lead mới từ nguồn {data.source}", None)
+    log_activity(db, "lead", lead.id, f"Khách tiềm năng mới từ nguồn {data.source}", None)
     db.commit()
     return {"id": lead.id}
 
@@ -470,10 +476,18 @@ def ai_ask(data: AskIn, user: User = Depends(current_user), db: Session = Depend
 
 
 # ---------------------------------------------------------------- omnichannel inbox
-def conv_dict(c: Conversation, names: dict) -> dict:
+def conv_dict(c: Conversation, names: dict, teams: dict | None = None) -> dict:
     d = to_dict(c)
     d["owner_name"] = names.get(c.owner_id)
+    d["last_owner_name"] = names.get(c.last_owner_id)
+    if teams is not None:
+        d["team_name"] = teams.get(c.team_id)
     return d
+
+
+def team_names(db: Session) -> dict[int, str]:
+    from .db import Team
+    return {t.id: t.name for t in db.scalars(select(Team))}
 
 
 def msg_dict(m: Message, names: dict) -> dict:
@@ -491,31 +505,48 @@ def get_conv(cid: int, user: User, db: Session) -> Conversation:
 
 def conv_scope(user: User):
     s = select(Conversation)
-    if not sees_all(user):
-        s = s.where(or_(Conversation.owner_id == user.id, Conversation.owner_id.is_(None)))
+    if not sees_all(user):  # own interactions + the shared queue
+        s = s.where(or_(Conversation.owner_id == user.id,
+                        (Conversation.owner_id.is_(None)) & (Conversation.status == "open")))
     return s
 
 
 @api.get("/conversations")
-def list_conversations(q: str = "", channel: str = "", unread: bool = False, mine: bool = False,
+def list_conversations(q: str = "", channel: str = "", unread: bool = False, mine: bool = False, view: str = "",
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """view: mine | queue | waiting | overdue | open | closed | all"""
     s = conv_scope(user)
     if q:
-        s = s.where(or_(Conversation.name.ilike(f"%{q}%"), Conversation.last_text.ilike(f"%{q}%")))
+        s = s.where(or_(Conversation.name.ilike(f"%{q}%"), Conversation.last_text.ilike(f"%{q}%"),
+                        Conversation.contact.ilike(f"%{q}%"), Conversation.external_user_id.ilike(f"%{q}%")))
     if channel:
         s = s.where(Conversation.channel == channel)
     if unread:
         s = s.where(Conversation.unread > 0)
-    if mine:
-        s = s.where(Conversation.owner_id == user.id)
-    names = user_names(db)
-    return [conv_dict(c, names) for c in db.scalars(s.order_by(Conversation.last_message_at.desc()).limit(300))]
+    if mine or view == "mine":
+        s = s.where(Conversation.owner_id == user.id, Conversation.status == "open")
+    elif view == "queue":
+        s = s.where(Conversation.owner_id.is_(None), Conversation.status == "open")
+    elif view == "waiting":
+        s = s.where(Conversation.waiting_since.is_not(None), Conversation.status == "open")
+    elif view == "overdue":
+        s = s.where(Conversation.sla_due_at < datetime.utcnow(), Conversation.status == "open")
+    elif view == "open":
+        s = s.where(Conversation.status == "open")
+    elif view == "closed":
+        s = s.where(Conversation.status == "closed")
+    names, teams = user_names(db), team_names(db)
+    return [conv_dict(c, names, teams) for c in db.scalars(s.order_by(Conversation.last_message_at.desc()).limit(300))]
 
 
 @api.get("/conversations/unread")
 def unread_count(user: User = Depends(current_user), db: Session = Depends(get_db)):
     s = conv_scope(user).where(Conversation.unread > 0)
-    return {"count": db.scalar(select(func.count()).select_from(s.subquery())) or 0}
+    base = select(func.count()).select_from(Conversation).where(Conversation.status == "open")
+    return {"count": db.scalar(select(func.count()).select_from(s.subquery())) or 0,
+            "mine": db.scalar(base.where(Conversation.owner_id == user.id)) or 0,
+            "queue": db.scalar(base.where(Conversation.owner_id.is_(None))) or 0,
+            "presence": user.presence}
 
 
 @api.get("/conversations/{cid}")
@@ -524,40 +555,104 @@ def get_conversation(cid: int, after: int = 0, user: User = Depends(current_user
     names = user_names(db)
     msgs = db.scalars(select(Message).where(Message.conversation_id == cid, Message.id > after)
                       .order_by(Message.id.desc()).limit(500))
-    if c.unread:
+    if c.unread and (c.owner_id == user.id or sees_all(user) or c.owner_id is None):
         c.unread = 0
         db.commit()
-    d = conv_dict(c, names)
+    d = conv_dict(c, names, team_names(db))
     d["messages"] = [msg_dict(m, names) for m in reversed(list(msgs))]
     if c.lead_id and (l := db.get(Lead, c.lead_id)):
         d["lead"] = {"id": l.id, "name": l.name, "status": l.status, "score": l.score}
     if c.customer_id and (cu := db.get(Customer, c.customer_id)):
-        d["customer"] = {"id": cu.id, "name": cu.name, "phone": cu.phone, "email": cu.email}
+        d["customer"] = {"id": cu.id, "name": cu.name, "phone": cu.phone, "email": cu.email, "vip": cu.vip}
+    if after == 0:  # other interactions of the same person (interaction history across channels)
+        conds = []
+        if c.customer_id:
+            conds.append(Conversation.customer_id == c.customer_id)
+        if c.lead_id:
+            conds.append(Conversation.lead_id == c.lead_id)
+        if c.contact:
+            conds.append(Conversation.contact == c.contact)
+        d["related"] = [{"id": x.id, "channel": x.channel, "name": x.name, "status": x.status, "last_text": x.last_text,
+                         "last_message_at": x.last_message_at, "owner_name": names.get(x.owner_id)}
+                        for x in db.scalars(select(Conversation).where(or_(*conds), Conversation.id != c.id)
+                                            .order_by(Conversation.last_message_at.desc()).limit(20))] if conds else []
     return d
 
 
 @api.post("/conversations/{cid}/messages")
 def send_message(cid: int, data: SendIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
+    if c.owner_id and c.owner_id != user.id and not sees_all(user):
+        raise HTTPException(403, "Tương tác này đã giao cho nhân viên khác")
     m = Message(conversation_id=c.id, direction="out", text=data.text, sender_user_id=user.id)
     try:
-        m.external_id = channels.SENDERS[c.channel](db, c.external_user_id, data.text)
+        m.external_id = channels.send(db, c, data.text)
     except (channels.ChannelError, Exception) as e:  # network errors included
         m.status, m.error = "failed", str(e)[:500]
     db.add(m)
-    if m.status == "ok":
+    if m.status != "failed":
         c.last_text, c.last_message_at = data.text[:300], datetime.utcnow()
-        if not c.owner_id:
-            c.owner_id = user.id
+        routing.on_agent_reply(db, c, user)
     db.commit()
     return msg_dict(m, user_names(db))
+
+
+@api.post("/conversations/{cid}/notes")
+def add_note(cid: int, data: SendIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Internal note visible to agents only (never sent to the customer)."""
+    c = get_conv(cid, user, db)
+    m = Message(conversation_id=c.id, direction="note", text=data.text, sender_user_id=user.id)
+    db.add(m)
+    db.commit()
+    return msg_dict(m, user_names(db))
+
+
+@api.post("/conversations/{cid}/claim")
+def claim(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = get_conv(cid, user, db)
+    if c.owner_id and c.owner_id != user.id:
+        raise HTTPException(400, "Tương tác đã có người nhận")
+    if c.status == "closed":
+        c.status = "open"
+    routing.set_owner(db, c, user.id, user)
+    db.commit()
+    return conv_dict(c, user_names(db), team_names(db))
 
 
 @api.patch("/conversations/{cid}")
 def update_conversation(cid: int, patch: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
-    if "owner_id" in patch and sees_all(user):
-        c.owner_id = patch["owner_id"] or None
+    mine = c.owner_id == user.id
+    if "owner_id" in patch:  # manual assignment; agents may transfer their own interactions
+        if not (sees_all(user) or mine):
+            raise HTTPException(403, "Chỉ quản lý hoặc người đang xử lý được chuyển tương tác")
+        target = int(patch["owner_id"]) if patch["owner_id"] else None
+        if target and not db.get(User, target):
+            raise HTTPException(400, "Nhân viên không tồn tại")
+        routing.set_owner(db, c, target, user)
+        if target is None:
+            c.skip_agent_id = user.id if mine else None
+    if "team_id" in patch:
+        c.team_id = int(patch["team_id"]) if patch["team_id"] else None
+        tn = team_names(db).get(c.team_id, "không nhóm")
+        routing.sys_note(db, c, f"{user.name} chuyển sang nhóm {tn}")
+        if patch.get("requeue") and c.owner_id:
+            routing.requeue(db, c, "Đưa về hàng đợi để phân bổ trong nhóm mới")
+    if "priority" in patch:
+        c.priority = max(0, min(3, int(patch["priority"])))
+    if "vip" in patch:
+        c.vip = bool(patch["vip"])
+        routing.set_sla(c, routing.cfg(db))
+    if "skill" in patch:
+        c.skill = (patch["skill"] or "").strip() or None
+    if "tags" in patch:
+        c.tags = (patch["tags"] or "").strip()[:400] or None
+    if "status" in patch:
+        if patch["status"] == "closed":
+            routing.close(db, c, user)
+        elif patch["status"] == "open" and c.status == "closed":
+            c.status = "open"
+            routing.sys_note(db, c, f"{user.name} mở lại tương tác")
     if "name" in patch and patch["name"]:
         c.name = str(patch["name"])[:200]
     for key, Model in (("customer_id", Customer), ("lead_id", Lead)):
@@ -567,14 +662,17 @@ def update_conversation(cid: int, patch: dict, user: User = Depends(current_user
                 check_access(db.get(Model, int(v)), user)
             setattr(c, key, int(v) if v else None)
     db.commit()
-    return conv_dict(c, user_names(db))
+    if c.owner_id is None:
+        routing.dispatch(db)
+        db.commit()
+    return conv_dict(c, user_names(db), team_names(db))
 
 
 @api.post("/conversations/{cid}/lead")
 def conversation_to_lead(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
     if c.lead_id:
-        raise HTTPException(400, "Hội thoại đã gắn với lead")
+        raise HTTPException(400, "Hội thoại đã gắn với khách tiềm năng")
     first = db.scalar(select(Message).where(Message.conversation_id == cid, Message.direction == "in")
                       .order_by(Message.id))
     lead = Lead(name=c.name or "Khách nhắn tin", source=channels.CHANNEL_LABEL[c.channel],
@@ -582,7 +680,7 @@ def conversation_to_lead(cid: int, user: User = Depends(current_user), db: Sessi
     db.add(lead)
     db.flush()
     c.lead_id = lead.id
-    log_activity(db, "lead", lead.id, f"{user.name} tạo lead từ hội thoại {channels.CHANNEL_LABEL[c.channel]}", user)
+    log_activity(db, "lead", lead.id, f"{user.name} tạo khách tiềm năng từ hội thoại {channels.CHANNEL_LABEL[c.channel]}", user)
     db.commit()
     return {"lead_id": lead.id}
 
@@ -590,7 +688,7 @@ def conversation_to_lead(cid: int, user: User = Depends(current_user), db: Sessi
 @api.post("/ai/reply/{cid}")
 def ai_reply(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = get_conv(cid, user, db)
-    msgs = list(db.scalars(select(Message).where(Message.conversation_id == cid)
+    msgs = list(db.scalars(select(Message).where(Message.conversation_id == cid, Message.direction.in_(("in", "out")))
                            .order_by(Message.id.desc()).limit(30)))
     history = [{"tu": "khach" if m.direction == "in" else "nhan_vien", "noi_dung": m.text or "[đính kèm]"}
                for m in reversed(msgs)]
@@ -601,8 +699,17 @@ def ai_reply(cid: int, user: User = Depends(current_user), db: Session = Depends
 @api.get("/channels")
 def get_channels(request: Request, _: User = Depends(require_admin), db: Session = Depends(get_db)):
     base = os.getenv("PUBLIC_URL") or str(request.base_url).rstrip("/")
-    return {**channels.public_view(channels.get_settings(db)),
-            "zalo_webhook": f"{base}/api/webhooks/zalo", "messenger_webhook": f"{base}/api/webhooks/messenger"}
+    cfg = channels.get_settings(db)
+    if not cfg.get("livechat_key"):
+        channels.set_setting(db, "livechat_key", secrets.token_hex(10))
+    if not cfg.get("sms_inbound_key"):
+        channels.set_setting(db, "sms_inbound_key", secrets.token_hex(12))
+    db.commit()
+    cfg = channels.get_settings(db)
+    return {**channels.public_view(cfg), "base_url": base,
+            "zalo_webhook": f"{base}/api/webhooks/zalo", "messenger_webhook": f"{base}/api/webhooks/messenger",
+            "whatsapp_webhook": f"{base}/api/webhooks/whatsapp", "sms_webhook": f"{base}/api/webhooks/sms",
+            "sms_generic_webhook": f"{base}/api/webhooks/sms?key={cfg.get('sms_inbound_key')}"}
 
 
 @api.put("/channels")
@@ -697,6 +804,23 @@ def health():
 
 app.include_router(api)
 app.include_router(fbposts.router)
+app.include_router(omni.router)
+
+
+@app.middleware("http")
+async def public_cors(request: Request, call_next):
+    """The website chat widget and mobile apps call /api/livechat/* from other origins."""
+    public = request.url.path.startswith(omni.PUBLIC_PREFIXES)
+    if public and request.method == "OPTIONS":
+        resp = PlainTextResponse("")
+    else:
+        resp = await call_next(request)
+    if public:
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-App-Key"
+        resp.headers["Access-Control-Max-Age"] = "86400"
+    return resp
 
 
 @app.exception_handler(HTTPException)
@@ -725,6 +849,7 @@ def startup():
         db.rollback()  # another worker created the admin first
     finally:
         db.close()
+    omni.start_worker()
 
 
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")

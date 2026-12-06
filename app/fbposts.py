@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ai, channels
+from . import ai, channels, routing
 from .auth import current_user, sees_all
 from .db import Activity, FbComment, FbPost, Lead, User, get_db
 
@@ -111,14 +111,30 @@ def upsert_comment(db: Session, post: FbPost, fb_id: str, parent_fb_id: str | No
                   attachment=attachment, created_time=parse_time(created), is_page=is_page,
                   status="replied" if is_page else "new")
     if not is_page:
-        # Route to whoever handles the thread: the parent comment's assignee, else the post owner.
-        c.assignee_id = (parent.assignee_id if parent and parent.assignee_id else None) or post.owner_id
+        # Route to whoever handles the thread: the parent comment's assignee, else the post owner,
+        # else (Digital ACD on) the available agent with the fewest pending comments.
+        c.assignee_id = (parent.assignee_id if parent and parent.assignee_id else None) or post.owner_id \
+            or auto_agent(db)
     elif parent and parent.status == "new":
         parent.status = "replied"  # Page answered directly on Facebook
         parent.replied_at = c.created_time
     db.add(c)
     db.flush()
     return c
+
+
+def auto_agent(db: Session) -> int | None:
+    c = routing.cfg(db)
+    if not routing.may_dispatch(c):
+        return None
+    agents = list(db.scalars(select(User).where(User.active.is_(True), User.accept_chats.is_(True))))
+    if c.get("routing_require_online") == "1":
+        agents = [u for u in agents if u.presence == "online"]
+    if not agents:
+        return None
+    pending = dict(db.execute(select(FbComment.assignee_id, func.count()).where(
+        FbComment.status.in_(OPEN), FbComment.assignee_id.is_not(None)).group_by(FbComment.assignee_id)).all())
+    return min(agents, key=lambda u: (pending.get(u.id, 0), u.last_assigned_at or datetime.min, u.id)).id
 
 
 def handle_feed(db: Session, entry: dict):
@@ -366,9 +382,9 @@ def bulk_assign(data: BulkAssignIn, user: User = Depends(current_user), db: Sess
 def distribute(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Share unassigned pending comments evenly among active sales staff (fewest open items first)."""
     require_lead(user)
-    staff = list(db.scalars(select(User).where(User.active.is_(True), User.role == "sales")))
+    staff = list(db.scalars(select(User).where(User.active.is_(True), User.accept_chats.is_(True), User.role.in_(("sales", "leader")))))
     if not staff:
-        raise HTTPException(400, "Chưa có nhân viên kinh doanh nào đang hoạt động")
+        raise HTTPException(400, "Chưa có nhân viên nào đang nhận tương tác")
     load = dict(db.execute(select(FbComment.assignee_id, func.count()).where(
         FbComment.status.in_(OPEN), FbComment.assignee_id.is_not(None)).group_by(FbComment.assignee_id)).all())
     load = {u.id: load.get(u.id, 0) for u in staff}

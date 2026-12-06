@@ -4,9 +4,17 @@ Incoming messages arrive by webhook, are stored as Conversation/Message rows and
 (optionally) create a Lead. Outgoing replies are sent through each platform's API.
 Credentials are stored in the `settings` table and edited from the admin UI.
 """
+import base64
+import email
+import email.utils
 import hashlib
 import hmac
+import imaplib
 import json
+import re
+import smtplib
+from email.header import decode_header, make_header
+from email.message import EmailMessage
 import logging
 import time
 from datetime import datetime
@@ -15,7 +23,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .db import Activity, Conversation, Lead, Message, Setting, User
+from .db import Activity, Conversation, Customer, Lead, Message, Setting, User
 
 log = logging.getLogger("crm.channels")
 
@@ -26,10 +34,20 @@ FB_GRAPH = os.getenv("FB_GRAPH_URL", "https://graph.facebook.com/v21.0")
 ZALO_API = os.getenv("ZALO_API_URL", "https://openapi.zalo.me")
 ZALO_OAUTH = os.getenv("ZALO_OAUTH_URL", "https://oauth.zaloapp.com/v4/oa/access_token")
 
+TWILIO_API = os.getenv("TWILIO_API_URL", "https://api.twilio.com/2010-04-01")
+
 SECRET_KEYS = {"zalo_app_secret", "zalo_oa_secret_key", "zalo_access_token", "zalo_refresh_token",
-               "fb_page_token", "fb_app_secret"}
-PUBLIC_KEYS = {"zalo_app_id", "fb_verify_token", "auto_create_lead"}
-CHANNEL_LABEL = {"zalo": "Zalo", "messenger": "Messenger"}
+               "fb_page_token", "fb_app_secret", "wa_token", "wa_app_secret", "smtp_pass", "imap_pass",
+               "sms_twilio_token", "sms_http_token", "app_chat_key"}
+PUBLIC_KEYS = {"zalo_app_id", "fb_verify_token", "auto_create_lead",
+               "wa_phone_id", "wa_verify_token",
+               "email_address", "email_from_name", "email_signature", "smtp_host", "smtp_port", "smtp_user",
+               "smtp_security", "imap_host", "imap_port", "imap_user", "email_enabled",
+               "sms_provider", "sms_twilio_sid", "sms_from", "sms_http_url", "sms_inbound_key",
+               "livechat_enabled", "livechat_key", "livechat_title", "livechat_color", "livechat_welcome",
+               "livechat_ask_info", "app_chat_enabled"}
+CHANNEL_LABEL = {"zalo": "Zalo", "messenger": "Messenger", "whatsapp": "WhatsApp", "email": "Email",
+                 "sms": "SMS", "web": "Chat website", "app": "Chat ứng dụng"}
 
 
 class ChannelError(Exception):
@@ -62,6 +80,13 @@ def public_view(cfg: dict) -> dict:
     out["zalo_token_expires"] = cfg.get("zalo_token_expires") or ""
     out["zalo_ready"] = bool(cfg.get("zalo_access_token") and cfg.get("zalo_oa_secret_key") and cfg.get("zalo_app_id"))
     out["messenger_ready"] = bool(cfg.get("fb_page_token") and cfg.get("fb_app_secret") and cfg.get("fb_verify_token"))
+    out["whatsapp_ready"] = bool(cfg.get("wa_phone_id") and cfg.get("wa_token") and cfg.get("wa_verify_token")
+                                 and (cfg.get("wa_app_secret") or cfg.get("fb_app_secret")))
+    out["email_ready"] = bool(cfg.get("email_enabled") == "1" and cfg.get("smtp_host") and cfg.get("email_address"))
+    out["sms_ready"] = bool((cfg.get("sms_provider") == "twilio" and cfg.get("sms_twilio_sid") and cfg.get("sms_twilio_token"))
+                            or (cfg.get("sms_provider") == "http" and cfg.get("sms_http_url")))
+    out["web_ready"] = cfg.get("livechat_enabled") == "1" and bool(cfg.get("livechat_key"))
+    out["app_ready"] = cfg.get("app_chat_enabled") == "1" and bool(cfg.get("app_chat_key"))
     return out
 
 
@@ -200,9 +225,312 @@ def messenger_test(db: Session) -> str:
     return _fb_check(r).get("name") or "OK"
 
 
-SENDERS = {"zalo": zalo_send, "messenger": messenger_send}
+# ---------------------------------------------------------------- WhatsApp Business (Cloud API)
+def _wa(db: Session) -> tuple[str, str]:
+    cfg = get_settings(db)
+    if not (cfg.get("wa_phone_id") and cfg.get("wa_token")):
+        raise ChannelError("Chưa cấu hình WhatsApp (Phone number ID / Access token)")
+    return cfg["wa_phone_id"], cfg["wa_token"]
+
+
+def _wa_check(r: httpx.Response) -> dict:
+    data = r.json() if r.content else {}
+    if r.status_code >= 400 or "error" in data:
+        e = data.get("error") or {}
+        msg = e.get("message") or r.status_code
+        if e.get("code") == 131047:
+            msg = "Đã quá 24 giờ kể từ tin nhắn cuối của khách, WhatsApp chỉ cho gửi tin mẫu (template)"
+        raise ChannelError(f"WhatsApp: {msg}")
+    return data
+
+
+def whatsapp_send(db: Session, wa_id: str, text: str) -> str | None:
+    pid, tok = _wa(db)
+    with _http() as c:
+        r = c.post(f"{FB_GRAPH}/{pid}/messages", headers={"Authorization": f"Bearer {tok}"},
+                   json={"messaging_product": "whatsapp", "recipient_type": "individual", "to": wa_id,
+                         "type": "text", "text": {"preview_url": False, "body": text}})
+    return (_wa_check(r).get("messages") or [{}])[0].get("id")
+
+
+def whatsapp_test(db: Session) -> str:
+    pid, tok = _wa(db)
+    with _http() as c:
+        r = c.get(f"{FB_GRAPH}/{pid}", headers={"Authorization": f"Bearer {tok}"},
+                  params={"fields": "display_phone_number,verified_name"})
+    d = _wa_check(r)
+    return f"{d.get('verified_name') or ''} {d.get('display_phone_number') or ''}".strip() or "OK"
+
+
+def handle_whatsapp(db: Session, body: dict):
+    for entry in body.get("entry", []) or []:
+        for ch in entry.get("changes", []) or []:
+            v = ch.get("value") or {}
+            names = {x.get("wa_id"): (x.get("profile") or {}).get("name") for x in v.get("contacts", []) or []}
+            for m in v.get("messages", []) or []:
+                typ = m.get("type")
+                text = (m.get("text") or {}).get("body") if typ == "text" else None
+                atts = []
+                if typ in ("image", "video", "audio", "document", "sticker"):
+                    media = m.get(typ) or {}
+                    text = media.get("caption")
+                    atts.append({"type": "file" if typ == "document" else typ, "url": None,
+                                 "name": media.get("filename")})
+                elif typ == "location":
+                    loc = m.get("location") or {}
+                    text = f"[Vị trí] https://maps.google.com/?q={loc.get('latitude')},{loc.get('longitude')}"
+                elif typ in ("button", "interactive"):
+                    text = (m.get("button") or {}).get("text") or json.dumps(m.get("interactive"), ensure_ascii=False)
+                frm = m.get("from")
+                ts = int(m.get("timestamp") or 0) * 1000 or None
+                ingest(db, "whatsapp", frm, text, atts, m.get("id"), ts, name=names.get(frm), contact=phone_local(frm))
+
+
+# ---------------------------------------------------------------- Email (SMTP + IMAP)
+def _email_cfg(db: Session) -> dict:
+    cfg = get_settings(db)
+    if not (cfg.get("smtp_host") and cfg.get("email_address")):
+        raise ChannelError("Chưa cấu hình máy chủ gửi email (SMTP)")
+    return cfg
+
+
+def smtp_send(db: Session, to: str, subject: str, text: str, in_reply_to: str | None = None) -> str:
+    cfg = _email_cfg(db)
+    msg = EmailMessage()
+    msg["From"] = email.utils.formataddr((cfg.get("email_from_name") or "", cfg["email_address"]))
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    mid = email.utils.make_msgid(domain=cfg["email_address"].split("@")[-1])
+    msg["Message-ID"] = mid
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = in_reply_to
+    body = text + (("\n\n--\n" + cfg["email_signature"]) if cfg.get("email_signature") else "")
+    msg.set_content(body)
+    port = int(cfg.get("smtp_port") or 587)
+    sec = cfg.get("smtp_security") or ("ssl" if port == 465 else "starttls")
+    try:
+        server = smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=20) if sec == "ssl" else smtplib.SMTP(cfg["smtp_host"], port, timeout=20)
+        with server:
+            if sec == "starttls":
+                server.starttls()
+            if cfg.get("smtp_user"):
+                server.login(cfg["smtp_user"], cfg.get("smtp_pass") or "")
+            server.send_message(msg)
+    except (smtplib.SMTPException, OSError) as e:
+        raise ChannelError(f"Email: gửi thất bại — {e}")
+    return mid
+
+
+def email_send(db: Session, conv: Conversation, text: str) -> str:
+    last_in = db.scalar(select(Message.external_id).where(Message.conversation_id == conv.id, Message.direction == "in",
+                                                          Message.external_id.is_not(None)).order_by(Message.id.desc()))
+    subj = conv.subject or "Phản hồi từ chúng tôi"
+    if not subj.lower().startswith("re:"):
+        subj = "Re: " + subj
+    return smtp_send(db, conv.external_user_id, subj, text, last_in)
+
+
+def _imap(db: Session):
+    cfg = get_settings(db)
+    if not cfg.get("imap_host"):
+        raise ChannelError("Chưa cấu hình máy chủ nhận email (IMAP)")
+    port = int(cfg.get("imap_port") or 993)
+    m = imaplib.IMAP4_SSL(cfg["imap_host"], port, timeout=20) if port == 993 else imaplib.IMAP4(cfg["imap_host"], port, timeout=20)
+    m.login(cfg.get("imap_user") or cfg.get("email_address"), cfg.get("imap_pass") or "")
+    return m
+
+
+def _dec(v) -> str:
+    try:
+        return str(make_header(decode_header(v or "")))
+    except Exception:
+        return v or ""
+
+
+def _body(msg) -> tuple[str, list]:
+    text, html, atts = None, None, []
+    for part in msg.walk() if msg.is_multipart() else [msg]:
+        if part.is_multipart():
+            continue
+        disp = (part.get("Content-Disposition") or "").lower()
+        if "attachment" in disp or part.get_filename():
+            atts.append({"type": "file", "url": None, "name": _dec(part.get_filename())})
+            continue
+        payload = part.get_payload(decode=True) or b""
+        content = payload.decode(part.get_content_charset() or "utf-8", "replace")
+        if part.get_content_type() == "text/plain" and text is None:
+            text = content
+        elif part.get_content_type() == "text/html" and html is None:
+            html = content
+    if text is None and html:
+        text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html, flags=re.S | re.I)
+        text = re.sub(r"<br\s*/?>|</p>|</div>", "\n", text, flags=re.I)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = re.sub(r"&nbsp;", " ", text)
+    return strip_quoted(text or ""), atts
+
+
+def strip_quoted(text: str) -> str:
+    """Drop the quoted previous message from a reply."""
+    out = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if re.match(r"^\s*(On .+wrote:|Vào .+đã viết:|-----\s*Original Message|From: .+@)", line):
+            break
+        if line.startswith(">"):
+            continue
+        out.append(line)
+    return "\n".join(out).strip()[:20000]
+
+
+def email_fetch(db: Session, limit: int = 50) -> int:
+    """Pull unseen messages from the inbox (marks them as read)."""
+    cfg = get_settings(db)
+    if cfg.get("email_enabled") != "1" or not cfg.get("imap_host"):
+        return 0
+    own = (cfg.get("email_address") or "").lower()
+    n = 0
+    m = _imap(db)
+    try:
+        m.select("INBOX")
+        _, data = m.search(None, "UNSEEN")
+        for num in (data[0].split() if data and data[0] else [])[:limit]:
+            _, parts = m.fetch(num, "(RFC822)")
+            raw = next((p[1] for p in parts if isinstance(p, tuple)), None)
+            if not raw:
+                continue
+            msg = email.message_from_bytes(raw)
+            name, addr = email.utils.parseaddr(_dec(msg.get("From")))
+            addr = addr.lower()
+            if not addr or addr == own:
+                continue
+            text, atts = _body(msg)
+            when = None
+            try:
+                when = int(email.utils.parsedate_to_datetime(msg.get("Date")).timestamp() * 1000)
+            except Exception:
+                pass
+            if ingest(db, "email", addr, text, atts, (msg.get("Message-ID") or "").strip() or None, when,
+                      name=name or addr, contact=addr, subject=_dec(msg.get("Subject"))[:300]):
+                n += 1
+    finally:
+        try:
+            m.logout()
+        except Exception:
+            pass
+    return n
+
+
+def email_test(db: Session) -> str:
+    cfg = _email_cfg(db)
+    port = int(cfg.get("smtp_port") or 587)
+    sec = cfg.get("smtp_security") or ("ssl" if port == 465 else "starttls")
+    try:
+        server = smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=15) if sec == "ssl" else smtplib.SMTP(cfg["smtp_host"], port, timeout=15)
+        with server:
+            if sec == "starttls":
+                server.starttls()
+            if cfg.get("smtp_user"):
+                server.login(cfg["smtp_user"], cfg.get("smtp_pass") or "")
+    except (smtplib.SMTPException, OSError) as e:
+        raise ChannelError(f"SMTP: {e}")
+    res = "SMTP OK"
+    if cfg.get("imap_host"):
+        try:
+            _imap(db).logout()
+            res += ", IMAP OK"
+        except (imaplib.IMAP4.error, OSError, ChannelError) as e:
+            raise ChannelError(f"SMTP OK nhưng IMAP lỗi: {e}")
+    return f"{cfg['email_address']} ({res})"
+
+
+# ---------------------------------------------------------------- SMS (Twilio or any HTTP gateway)
+def phone_local(p: str | None) -> str | None:
+    """84912345678 / +84 912 345 678 -> 0912345678 (Vietnam); other numbers keep their digits."""
+    if not p:
+        return None
+    d = re.sub(r"\D", "", p)
+    if d.startswith("84") and len(d) in (11, 12):
+        return "0" + d[2:]
+    return d or None
+
+
+def phone_e164(p: str) -> str:
+    d = re.sub(r"\D", "", p)
+    if d.startswith("0"):
+        d = "84" + d[1:]
+    return "+" + d
+
+
+def sms_send(db: Session, phone: str, text: str) -> str | None:
+    cfg = get_settings(db)
+    prov = cfg.get("sms_provider")
+    with _http() as c:
+        if prov == "twilio":
+            sid, tok = cfg.get("sms_twilio_sid"), cfg.get("sms_twilio_token")
+            if not (sid and tok and cfg.get("sms_from")):
+                raise ChannelError("Chưa cấu hình Twilio (Account SID / Auth token / Số gửi)")
+            r = c.post(f"{TWILIO_API}/Accounts/{sid}/Messages.json", auth=(sid, tok),
+                       data={"To": phone_e164(phone), "From": cfg["sms_from"], "Body": text})
+            d = r.json() if r.content else {}
+            if r.status_code >= 400:
+                raise ChannelError(f"SMS Twilio: {d.get('message') or r.status_code}")
+            return d.get("sid")
+        if prov == "http":
+            if not cfg.get("sms_http_url"):
+                raise ChannelError("Chưa cấu hình địa chỉ API của nhà cung cấp SMS")
+            h = {"Authorization": f"Bearer {cfg['sms_http_token']}"} if cfg.get("sms_http_token") else {}
+            r = c.post(cfg["sms_http_url"], headers=h, json={"to": phone, "text": text, "from": cfg.get("sms_from")})
+            if r.status_code >= 400:
+                raise ChannelError(f"SMS: nhà cung cấp trả lỗi HTTP {r.status_code}: {r.text[:200]}")
+            try:
+                return str((r.json() or {}).get("id") or "") or None
+            except ValueError:
+                return None
+    raise ChannelError("Chưa chọn nhà cung cấp SMS")
+
+
+def sms_test(db: Session) -> str:
+    cfg = get_settings(db)
+    if cfg.get("sms_provider") == "twilio":
+        sid, tok = cfg.get("sms_twilio_sid"), cfg.get("sms_twilio_token")
+        if not (sid and tok):
+            raise ChannelError("Thiếu Account SID / Auth token")
+        with _http() as c:
+            r = c.get(f"{TWILIO_API}/Accounts/{sid}.json", auth=(sid, tok))
+        if r.status_code >= 400:
+            raise ChannelError(f"Twilio: {(r.json() if r.content else {}).get('message') or r.status_code}")
+        return (r.json() or {}).get("friendly_name") or "Twilio OK"
+    if cfg.get("sms_provider") == "http":
+        if not cfg.get("sms_http_url"):
+            raise ChannelError("Thiếu địa chỉ API gửi SMS")
+        return "Đã lưu cấu hình (gửi thử một tin để kiểm tra)"
+    raise ChannelError("Chưa chọn nhà cung cấp SMS")
+
+
+def verify_twilio(url: str, params: dict, signature: str, token: str) -> bool:
+    s = url + "".join(k + str(params[k]) for k in sorted(params))
+    expected = base64.b64encode(hmac.new(token.encode(), s.encode(), hashlib.sha1).digest()).decode()
+    return hmac.compare_digest(expected, signature or "")
+
+
+# ---------------------------------------------------------------- web / app chat (messages are pulled by the client)
+def noop_send(db: Session, ext_id: str, text: str) -> None:
+    return None
+
+
+def send(db: Session, conv: Conversation, text: str) -> str | None:
+    if conv.channel == "email":
+        return email_send(db, conv, text)
+    return SENDERS[conv.channel](db, conv.external_user_id, text)
+
+
+SENDERS = {"zalo": zalo_send, "messenger": messenger_send, "whatsapp": whatsapp_send, "sms": sms_send,
+           "web": noop_send, "app": noop_send}
 PROFILES = {"zalo": zalo_profile, "messenger": messenger_profile}
-TESTERS = {"zalo": zalo_test, "messenger": messenger_test}
+TESTERS = {"zalo": zalo_test, "messenger": messenger_test, "whatsapp": whatsapp_test, "email": email_test,
+           "sms": sms_test}
 
 
 # ---------------------------------------------------------------- ingest
@@ -225,40 +553,82 @@ def preview(text: str | None, attachments: list) -> str:
     return ""
 
 
+def link_customer(db: Session, conv: Conversation, contact: str | None):
+    """Attach the conversation to an existing customer / lead with the same phone or email."""
+    if not contact or conv.customer_id:
+        return
+    col_c = Customer.email if "@" in contact else Customer.phone
+    col_l = Lead.email if "@" in contact else Lead.phone
+    cu = db.scalar(select(Customer).where(func.lower(col_c) == contact.lower()))
+    if cu:
+        conv.customer_id = cu.id
+        conv.vip = conv.vip or bool(cu.vip)
+    if not conv.lead_id:
+        ld = db.scalar(select(Lead).where(func.lower(col_l) == contact.lower()).order_by(Lead.id.desc()))
+        if ld:
+            conv.lead_id = ld.id
+
+
 def ingest(db: Session, channel: str, user_ext_id: str, text: str | None, attachments: list,
-           ext_msg_id: str | None, ts_ms: int | None, direction: str = "in") -> Message | None:
+           ext_msg_id: str | None, ts_ms: int | None, direction: str = "in", *, name: str | None = None,
+           contact: str | None = None, subject: str | None = None, avatar: str | None = None) -> Message | None:
+    from . import routing  # lazy: routing is independent of channel clients
+
     if ext_msg_id and db.scalar(select(Message.id).where(Message.external_id == ext_msg_id)):
         return None  # duplicate delivery / echo of our own message
     conv = db.scalar(select(Conversation).where(Conversation.channel == channel,
                                                 Conversation.external_user_id == user_ext_id))
     when = datetime.utcfromtimestamp(ts_ms / 1000) if ts_ms else datetime.utcnow()
-    if conv is None:
+    is_new = conv is None
+    if is_new:
         profile = {}
-        try:
-            profile = PROFILES[channel](db, user_ext_id)
-        except Exception as e:  # profile is best-effort
-            log.warning("profile lookup failed: %s", e)
-        conv = Conversation(channel=channel, external_user_id=user_ext_id,
-                            name=profile.get("name") or f"Khách {CHANNEL_LABEL[channel]} …{user_ext_id[-4:]}",
-                            avatar=profile.get("avatar"), owner_id=pick_owner(db))
+        if channel in PROFILES:
+            try:
+                profile = PROFILES[channel](db, user_ext_id)
+            except Exception as e:  # profile is best-effort
+                log.warning("profile lookup failed: %s", e)
+        conv = Conversation(channel=channel, external_user_id=user_ext_id, status="open", priority=1,
+                            name=(profile.get("name") or name or f"Khách {CHANNEL_LABEL[channel].lower()} #{user_ext_id[-4:]}")[:200],
+                            avatar=profile.get("avatar") or avatar, subject=subject, contact=contact)
         db.add(conv)
         db.flush()
-        if direction == "in" and get_settings(db).get("auto_create_lead", "1") == "1":
-            lead = Lead(name=conv.name, source=CHANNEL_LABEL[channel], need=text, owner_id=conv.owner_id)
-            db.add(lead)
-            db.flush()
-            conv.lead_id = lead.id
-            db.add(Activity(kind="system", related_type="lead", related_id=lead.id,
-                            content=f"Lead tự động tạo từ tin nhắn {CHANNEL_LABEL[channel]}"))
+    else:
+        if contact and not conv.contact:
+            conv.contact = contact
+        if subject and not conv.subject:
+            conv.subject = subject
+    link_customer(db, conv, contact)
     msg = Message(conversation_id=conv.id, direction=direction, text=text,
                   attachments=json.dumps(attachments, ensure_ascii=False) if attachments else None,
                   external_id=ext_msg_id, created_at=when)
     db.add(msg)
     conv.last_text = preview(text, attachments)
     conv.last_message_at = when
+    auto_reply = None
     if direction == "in":
         conv.unread = (conv.unread or 0) + 1
+        db.flush()
+        auto_reply = routing.on_inbound(db, conv, text, when, is_new)
+        if is_new and not conv.lead_id and not conv.customer_id and get_settings(db).get("auto_create_lead", "1") == "1":
+            lead = Lead(name=conv.name, source=CHANNEL_LABEL[channel], need=text, owner_id=conv.owner_id,
+                        phone=contact if contact and "@" not in contact else None,
+                        email=contact if contact and "@" in contact else None)
+            db.add(lead)
+            db.flush()
+            conv.lead_id = lead.id
+            db.add(Activity(kind="system", related_type="lead", related_id=lead.id,
+                            content=f"Tự động tạo từ tương tác {CHANNEL_LABEL[channel]}"))
+    else:  # sent outside the CRM (e.g. from the Page inbox): the customer got an answer
+        conv.waiting_since = conv.sla_due_at = None
     db.commit()
+    if auto_reply:
+        out = Message(conversation_id=conv.id, direction="out", text=auto_reply)
+        try:
+            out.external_id = send(db, conv, auto_reply)
+        except Exception as e:
+            out.status, out.error = "failed", str(e)[:500]
+        db.add(out)
+        db.commit()
     return msg
 
 
