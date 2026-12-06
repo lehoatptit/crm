@@ -106,6 +106,8 @@ function renderPresence() {
   const box = $("#presence");
   if (!box || !S.me) return;
   const p = S.me.presence === "away" ? "busy" : S.me.presence || "offline";
+  const dot = $("#meDot");
+  if (dot) { dot.className = "pdot " + p; dot.title = presLabel(p, S.me.presence_reason); }
   const reasons = S.busyReasons || ["Nghỉ trưa", "Nghỉ giải lao", "Đang họp", "Đào tạo", "Đang gọi điện cho khách", "Xử lý công việc khác"];
   box.innerHTML = `<button class="pres-btn" id="presBtn" title="Trạng thái làm việc"><span class="pdot ${p}"></span><span class="pres-txt">${esc(presLabel(p, S.me.presence_reason))}</span>${icon("right", "sm rot")}</button>
     <div class="pres-menu hidden" id="presMenu">

@@ -1,4 +1,4 @@
-/* SaleFlow CRM – frontend (vanilla JS, no build step) */
+/* OMINI-CRM – frontend (vanilla JS, no build step) */
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -203,7 +203,7 @@ async function pollUnread() {
     set("#navUnread", c.count); set("#navPosts", fb.badge); set("#navInternal", ic.count); set("#navQueue", isManager() ? c.queue : 0);
     if (c.presence && S.me && c.presence !== S.me.presence) { S.me.presence = c.presence; renderPresence(); }
     $("#bellDot").classList.toggle("hidden", !c.count && !fb.badge && !ic.count);
-    document.title = (c.count + ic.count ? `(${c.count + ic.count}) ` : "") + "SaleFlow CRM";
+    document.title = (c.count + ic.count ? `(${c.count + ic.count}) ` : "") + "OMINI-CRM";
     notifyAlerts(c.alerts || []);
   } catch {}
 }

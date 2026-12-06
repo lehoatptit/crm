@@ -1,4 +1,4 @@
-# Hướng dẫn cài SaleFlow CRM lên VPS Linux
+# Hướng dẫn cài OMINI-CRM lên VPS Linux
 
 ## 0. Chuẩn bị
 - VPS chạy **Ubuntu 22.04 / 24.04** hoặc **Debian 12**, tối thiểu 1 CPU, 1 GB RAM, 10 GB ổ đĩa.

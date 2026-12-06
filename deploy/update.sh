@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cập nhật SaleFlow CRM lên phiên bản mới nhất từ GitHub, giữ nguyên dữ liệu, .env và HTTPS.
+# Cập nhật OMINI-CRM lên phiên bản mới nhất từ GitHub, giữ nguyên dữ liệu, .env và HTTPS.
 # Dùng (trong thư mục mã nguồn đã git clone):  sudo bash deploy/update.sh [ten-mien.vn]
 set -euo pipefail
 cd "$(dirname "$0")/.."

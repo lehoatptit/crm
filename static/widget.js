@@ -1,4 +1,4 @@
-/* SaleFlow CRM — khung chat trực tuyến cho website.
+/* OMINI-CRM — khung chat trực tuyến cho website.
    Nhúng: <script src="https://crm.cua-ban.vn/widget.js" data-key="MÃ_NHÚNG" async></script> */
 (function () {
   "use strict";
@@ -52,7 +52,7 @@
     '<div class="body" id="body"></div>' +
     '<form class="f hidden" id="info"><p>Vui lòng để lại thông tin để chúng tôi hỗ trợ anh/chị tốt hơn:</p><input name="name" placeholder="Họ và tên" maxlength="100"><input name="phone" placeholder="Số điện thoại" maxlength="20" inputmode="tel"><button id="go">Bắt đầu trò chuyện</button><button type="button" class="skip" id="skip">Bỏ qua</button></form>' +
     '<form class="ft" id="ft"><button type="button" class="clip" id="clip" aria-label="Gửi ảnh / tệp" title="Gửi ảnh / tệp"><svg viewBox="0 0 24 24"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button><input type="file" id="fin" hidden><textarea id="ta" placeholder="Nhập tin nhắn..." maxlength="4000"></textarea><button class="send" id="sendb" aria-label="Gửi"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></button></form>' +
-    '<div class="pw">Hỗ trợ bởi SaleFlow CRM</div></div>' +
+    '<div class="pw">Hỗ trợ bởi OMINI-CRM</div></div>' +
     '<button class="btn" id="btn" aria-label="Mở khung chat"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="badge hidden" id="badge"></span></button>';
   function $(id) { return root.getElementById ? root.getElementById(id) : root.querySelector("#" + id); }
 

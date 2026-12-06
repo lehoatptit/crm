@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""saleflow-logs — tra cứu nhật ký SaleFlow CRM ngay trên máy chủ.
+"""saleflow-logs — tra cứu nhật ký OMINI-CRM ngay trên máy chủ.
 
 Thư mục log (/var/log/saleflow-crm):
   chat/conversations.log        phiên hội thoại, phiếu hỗ trợ, khảo sát          (mặc định)
@@ -184,7 +184,7 @@ def summary(rows):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Tra cứu log SaleFlow CRM", formatter_class=argparse.RawDescriptionHelpFormatter,
+    p = argparse.ArgumentParser(description="Tra cứu log OMINI-CRM", formatter_class=argparse.RawDescriptionHelpFormatter,
                                 epilog=__doc__.split("Ví dụ:", 1)[1] if "Ví dụ:" in __doc__ else "")
     p.add_argument("-s", "--session", help="mã phiên, vd C12-S3 (hiện trong CRM)")
     p.add_argument("-c", "--conv", type=int, help="số hội thoại")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sao lưu CSDL SaleFlow CRM (giữ 14 bản gần nhất) và thư mục ảnh / tệp đính kèm.
+# Sao lưu CSDL OMINI-CRM (giữ 14 bản gần nhất) và thư mục ảnh / tệp đính kèm.
 set -euo pipefail
 APP_DIR=${APP_DIR:-/opt/saleflow-crm}
 OUT=${BACKUP_DIR:-/var/backups/saleflow-crm}

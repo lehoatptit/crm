@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cài SaleFlow CRM trên Ubuntu/Debian (không dùng Docker): Python venv + systemd + Nginx.
+# Cài OMINI-CRM trên Ubuntu/Debian (không dùng Docker): Python venv + systemd + Nginx.
 # Dùng: sudo bash deploy/install.sh [ten-mien.vn]
 set -euo pipefail
 DOMAIN="${1:-_}"

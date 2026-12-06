@@ -1,6 +1,10 @@
-# SaleFlow CRM
+# OMINI-CRM
 
 Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ lý AI.
+
+<p><img src="static/brand/logo-full.svg" alt="OMINI-CRM" width="320"></p>
+
+Bộ nhận diện nằm trong `static/brand/`: `logo.svg` (biểu tượng), `logo-full.svg` (biểu tượng + chữ), `favicon.svg`. Tên dịch vụ / thư mục trên máy chủ (`saleflow-crm`, `/opt/saleflow-crm`, lệnh `saleflow-logs`) giữ nguyên để không ảnh hưởng bản đã cài.
 
 ## Tính năng
 - **Khách tiềm năng**: thu từ mọi kênh (tay, nhập CSV, API từ website, tự tạo khi có người mới liên hệ), trạng thái, **AI chấm điểm 0–100 và gợi ý bước tiếp theo**, chuyển thành khách hàng + cơ hội chỉ bằng 1 click.

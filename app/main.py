@@ -28,7 +28,7 @@ from .schemas import (ActivityIn, AskIn, CustomerIn, DealIn, EmailIn, LeadIn,
                       UserIn)
 
 log = logging.getLogger("crm")
-app = FastAPI(title="SaleFlow CRM", version="1.0.0")
+app = FastAPI(title="OMINI-CRM", version="1.0.0")
 api = APIRouter(prefix="/api")
 
 MODELS = {"customer": Customer, "lead": Lead, "deal": Deal, "task": Task}
@@ -785,7 +785,7 @@ def survey_info(token: str, db: Session = Depends(get_db)):
     agent = db.get(User, sv.agent_id) if sv.agent_id else None
     cfg = channels.get_settings(db)
     return {"agent": agent.name if agent else None, "score": sv.score, "comment": sv.comment,
-            "brand": cfg.get("livechat_title") or "SaleFlow CRM", "color": cfg.get("livechat_color") or "#4f46e5"}
+            "brand": cfg.get("livechat_title") or "OMINI-CRM", "color": cfg.get("livechat_color") or "#4f46e5"}
 
 
 @api.post("/conversations/{cid}/claim")
