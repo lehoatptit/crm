@@ -521,6 +521,12 @@ async function viewChannels() {
     <label class="switch"><input type="checkbox" id="autoLead" ${c.auto_create_lead === "1" ? "checked" : ""}>Tự động tạo khách tiềm năng khi có người mới liên hệ lần đầu</label>
     <span class="muted" style="font-size:13px">Tương tác được phân bổ cho nhân viên theo cấu hình ở <a href="#/routing">Điều phối tương tác</a>.</span></div></div>
   <div class="grid ch-grid">
+    ${card("ai", icon("sparkles"), "ch-ai", "Trí tuệ nhân tạo (Claude AI)", "Chấm điểm khách, gợi ý trả lời, soạn email, trợ lý phân tích", c.ai_ready, `
+      ${chk("ai_enabled", "Bật tính năng AI trong CRM", "1")}
+      ${inp("ai_api_key", "Khóa API Claude (API key)", c.ai_source === "env" ? "đang dùng khóa trong file .env trên server" : "sk-ant-...", 1)}
+      ${sel("ai_model", "Mô hình AI", c.ai_models || {})}
+      <small class="muted">Khóa lưu ở đây được ưu tiên hơn <code>ANTHROPIC_API_KEY</code> trong file <code>.env</code>. Áp dụng ngay, không cần khởi động lại.</small>
+      ${help(["Vào <b>platform.claude.com</b> (Claude Console) → đăng nhập / tạo tài khoản.", "Nạp tín dụng trong mục <b>Billing</b>.", "Vào <b>API Keys</b> → <b>Create Key</b>, chép khóa (bắt đầu bằng <code>sk-ant-</code>) dán vào ô trên, bấm <b>Lưu</b>.", "Bấm <b>Kiểm tra kết nối</b> — kiểm tra không tốn phí.", "Gợi ý: Opus 5.5 cho chất lượng tốt nhất; Haiku 5.5 rẻ nhất nếu dùng nhiều."])}`, "ai", c.ai_source === "crm" ? `<button type="button" class="btn" id="aiClear">Xóa khóa</button>` : "")}
     ${card("zalo", "Z", "ch-zalo", "Zalo Official Account", "Nhắn tin tư vấn qua Zalo OA", c.zalo_ready, `
       ${copy(c.zalo_webhook, "Địa chỉ nhận sự kiện (Webhook URL) — dán vào Zalo Developers")}
       <div class="form">${inp("zalo_app_id", "ID ứng dụng (App ID)")}${inp("zalo_app_secret", "Khóa bí mật ứng dụng (App Secret Key)", "", 1)}</div>
@@ -588,10 +594,11 @@ GET ${c.base_url}/api/livechat/messages?channel=app&amp;visitor_id=user123&amp;t
     e.preventDefault();
     const data = {};
     $$("input[name], select[name], textarea[name]", form).forEach((i) => { data[i.name] = i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value; });
-    busy(e.submitter, async () => { await api("PUT", "/channels", data); toast("Đã lưu cấu hình"); viewChannels(); });
+    busy(e.submitter, async () => { await api("PUT", "/channels", data); toast("Đã lưu cấu hình"); if (form.dataset.form === "ai") S.me = await api("GET", "/auth/me"); viewChannels(); });
   }));
   $("#autoLead").onchange = (e) => api("PUT", "/channels", { auto_create_lead: e.target.checked ? "1" : "0" }).then(() => toast("Đã lưu")).catch(fail);
   $$("[data-test]", v).forEach((b) => (b.onclick = () => busy(b, async () => { const r = await api("POST", `/channels/${b.dataset.test}/test`); toast("Kết nối thành công: " + r.name); })));
+  $("#aiClear")?.addEventListener("click", (e) => { if (confirm("Xóa API key Claude đã lưu trong CRM?")) busy(e.currentTarget, async () => { await api("PUT", "/channels", { clear: ["ai_api_key"] }); toast("Đã xóa khóa"); viewChannels(); }); });
   $("#zRefresh").onclick = (e) => busy(e.currentTarget, async () => { await api("POST", "/channels/zalo/refresh"); toast("Đã gia hạn mã Zalo"); viewChannels(); });
   $("#genKey").onclick = () => { const k = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join(""); const i = $('input[name="app_chat_key"]'); i.classList.remove("secret"); i.value = k; toast("Đã tạo khóa — bấm Lưu để áp dụng"); };
 }

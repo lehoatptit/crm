@@ -22,6 +22,7 @@ Phần mềm CRM tiếng Việt, tự triển khai trên server Linux, có trợ
 - **Chat nội bộ**: kênh chung, kênh nhóm, nhắn riêng giữa nhân viên.
 - **Bình luận Facebook**: bài đăng của Page tự hiện trong CRM; bình luận mới tự giao cho nhân viên đang sẵn sàng, hoặc quản lý/trưởng nhóm phân bổ theo bài / từng bình luận / chia đều; trả lời công khai, nhắn riêng qua Messenger, ẩn, tạo khách tiềm năng.
 - **Trợ lý AI** (Claude): tóm tắt khách hàng/cơ hội, soạn email, hỏi đáp về số liệu kinh doanh.
+- **Giao diện sáng / tối / theo hệ thống** (Cài đặt → Giao diện, hoặc nút mặt trăng trên thanh trên cùng), nền hiệu ứng hiện đại.
 - **Phân quyền**: Quản trị / Quản lý / Trưởng nhóm (xem tất cả, điều phối) / Nhân viên (xem dữ liệu mình phụ trách và hàng đợi chung).
 - CSDL SQLite (mặc định) hoặc PostgreSQL; sao lưu tự động hằng ngày.
 
@@ -52,7 +53,7 @@ sudo nano /opt/saleflow-crm/.env && sudo systemctl restart saleflow-crm
 Cập nhật phiên bản mới: `cd crm && sudo bash deploy/update.sh` (tự `git pull`, sao lưu, cài lại; dữ liệu, `.env` và HTTPS được giữ nguyên).
 
 ## Bật AI
-Đặt `ANTHROPIC_API_KEY` trong `.env` (lấy key tại console.anthropic.com), rồi khởi động lại. Mặc định dùng model `claude-opus-5-5`; có thể đổi qua `AI_MODEL`.
+Quản trị viên vào **Kênh kết nối → Trí tuệ nhân tạo (Claude AI)**, dán API key (tạo tại platform.claude.com), chọn mô hình (Opus 5.5 / Sonnet 5.5 / Haiku 5.5), bấm **Lưu** và **Kiểm tra kết nối** — áp dụng ngay, không cần khởi động lại. Vẫn hỗ trợ đặt `ANTHROPIC_API_KEY` / `AI_MODEL` trong `.env` (khóa nhập trên giao diện được ưu tiên).
 
 ## Kết nối các kênh
 Yêu cầu: CRM chạy trên **HTTPS** với tên miền public (Zalo/Meta chỉ gọi webhook HTTPS). Đặt `PUBLIC_URL=https://crm.congty.vn` trong `.env`.

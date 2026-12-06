@@ -1,21 +1,71 @@
 """AI helpers powered by the Claude API. Disabled gracefully when no key is set."""
 import json
 import os
+import time
 
-MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
+DEFAULT_MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
+MODELS = {
+    "claude-opus-5-5": "Claude Opus 5.5 — thông minh nhất (khuyên dùng)",
+    "claude-sonnet-5-5": "Claude Sonnet 5.5 — cân bằng tốc độ & chi phí",
+    "claude-haiku-5-5": "Claude Haiku 5.5 — nhanh, rẻ nhất",
+}
+# Models that support server-side refusal fallbacks.
+_FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 
+# Settings are stored in the database (Kênh kết nối → AI) and fall back to .env.
+# Cached briefly so every worker process picks up changes within a few seconds.
+_cache = {"at": 0.0, "key": None, "model": None, "on": None}
 _client = None
+_client_key = None
+
+
+def _conf() -> dict:
+    now = time.monotonic()
+    if now - _cache["at"] > 10:
+        key = model = on = None
+        try:
+            from .db import SessionLocal, Setting
+            with SessionLocal() as db:
+                rows = {r.key: r.value for r in db.query(Setting).filter(Setting.key.in_(["ai_api_key", "ai_model", "ai_enabled"]))}
+            key, model, on = rows.get("ai_api_key"), rows.get("ai_model"), rows.get("ai_enabled")
+        except Exception:
+            pass
+        _cache.update(at=now, key=key, model=model, on=on)
+    return _cache
+
+
+def reload():
+    _cache["at"] = 0.0
+
+
+def api_key() -> str | None:
+    return _conf()["key"] or os.getenv("ANTHROPIC_API_KEY")
+
+
+def model() -> str:
+    return _conf()["model"] or DEFAULT_MODEL
+
+
+def source() -> str:
+    """Where the credential comes from: 'crm', 'env' or ''."""
+    if _conf()["key"]:
+        return "crm"
+    return "env" if (os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN")) else ""
 
 
 def enabled() -> bool:
-    return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
+    if _conf()["on"] == "0":
+        return False
+    return bool(api_key() or os.getenv("ANTHROPIC_AUTH_TOKEN"))
 
 
 def _get_client():
-    global _client
-    if _client is None:
+    global _client, _client_key
+    key = api_key()
+    if _client is None or key != _client_key:
         import anthropic
-        _client = anthropic.Anthropic()
+        _client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+        _client_key = key
     return _client
 
 
@@ -23,22 +73,43 @@ class AIError(Exception):
     pass
 
 
+def test() -> str:
+    """Check the key and model without spending tokens (Models API)."""
+    if not (api_key() or os.getenv("ANTHROPIC_AUTH_TOKEN")):
+        raise AIError("Chưa nhập API key")
+    import anthropic
+    try:
+        m = _get_client().models.retrieve(model())
+    except anthropic.AuthenticationError:
+        raise AIError("API key không hợp lệ")
+    except anthropic.PermissionDeniedError:
+        raise AIError("API key không có quyền dùng model này")
+    except anthropic.NotFoundError:
+        raise AIError(f"Không tìm thấy model {model()}")
+    except anthropic.APIStatusError as e:
+        raise AIError(f"Lỗi AI ({e.status_code})")
+    except anthropic.APIConnectionError:
+        raise AIError("Không kết nối được tới api.anthropic.com")
+    return getattr(m, "display_name", None) or m.id
+
+
 def _ask(system: str, prompt: str, max_tokens: int = 4000, schema: dict | None = None) -> str:
     if not enabled():
-        raise AIError("Chưa cấu hình ANTHROPIC_API_KEY trên server")
+        raise AIError("AI chưa được bật — Quản trị viên vào Kênh kết nối → Trí tuệ nhân tạo để nhập API key")
     import anthropic
     output_config = {"effort": "low"}
     if schema:
         output_config["format"] = {"type": "json_schema", "schema": schema}
+    mdl = model()
+    extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"} if mdl in _FALLBACK_MODELS else {}
     try:
         resp = _get_client().beta.messages.create(
-            model=MODEL,
+            model=mdl,
             max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": prompt}],
             output_config=output_config,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
+            **extra,
         )
     except anthropic.AuthenticationError:
         raise AIError("API key không hợp lệ")

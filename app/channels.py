@@ -38,14 +38,14 @@ TWILIO_API = os.getenv("TWILIO_API_URL", "https://api.twilio.com/2010-04-01")
 
 SECRET_KEYS = {"zalo_app_secret", "zalo_oa_secret_key", "zalo_access_token", "zalo_refresh_token",
                "fb_page_token", "fb_app_secret", "wa_token", "wa_app_secret", "smtp_pass", "imap_pass",
-               "sms_twilio_token", "sms_http_token", "app_chat_key"}
+               "sms_twilio_token", "sms_http_token", "app_chat_key", "ai_api_key"}
 PUBLIC_KEYS = {"zalo_app_id", "fb_verify_token", "auto_create_lead",
                "wa_phone_id", "wa_verify_token",
                "email_address", "email_from_name", "email_signature", "smtp_host", "smtp_port", "smtp_user",
                "smtp_security", "imap_host", "imap_port", "imap_user", "email_enabled",
                "sms_provider", "sms_twilio_sid", "sms_from", "sms_http_url", "sms_inbound_key",
                "livechat_enabled", "livechat_key", "livechat_title", "livechat_color", "livechat_welcome",
-               "livechat_ask_info", "app_chat_enabled"}
+               "livechat_ask_info", "app_chat_enabled", "ai_model", "ai_enabled"}
 CHANNEL_LABEL = {"zalo": "Zalo", "messenger": "Messenger", "whatsapp": "WhatsApp", "email": "Email",
                  "sms": "SMS", "web": "Chat website", "app": "Chat ứng dụng"}
 
@@ -87,6 +87,13 @@ def public_view(cfg: dict) -> dict:
                             or (cfg.get("sms_provider") == "http" and cfg.get("sms_http_url")))
     out["web_ready"] = cfg.get("livechat_enabled") == "1" and bool(cfg.get("livechat_key"))
     out["app_ready"] = cfg.get("app_chat_enabled") == "1" and bool(cfg.get("app_chat_key"))
+    from . import ai
+    ai.reload()
+    out["ai_ready"] = ai.enabled()
+    out["ai_source"] = ai.source()
+    out["ai_model"] = cfg.get("ai_model") or ai.DEFAULT_MODEL
+    out["ai_enabled"] = cfg.get("ai_enabled") or "1"
+    out["ai_models"] = ai.MODELS
     return out
 
 
@@ -529,7 +536,13 @@ def send(db: Session, conv: Conversation, text: str) -> str | None:
 SENDERS = {"zalo": zalo_send, "messenger": messenger_send, "whatsapp": whatsapp_send, "sms": sms_send,
            "web": noop_send, "app": noop_send}
 PROFILES = {"zalo": zalo_profile, "messenger": messenger_profile}
-TESTERS = {"zalo": zalo_test, "messenger": messenger_test, "whatsapp": whatsapp_test, "email": email_test,
+def ai_test(db: Session) -> str:
+    from . import ai
+    ai.reload()
+    return ai.test()
+
+
+TESTERS = {"ai": ai_test, "zalo": zalo_test, "messenger": messenger_test, "whatsapp": whatsapp_test, "email": email_test,
            "sms": sms_test}
 
 

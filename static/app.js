@@ -21,6 +21,9 @@ function ago(v) {
 /* ------------------------------------------------------------ icons */
 const IC = {
   logo: '<path d="M4 17l5-5 4 4 7-8" stroke-width="2.6"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   grid: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   inbox: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
@@ -180,6 +183,21 @@ const ROUTES = {
 };
 const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; };
 window.addEventListener("hashchange", route);
+/* ------------------------------------------------------------ theme (sáng / tối) */
+const THEME_KEY = "sf_theme";
+const themePref = () => { try { return localStorage.getItem(THEME_KEY) || "light"; } catch { return "light"; } };
+const darkMQ = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(pref = themePref()) {
+  const dark = pref === "dark" || (pref === "auto" && darkMQ.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const b = $("#themeBtn");
+  if (b) { b.innerHTML = icon(dark ? "sun" : "moon"); b.title = dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"; }
+}
+function setTheme(pref) { try { localStorage.setItem(THEME_KEY, pref); } catch {} applyTheme(pref); }
+darkMQ.addEventListener?.("change", () => themePref() === "auto" && applyTheme());
+$("#themeBtn")?.addEventListener("click", () => { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); if (location.hash.startsWith("#/settings")) viewSettings(); });
+applyTheme();
+
 function route() {
   clearTimers();
   if (!S.me) return;
@@ -187,7 +205,9 @@ function route() {
   const [title, fn] = ROUTES[r] || ROUTES.dashboard;
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === r));
   $("#crumb").textContent = title;
-  $("#view").style.padding = r === "inbox" || r === "internal" ? "0" : "";
+  const view = $("#view");
+  view.style.padding = r === "inbox" || r === "internal" ? "0" : "";
+  view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
   fn(new URLSearchParams(qs || ""));
 }
 
@@ -541,10 +561,10 @@ function areaChart(points) {
   const x = (i) => P.l + (i * (W - P.l - P.r)) / Math.max(1, points.length - 1);
   const y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join(" ");
-  const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#eef0f5"/><text x="${P.l - 8}" y="${y(max * f) + 4}" text-anchor="end" font-size="11" fill="#8a94a6">${short(max * f)}</text>`).join("");
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(max * f)}" y2="${y(max * f)}" style="stroke:var(--line-2)"/><text x="${P.l - 8}" y="${y(max * f) + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${short(max * f)}</text>`).join("");
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><defs><linearGradient id="ag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f46e5" stop-opacity=".25"/><stop offset="1" stop-color="#4f46e5" stop-opacity="0"/></linearGradient></defs>
-    ${grid}<path d="${line} L${x(points.length - 1)},${y(0)} L${x(0)},${y(0)} Z" fill="url(#ag)"/><path d="${line}" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linejoin="round"/>
-    ${points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.value)}" r="4" fill="#fff" stroke="#4f46e5" stroke-width="2"><title>${p.month}: ${money(p.value)}</title></circle><text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#8a94a6">${p.month}</text>`).join("")}</svg>`;
+    ${grid}<path d="${line} L${x(points.length - 1)},${y(0)} L${x(0)},${y(0)} Z" fill="url(#ag)"/><path d="${line}" fill="none" style="stroke:var(--primary)" stroke-width="2.5" stroke-linejoin="round"/>
+    ${points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.value)}" r="4" style="fill:var(--surface);stroke:var(--primary)" stroke-width="2"><title>${p.month}: ${money(p.value)}</title></circle><text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="11" style="fill:var(--muted)">${p.month}</text>`).join("")}</svg>`;
 }
 function donut(obj, labels) {
   const entries = Object.entries(obj).sort((a, b) => b[1] - a[1]);
@@ -751,7 +771,7 @@ function viewAssistant() {
   const v = $("#view");
   const sugg = ["Tình hình các cơ hội bán hàng hiện tại thế nào?", "Nên ưu tiên chăm sóc nguồn khách tiềm năng nào?", "Tóm tắt kết quả kinh doanh tháng này", "Đề xuất 3 việc cần làm tuần này"];
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Trợ lý AI</h1><p>Hỏi đáp dựa trên số liệu CRM của bạn</p></div></div>
-    ${S.me.ai_enabled ? "" : `<div class="notice" style="margin-bottom:16px">${icon("info", "sm")}<div>AI chưa được bật. Quản trị viên cần đặt <code>ANTHROPIC_API_KEY</code> trong file <code>.env</code> trên server.</div></div>`}
+    ${S.me.ai_enabled ? "" : `<div class="notice" style="margin-bottom:16px">${icon("info", "sm")}<div>AI chưa được bật. Quản trị viên vào <b>Kênh kết nối → Trí tuệ nhân tạo</b> để nhập API key Claude.</div></div>`}
     <div class="card" style="max-width:900px"><div class="chat" id="chat"><div class="bubble in">Xin chào! Tôi có thể phân tích dữ liệu bán hàng và đưa ra gợi ý cho bạn. Hãy thử một câu hỏi bên dưới.</div></div>
     <div style="padding:0 20px 12px" class="suggest">${sugg.map((s) => `<button>${esc(s)}</button>`).join("")}</div>
     <form id="askF" class="composer" style="border-radius:0 0 var(--r) var(--r)"><div class="row"><input name="q" placeholder="Nhập câu hỏi..." required style="border:0;box-shadow:none"><button class="btn ai" ${S.me.ai_enabled ? "" : "disabled"}>${icon("send", "sm")}Gửi</button></div></form></div>`;
@@ -800,20 +820,27 @@ async function viewUsers() {
 /* ------------------------------------------------------------ settings */
 function viewSettings() {
   const v = $("#view");
-  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Cài đặt</h1><p>Tài khoản và tích hợp</p></div></div>
+  const pref = themePref();
+  const tOpt = (k, label, ic) => `<button type="button" data-theme-opt="${k}" class="${pref === k ? "on" : ""}"><span class="pv ${k}"><i></i><b></b></span><span style="display:flex;gap:6px;align-items:center">${icon(ic, "sm")}${label}</span></button>`;
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Cài đặt</h1><p>Tài khoản, giao diện và tích hợp</p></div></div>
   <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
+    <div class="card"><div class="card-h"><h2>Giao diện</h2><span class="sub">Lưu trên trình duyệt này</span></div><div class="card-b" style="display:grid;gap:12px">
+      <div class="theme-pick">${tOpt("light", "Sáng", "sun")}${tOpt("dark", "Tối", "moon")}${tOpt("auto", "Theo hệ thống", "monitor")}</div>
+      <small class="muted">“Theo hệ thống” tự đổi sáng / tối theo cài đặt của máy tính hoặc điện thoại. Có thể đổi nhanh bằng nút ${icon("moon", "sm")} trên thanh trên cùng.</small></div></div>
     <form class="card" id="pw"><div class="card-h"><h2>Đổi mật khẩu</h2></div><div class="card-b" style="display:grid;gap:12px">
       <label>Mật khẩu hiện tại<input type="password" name="old" required></label>
       <label>Mật khẩu mới (tối thiểu 6 ký tự)<input type="password" name="new" required minlength="6"></label></div>
       <div class="m-foot"><button class="btn primary">Cập nhật mật khẩu</button></div></form>
     <div class="card"><div class="card-h"><h2>Trí tuệ nhân tạo</h2><span class="sub">${S.me.ai_enabled ? '<span class="status on">● Đang bật</span>' : '<span class="status off">Chưa bật</span>'}</span></div><div class="card-b t2" style="font-size:13px">
-      ${S.me.ai_enabled ? "AI đang hoạt động: chấm điểm khách tiềm năng, gợi ý trả lời tin nhắn, soạn email, tóm tắt và trợ lý phân tích." : "Đặt <code>ANTHROPIC_API_KEY</code> trong file <code>.env</code> trên server rồi khởi động lại dịch vụ để bật AI."}</div></div>
+      ${S.me.ai_enabled ? "AI đang hoạt động: chấm điểm khách tiềm năng, gợi ý trả lời tin nhắn, soạn email, tóm tắt và trợ lý phân tích." : "AI chưa được bật."}
+      ${S.me.role === "admin" ? `<div style="margin-top:10px"><a class="btn sm" href="#/channels">${icon("plug", "sm")}Cấu hình API key Claude ở Kênh kết nối</a></div>` : ""}</div></div>
     <div class="card" style="grid-column:1/-1"><div class="card-h"><h2>Thu khách tiềm năng tự động từ website / trang đích</h2></div><div class="card-b">
       <p class="t2" style="margin-top:0">Đặt <code>PUBLIC_LEAD_KEY</code> trong <code>.env</code>, sau đó gọi API từ <b>backend</b> của website. Khách tiềm năng được tự động chia đều cho nhân viên kinh doanh.</p>
 <pre>curl -X POST ${esc(location.origin)}/api/public/leads \\
   -H "Content-Type: application/json" -H "X-API-Key: &lt;PUBLIC_LEAD_KEY&gt;" \\
   -d '{"name":"Nguyễn Văn A","phone":"0900000000","email":"a@example.com","need":"Cần tư vấn","source":"Website"}'</pre></div></div>
   </div>`;
+  $$("[data-theme-opt]", v).forEach((b) => (b.onclick = () => { setTheme(b.dataset.themeOpt); $$("[data-theme-opt]", v).forEach((x) => x.classList.toggle("on", x === b)); }));
   $("#pw").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api("POST", "/auth/password", { old_password: e.target.old.value, new_password: e.target.new.value }); toast("Đã đổi mật khẩu"); e.target.reset(); }); };
 }
 

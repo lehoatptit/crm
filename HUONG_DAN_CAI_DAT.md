@@ -44,7 +44,7 @@ Nhập email, đồng ý điều khoản. Chứng chỉ tự gia hạn.
 ```bash
 nano /opt/saleflow-crm/.env
 ```
-- `ANTHROPIC_API_KEY=` → dán API key để bật AI (lấy tại console.anthropic.com). Bỏ trống nếu chưa dùng AI.
+- `ANTHROPIC_API_KEY=` → có thể bỏ trống: API key Claude nhập trực tiếp trên giao diện ở **Kênh kết nối → Trí tuệ nhân tạo (Claude AI)**.
 - `PUBLIC_URL=https://crm.congty.vn` (script đã điền sẵn, kiểm tra lại).
 - `PUBLIC_LEAD_KEY=` → đặt một chuỗi bí mật nếu muốn đổ lead từ website.
 
