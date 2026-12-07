@@ -18,6 +18,7 @@ async function callsInit() {
   callsStop();
   try { CALL.me = await api("GET", "/calls/me"); } catch { CALL.me = null; return; }
   dockRender();
+  quickDialRender();
   if (CALL.me.webrtc) sipStart();
   callsLive();
 }
@@ -26,7 +27,7 @@ function callsStop() {
   try { CALL.ua?.stop(); } catch {}
   CALL.ua = CALL.sess = null; CALL.reg = "off"; CALL.live = []; ringStop();
   clearInterval(CALL.tick); CALL.tick = null;
-  $("#phoneDock")?.remove(); $("#callPops")?.remove();
+  $("#phoneDock")?.remove(); $("#callPops")?.remove(); $("#qdial")?.remove(); CALL.pending = null;
 }
 /* sự kiện realtime "call" (app.js rtConnect) */
 function callsOnRt(keys) { if (keys.has("call") && CALL.me) callsLive(); }
@@ -39,6 +40,23 @@ function ringStart() {
 }
 function ringStop() { clearInterval(CALL.ring); CALL.ring = null; }
 
+/* ------------------------------------------------------------ hồ sơ khách theo số điện thoại (tra CSDL, lưu tạm 30 giây) */
+const phoneTail = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length > 9 ? d.slice(-9) : d; };
+CALL.prof = new Map();
+function profile(phone, force) {
+  const k = phoneTail(phone);
+  if (k.length < 6) return null;
+  const hit = CALL.prof.get(k);
+  if (hit && !force && Date.now() - hit.at < 30000) return hit.data;
+  if (!hit?.loading) {
+    CALL.prof.set(k, { at: hit?.at || 0, data: hit?.data || null, loading: true });
+    api("GET", "/calls/lookup?phone=" + encodeURIComponent(phone))
+      .then((d) => { CALL.prof.set(k, { at: Date.now(), data: d }); popsRender(); })
+      .catch(() => CALL.prof.set(k, { at: Date.now(), data: hit?.data || null }));
+  }
+  return hit?.data || null;
+}
+
 /* ------------------------------------------------------------ popup cuộc gọi (máy chủ theo dõi tổng đài qua AMI) */
 async function callsLive() {
   let r;
@@ -46,6 +64,8 @@ async function callsLive() {
   CALL.live = r.items || [];
   const ringingNew = CALL.live.find((c) => c.direction === "in" && c.state === "ringing" && !CALL.seen.has(c.id));
   CALL.live.forEach((c) => CALL.seen.add(c.id));
+  // cuộc gọi vừa bấm gọi đã xuất hiện trên tổng đài → bỏ thẻ "đang gọi" tạm
+  if (CALL.pending && CALL.live.some((c) => phoneTail(c.phone) === phoneTail(CALL.pending.phone))) CALL.pending = null;
   if (ringingNew && CALL.me?.popup !== false) {
     if (!CALL.sess) ringStart(); // softphone tự đổ chuông riêng
     if (document.hidden && window.Notification && Notification.permission === "granted") {
@@ -57,41 +77,69 @@ async function callsLive() {
   popsRender();
 }
 function callTitle(c) {
+  if (c.pending) return "Đang gọi...";
   if (c.direction === "in") return c.state === "ringing" ? "Cuộc gọi đến" : "Đang nghe máy";
   return c.state === "dialing" ? `Đang gọi máy lẻ ${esc(c.extension || "")} — nhấc máy để nối với khách` : c.state === "ringing" ? "Đang đổ chuông khách" : "Đang gọi";
+}
+const STATUS_LB = () => (typeof LABELS !== "undefined" && LABELS.status) || {};
+function popCard(c) {
+  const p = c.phone ? profile(c.phone) : null;
+  const cid = p?.customer_id ?? c.customer_id, lid = p?.lead_id ?? c.lead_id, known = cid || lid;
+  const name = p?.name || c.contact_name;
+  const who = name || (c.phone ? "Số chưa có trong CRM" : "Số ẩn");
+  const loading = c.phone && !p && phoneTail(c.phone).length >= 6;
+  const meta = [c.phone, p?.company || c.company, p?.email].filter(Boolean).map(esc).join(" · ");
+  const prev = p ? p.prev_calls : c.prev_calls; // chỉ đếm các cuộc đã kết thúc
+  const hist = p?.last_call_at || c.last_call_at ? `Đã liên hệ ${prev} lần · gần nhất ${ago(p?.last_call_at || c.last_call_at)}${(p?.last_agent_name || c.last_agent_name) ? " (" + esc(p?.last_agent_name || c.last_agent_name) + ")" : ""}` : "Chưa từng gọi";
+  const kind = cid ? "Khách hàng" : lid ? `Khách tiềm năng${p?.lead_status ? " · " + esc(STATUS_LB()[p.lead_status] || p.lead_status) : ""}` : "";
+  const own = known && (p?.owner_name || c.owner_name) ? "Phụ trách: " + esc(p?.owner_name || c.owner_name) : "";
+  const rows = [];
+  if (p) {
+    if (p.open_deals) rows.push(["Cơ hội", `${p.open_deals} đang mở · ${typeof money === "function" ? money(p.open_deals_value) : p.open_deals_value}${p.deals?.[0] ? " — " + esc(p.deals[0].title) : ""}`]);
+    if (p.tasks?.length) rows.push(["Việc cần làm", p.tasks.map((t) => esc(t.title) + (t.due_date ? ` (${fmtDate(t.due_date)})` : "")).join("; ")]);
+    if (p.note) rows.push([cid ? "Ghi chú" : "Nhu cầu", esc(p.note)]);
+    if (p.tags) rows.push(["Thẻ", esc(p.tags)]);
+    if (p.last_message?.text && p.last_message.channel !== "call") rows.push(["Tin gần nhất", `${esc((CHN[p.last_message.channel]?.label) || p.last_message.channel)} · ${ago(p.last_message.at)}: ${esc(p.last_message.text)}`]);
+    const act = p.activities?.find((a) => a.kind !== "call");
+    if (act) rows.push(["Hoạt động", `${esc(act.content)} · ${ago(act.created_at)}${act.user_name ? " (" + esc(act.user_name) + ")" : ""}`]);
+    if (p.recent_calls?.length) rows.push(["Cuộc gọi trước", p.recent_calls.slice(0, 3).map((x) => `${x.direction === "in" ? "↙" : "↗"} ${fmtTime(x.started_at)} ${esc(x.result_label)}${x.result === "answered" ? " " + mmss(x.talk_sec) : ""}`).join("<br>")]);
+  }
+  const key = c.pending ? "p" : c.id;
+  return `<div class="cpop ${c.state} ${c.direction}${c.pending ? " pending" : ""}" data-id="${key}">
+    <div class="cp-h">${icon("phone", "sm")}<b>${callTitle(c)}</b><span class="cp-t" data-since="${esc(c.answered_at || c.started_at)}"></span><button type="button" class="icon-btn" data-x="${key}" title="Ẩn">${icon("x", "sm")}</button></div>
+    <div class="cp-b">${avatar(name || c.phone || "?", null)}<div style="min-width:0;flex:1"><b>${p?.vip || c.vip ? '<span class="vip">★</span>' : ""}${esc(who)}</b>${kind ? ` <span class="cp-kind">${kind}</span>` : ""}<div class="muted" style="font-size:12px">${meta}</div>
+      <small class="muted">${[own, loading ? "Đang tra cứu hồ sơ..." : hist].filter(Boolean).join(" · ")}${c.queue ? " · hàng đợi " + esc(c.queue) : ""}${c.did ? " · gọi vào " + esc(c.did) : ""}</small></div></div>
+    ${rows.length ? `<dl class="cp-info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}
+    <div class="cp-f">${known ? `<button type="button" class="btn sm" data-open="${cid ? "customer" : "lead"}:${cid || lid}">${icon("user", "sm")}Mở hồ sơ</button>`
+      : c.phone && !loading ? `<button type="button" class="btn sm" data-newlead="${esc(c.phone)}" data-cname="${esc(c.caller_name || "")}">${icon("plus", "sm")}Tạo khách tiềm năng</button>` : ""}
+      ${(p?.conversation_id || c.conversation_id) ? `<a class="btn sm" href="#/inbox?c=${p?.conversation_id || c.conversation_id}">${icon("inbox", "sm")}Lịch sử tương tác</a>` : ""}
+      ${CALL.sess && CALL.sess._incoming && !CALL.sess.isEstablished() && c.state === "ringing" ? `<button type="button" class="btn sm primary" data-answer>${icon("phone", "sm")}Nghe</button>` : ""}</div></div>`;
 }
 function popsRender() {
   let box = $("#callPops");
   if (!box) { box = document.createElement("div"); box.id = "callPops"; box.className = "call-pops"; document.body.appendChild(box); }
+  if (CALL.pending && Date.now() - CALL.pending.t0 > 60000) CALL.pending = null;
   const items = CALL.live.filter((c) => !CALL.dismissed.has(c.id));
-  box.innerHTML = items.map((c) => {
-    const known = c.customer_id || c.lead_id;
-    const who = c.contact_name || (c.phone ? "Số chưa có trong CRM" : "Số ẩn");
-    const meta = [c.phone, c.company].filter(Boolean).map(esc).join(" · ");
-    const hist = c.prev_calls ? `Đã liên hệ ${c.prev_calls} lần · gần nhất ${ago(c.last_call_at)}${c.last_agent_name ? " (" + esc(c.last_agent_name) + ")" : ""}` : "Lần đầu gọi đến";
-    const own = known ? `${c.customer_id ? "Khách hàng" : "Khách tiềm năng"}${c.owner_name ? " · phụ trách: " + esc(c.owner_name) : ""}` : "";
-    return `<div class="cpop ${c.state} ${c.direction}" data-id="${c.id}">
-      <div class="cp-h">${icon("phone", "sm")}<b>${callTitle(c)}</b><span class="cp-t" data-since="${esc(c.answered_at || c.started_at)}"></span><button type="button" class="icon-btn" data-x="${c.id}" title="Ẩn">${icon("x", "sm")}</button></div>
-      <div class="cp-b">${avatar(c.contact_name || c.phone || "?", null)}<div style="min-width:0"><b>${c.vip ? '<span class="vip">★</span>' : ""}${esc(who)}</b><div class="muted" style="font-size:12px">${meta}</div>
-        <small class="muted">${[own, hist].filter(Boolean).join(" · ")}${c.queue ? " · hàng đợi " + esc(c.queue) : ""}${c.did ? " · gọi vào " + esc(c.did) : ""}</small></div></div>
-      <div class="cp-f">${known ? `<button type="button" class="btn sm" data-open="${c.customer_id ? "customer" : "lead"}:${c.customer_id || c.lead_id}">${icon("user", "sm")}Mở hồ sơ</button>`
-        : c.phone ? `<button type="button" class="btn sm" data-newlead="${c.id}">${icon("plus", "sm")}Tạo khách tiềm năng</button>` : ""}
-        ${c.conversation_id ? `<a class="btn sm" href="#/inbox?c=${c.conversation_id}">${icon("inbox", "sm")}Lịch sử tương tác</a>` : ""}
-        ${CALL.sess && CALL.sess._incoming && !CALL.sess.isEstablished() && c.state === "ringing" ? `<button type="button" class="btn sm primary" data-answer>${icon("phone", "sm")}Nghe</button>` : ""}</div></div>`;
-  }).join("");
-  $$("[data-x]", box).forEach((b) => (b.onclick = () => { CALL.dismissed.add(+b.dataset.x); ringStop(); popsRender(); }));
+  if (CALL.pending) items.unshift({ pending: true, phone: CALL.pending.phone, direction: "out", state: "dialing", started_at: new Date(CALL.pending.t0).toISOString().replace("Z", "") });
+  const html = items.map(popCard).join("");
+  if (box._html !== html) { // chỉ vẽ lại khi nội dung đổi (đồng hồ chạy riêng) — tránh nháy
+    const known = new Set($$(".cpop", box).map((e) => e.dataset.id));
+    box.innerHTML = html; box._html = html;
+    $$(".cpop", box).forEach((e) => { if (known.has(e.dataset.id)) e.style.animation = "none"; });
+  }
+  $$("[data-x]", box).forEach((b) => (b.onclick = () => { if (b.dataset.x === "p") CALL.pending = null; else CALL.dismissed.add(+b.dataset.x); ringStop(); popsRender(); }));
   $$("[data-open]", box).forEach((b) => (b.onclick = () => { const [t, id] = b.dataset.open.split(":"); openDetail(t, +id); }));
   $$("[data-newlead]", box).forEach((b) => (b.onclick = () => {
-    const c = CALL.live.find((x) => x.id === +b.dataset.newlead) || {};
-    formModal("Thêm khách tiềm năng", ENT.lead.fields(), { name: c.caller_name || "", phone: c.phone, source: "Gọi điện" }, async (d) => {
-      const r = await api("POST", "/leads", d); toast("Đã tạo khách tiềm năng"); callsLive(); openDetail("lead", r.id);
+    const phone = b.dataset.newlead;
+    formModal("Thêm khách tiềm năng", ENT.lead.fields(), { name: b.dataset.cname || "", phone, source: "Gọi điện" }, async (d) => {
+      const r = await api("POST", "/leads", d); toast("Đã tạo khách tiềm năng"); profile(phone, true); callsLive(); openDetail("lead", r.id);
     });
   }));
   $$("[data-answer]", box).forEach((b) => (b.onclick = () => sipAnswer()));
   tickRun();
 }
 function tickRun() {
-  const need = CALL.live.length || (CALL.sess && CALL.sess.isEstablished());
+  const need = CALL.live.length || CALL.pending || (CALL.sess && CALL.sess.isEstablished());
   if (need && !CALL.tick) CALL.tick = setInterval(tickPaint, 1000);
   if (!need && CALL.tick) { clearInterval(CALL.tick); CALL.tick = null; }
   tickPaint();
@@ -99,6 +147,7 @@ function tickRun() {
 function tickPaint() {
   $$(".cp-t[data-since]").forEach((el) => (el.textContent = mmss((Date.now() - parseDt(el.dataset.since)) / 1000)));
   const t = $("#pdTimer"); if (t && CALL.sess?._start) t.textContent = mmss((Date.now() - CALL.sess._start) / 1000);
+  if (CALL.pending && Date.now() - CALL.pending.t0 > 60000) popsRender();
 }
 
 /* ------------------------------------------------------------ click-to-call */
@@ -109,14 +158,74 @@ async function dial(phone, ctx = {}) {
     toast(CALL.me?.enabled ? "Bạn chưa được gán máy lẻ — nhờ quản trị viên gán trong Cuộc gọi → Cấu hình tổng đài" : "Chưa kết nối tổng đài — quản trị viên cấu hình trong Cuộc gọi → Cấu hình tổng đài", true);
     return;
   }
-  if (CALL.me.webrtc && CALL.reg === "on") return sipCall(phone);
-  if (!CALL.me.click_to_call) return toast("Tổng đài chưa kết nối nên chưa gọi được từ CRM", true);
+  const viaSip = CALL.me.webrtc && CALL.reg === "on";
+  if (!viaSip && !CALL.me.click_to_call) return toast("Tổng đài chưa kết nối nên chưa gọi được từ CRM", true);
+  // hiện ngay hồ sơ khách (tra CSDL theo số) trong lúc tổng đài nối máy
+  CALL.pending = { phone, t0: Date.now() };
+  profile(phone, true);
+  popsRender();
+  if (viaSip) return sipCall(phone);
   try {
     await api("POST", "/calls/dial", { phone, ...ctx });
     toast(`Điện thoại máy lẻ ${CALL.me.extension} sẽ đổ chuông — nhấc máy để nối với ${phone}`);
     setTimeout(callsLive, 600);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { CALL.pending = null; popsRender(); toast(e.message, true); }
 }
+
+/* ------------------------------------------------------------ ô gọi nhanh trên thanh trên cùng: gõ số / tên → gợi ý khách → Gọi */
+function quickDialRender() {
+  $("#qdial")?.remove();
+  if (!CALL.me?.extension) return;
+  const host = $(".topbar .presence");
+  if (!host) return;
+  const w = document.createElement("form");
+  w.id = "qdial"; w.className = "qdial"; w.autocomplete = "off";
+  w.innerHTML = `<span class="qd-ic">${icon("phone", "sm")}</span><input id="qdNum" inputmode="tel" placeholder="Nhập số / tên khách để gọi" aria-label="Số điện thoại cần gọi">
+    <button class="btn sm primary" type="submit" title="Gọi (Enter)">${icon("phone", "sm")}<span>Gọi</span></button><div class="qd-sug hidden" id="qdSug"></div>`;
+  host.parentNode.insertBefore(w, host);
+  const inp = $("#qdNum", w), sug = $("#qdSug", w);
+  let items = [], sel = -1, t, seq = 0;
+  const close = () => { sug.classList.add("hidden"); sel = -1; };
+  const paint = () => {
+    const q = inp.value.trim();
+    const raw = /\d{3,}/.test(q.replace(/\D/g, "")) && phoneish(q) ? `<button type="button" class="qd-item raw ${sel === items.length ? "on" : ""}" data-i="${items.length}">${icon("phone", "sm")}<div><b>Gọi ${esc(q)}</b><small>số nhập tay</small></div></button>` : "";
+    sug.innerHTML = items.map((x, i) => `<button type="button" class="qd-item ${sel === i ? "on" : ""}" data-i="${i}">${avatar(x.name, null, "sm")}<div><b>${x.vip ? '<span class="vip">★</span>' : ""}${esc(x.name)}</b><small>${esc(x.phone)}${x.company ? " · " + esc(x.company) : ""} · ${x.type === "customer" ? "Khách hàng" : "Khách tiềm năng"}</small></div></button>`).join("") + raw
+      || (q.length >= 2 ? `<div class="qd-empty">Không tìm thấy khách phù hợp</div>` : "");
+    sug.classList.toggle("hidden", !sug.innerHTML);
+    $$(".qd-item", sug).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); pick(+b.dataset.i); }));
+  };
+  const pick = (i) => {
+    const x = items[i];
+    close();
+    if (x) { inp.value = x.phone; dial(x.phone, x.type === "customer" ? { customer_id: x.id } : { lead_id: x.id }); }
+    else if (inp.value.trim()) dial(inp.value.trim());
+  };
+  inp.oninput = () => {
+    clearTimeout(t); sel = -1;
+    const q = inp.value.trim();
+    if (q.length < 2) { items = []; return close(); }
+    const my = ++seq;
+    t = setTimeout(async () => { try { const r = await api("GET", "/calls/suggest?q=" + encodeURIComponent(q)); if (my === seq) { items = r.items || []; paint(); } } catch {} }, 200);
+  };
+  inp.onkeydown = (e) => {
+    const n = items.length + (sug.querySelector(".raw") ? 1 : 0);
+    if (e.key === "ArrowDown" && n) { e.preventDefault(); sel = (sel + 1) % n; paint(); }
+    else if (e.key === "ArrowUp" && n) { e.preventDefault(); sel = (sel - 1 + n) % n; paint(); }
+    else if (e.key === "Escape") { close(); inp.blur(); }
+  };
+  inp.onfocus = () => { if (items.length) paint(); };
+  inp.onblur = () => setTimeout(close, 150);
+  w.onsubmit = (e) => {
+    e.preventDefault();
+    const q = inp.value.trim();
+    if (sel >= 0) return pick(sel);
+    if (!q) return inp.focus();
+    // gõ tên thay vì số: gọi người đầu tiên trong gợi ý
+    if (!phoneish(q)) return items[0] ? pick(0) : toast("Nhập số điện thoại hoặc chọn khách trong danh sách gợi ý", true);
+    close(); dial(q);
+  };
+}
+
 /* bấm số điện thoại bất kỳ (data-tel) → gọi qua tổng đài; không có tổng đài thì để trình duyệt mở tel: như bình thường */
 document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-tel]");
@@ -170,6 +279,7 @@ function sipSession(sess, incoming) {
   const end = (ev) => {
     ringStop();
     if (CALL.sess === sess) CALL.sess = null;
+    if (!incoming && CALL.pending) { CALL.pending = null; popsRender(); }
     const cause = ev?.cause && !["Terminated", "Canceled", "Bye"].includes(ev.cause) ? ev.cause : "";
     if (cause) toast("Cuộc gọi kết thúc: " + cause, cause !== "Busy" && cause !== "Rejected" ? false : true);
     dockPaint(); tickRun(); setTimeout(callsLive, 800);
@@ -189,7 +299,7 @@ function sipCall(number) {
     const s = CALL.ua.call(`sip:${n}@${m.sip_domain}`, { mediaConstraints: { audio: true, video: false }, pcConfig: pcConfig(), rtcOfferConstraints: { offerToReceiveAudio: true } });
     s._num = number; dockOpen(true);
     api("GET", "/calls/lookup?phone=" + encodeURIComponent(number)).then((r) => { if (CALL.sess === s) { s._info = r; dockPaint(); } }).catch(() => {});
-  } catch (e) { toast("Không gọi được: " + e.message, true); }
+  } catch (e) { CALL.pending = null; popsRender(); toast("Không gọi được: " + e.message, true); }
 }
 function sipAnswer() {
   const s = CALL.sess; if (!s || !s._incoming) return;

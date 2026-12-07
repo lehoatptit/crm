@@ -146,18 +146,67 @@ public static class CallsApi
             return Results.Json(new { items = rows, extension = ext }, J.Opts);
         });
 
-        // ============================================================ tra cứu số (softphone nhận cuộc gọi)
+        // ============================================================ tra cứu số: hồ sơ khách cho popup (gọi ra / softphone nhận cuộc gọi)
         g.MapGet("/lookup", async (HttpContext ctx, AppDb db, OmniCore core, string? phone) =>
         {
             await ctx.CurrentUser(db);
             var (cu, ld, conv) = await core.FindByPhone(phone);
             var names = await db.UserNames();
-            return new
+            var tail = OmniCore.PhoneTail(phone);
+            var calls = tail.Length >= 6
+                ? await db.Calls.AsNoTracking().Where(c => c.State == "ended" && c.Phone != null && c.Phone.EndsWith(tail)).OrderByDescending(c => c.StartedAt).Take(50).ToListAsync()
+                : [];
+            var (rt, rid) = cu is not null ? ("customer", cu.Id) : ld is not null ? ("lead", ld.Id) : ("", 0);
+            var deals = cu is null ? [] : await db.Deals.AsNoTracking().Where(d => d.CustomerId == cu.Id && d.Stage != "won" && d.Stage != "lost")
+                .OrderByDescending(d => d.UpdatedAt).ToListAsync();
+            var tasks = rid == 0 ? [] : await db.Tasks.AsNoTracking().Where(t => t.RelatedType == rt && t.RelatedId == rid && !t.Done)
+                .OrderBy(t => t.DueDate).Take(3).ToListAsync();
+            var acts = rid == 0 ? [] : await db.Activities.AsNoTracking().Where(a => a.RelatedType == rt && a.RelatedId == rid)
+                .OrderByDescending(a => a.CreatedAt).Take(3).ToListAsync();
+            return Results.Json(new
             {
                 phone, customer_id = cu?.Id, lead_id = cu is null ? ld?.Id : null, conversation_id = conv?.Id,
                 name = cu?.Name ?? ld?.Name ?? conv?.Name, company = cu?.Company ?? ld?.Company, vip = cu?.Vip ?? false,
+                email = cu?.Email ?? ld?.Email, address = cu?.Address, tags = cu?.Tags, note = cu?.Note ?? ld?.Need,
+                source = cu?.Source ?? ld?.Source, lead_status = cu is null ? ld?.Status : null, score = cu is null ? ld?.Score : null,
                 owner_name = names.Get(cu?.OwnerId ?? ld?.OwnerId),
-            };
+                prev_calls = calls.Count, last_call_at = calls.FirstOrDefault()?.StartedAt is { } la ? J.Iso(la) : null,
+                last_agent_name = names.Get(calls.FirstOrDefault(c => c.AgentId is not null)?.AgentId),
+                recent_calls = calls.Take(4).Select(c => new
+                {
+                    c.Id, c.Direction, c.Result, result_label = OmniCore.CallResults.GetValueOrDefault(c.Result ?? "", ""),
+                    started_at = J.Iso(c.StartedAt), talk_sec = c.TalkSec, agent_name = names.Get(c.AgentId), has_recording = c.Recording != null,
+                }),
+                open_deals = deals.Count, open_deals_value = deals.Sum(d => d.Value), deals = deals.Take(3).Select(d => new { d.Id, d.Title, d.Stage, d.Value }),
+                tasks = tasks.Select(t => new { t.Id, t.Title, due_date = t.DueDate }),
+                activities = acts.Select(a => new { a.Kind, a.Content, created_at = J.Iso(a.CreatedAt), user_name = names.Get(a.UserId) }),
+                last_message = conv is null ? null : new { conv.Channel, text = conv.LastText, at = J.Iso(conv.LastMessageAt), conv.Status },
+            }, J.Opts);
+        });
+
+        // ============================================================ gợi ý khi gõ số / tên trong ô gọi nhanh
+        g.MapGet("/suggest", async (HttpContext ctx, AppDb db, string? q) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            q = (q ?? "").Trim();
+            var digits = PbxCfg.Digits(q);
+            var byPhone = digits.Length >= 3 && digits.Length * 2 >= q.Count(ch => !char.IsWhiteSpace(ch));
+            if (byPhone && digits.StartsWith("84") && digits.Length >= 11) digits = "0" + digits[2..];
+            if (byPhone && digits.StartsWith("0")) digits = digits[1..];   // so khớp cả 0901..., +84901...
+            if (!byPhone && q.Length < 2) return Results.Json(new { items = Array.Empty<object>() }, J.Opts);
+            var like = "%" + q.Replace("%", "").Replace("_", "") + "%";
+            var all = u.SeesAll();
+            var cus = await db.Customers.AsNoTracking()
+                .Where(c => c.Phone != null && (all || c.OwnerId == null || c.OwnerId == u.Id))
+                .Where(c => byPhone ? System.Text.RegularExpressions.Regex.Replace(c.Phone!, @"\D", "").Contains(digits) : EF.Functions.ILike(c.Name, like))
+                .OrderByDescending(c => c.Vip).ThenBy(c => c.Name).Take(6)
+                .Select(c => new { type = "customer", c.Id, c.Name, c.Phone, c.Company, c.Vip }).ToListAsync();
+            var leads = await db.Leads.AsNoTracking()
+                .Where(l => l.Phone != null && l.Status != "converted" && (all || l.OwnerId == null || l.OwnerId == u.Id))
+                .Where(l => byPhone ? System.Text.RegularExpressions.Regex.Replace(l.Phone!, @"\D", "").Contains(digits) : EF.Functions.ILike(l.Name, like))
+                .OrderByDescending(l => l.Id).Take(6)
+                .Select(l => new { type = "lead", l.Id, l.Name, l.Phone, l.Company, Vip = false }).ToListAsync();
+            return Results.Json(new { items = cus.Concat(leads).Take(8) }, J.Opts);
         });
 
         // ============================================================ cấu hình softphone của tôi

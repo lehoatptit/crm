@@ -1077,3 +1077,26 @@ body:has(#phoneDock) .toast{right:92px}
 .hb-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
 .sub-h{font-weight:600;font-size:13px;margin-top:6px;color:var(--text-2)}
 @media (max-width:720px){.call-pops{top:64px;right:10px}.pdock{right:14px;bottom:14px}}
+/* ô gọi nhanh trên thanh trên cùng */
+.qdial{position:relative;display:flex;align-items:center;gap:6px;margin-left:12px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:3px 3px 3px 10px;width:300px;flex-shrink:0}
+.qdial:focus-within{border-color:#16a34a;box-shadow:0 0 0 3px rgba(22,163,74,.15)}
+.qdial .qd-ic{color:#16a34a;display:flex}
+.qdial input{border:0;background:transparent;padding:6px 2px;flex:1;min-width:0;box-shadow:none!important;outline:0}
+.qdial .btn.primary{background:#16a34a;border-color:#16a34a}
+.qdial .btn.primary:hover{background:#15803d}
+.qd-sug{position:absolute;top:calc(100% + 6px);left:0;right:0;min-width:320px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);padding:6px;z-index:70;display:grid;gap:2px;max-height:380px;overflow:auto}
+.qd-item{display:flex;gap:10px;align-items:center;text-align:left;padding:7px 8px;border:0;border-radius:9px;background:none;color:var(--text);cursor:pointer;width:100%}
+.qd-item:hover,.qd-item.on{background:var(--hover)}
+.qd-item b{display:block;font-weight:500;font-size:13px}
+.qd-item small{color:var(--muted);font-size:12px}
+.qd-item.raw svg{color:#16a34a;margin:0 7px}
+.qd-empty{padding:10px;color:var(--muted);font-size:13px}
+.cp-kind{font-size:11px;font-weight:500;color:var(--primary);background:var(--primary-50);border-radius:6px;padding:1px 6px;white-space:nowrap}
+.cpop.pending{border-left-color:var(--primary)}
+.cp-info{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0;font-size:12px;padding:8px 10px;background:var(--surface-2);border-radius:10px;max-height:220px;overflow:auto}
+.cp-info dt{color:var(--muted);white-space:nowrap}
+.cp-info dd{margin:0;min-width:0;overflow-wrap:anywhere}
+@media (max-width:1180px){.qdial{width:220px}.gsearch{width:220px}}
+@media (max-width:900px){.qdial{width:auto;margin-left:4px;padding-left:8px}.qdial input{width:96px}.qdial .btn span{display:none}.qd-sug{position:fixed;top:60px;left:12px;right:12px;min-width:0}}
+@media (max-width:480px){.qdial .qd-ic{display:none}.qdial input{width:84px}.topbar #themeBtn{display:none}}
+.qdial + .presence{margin-left:0}
