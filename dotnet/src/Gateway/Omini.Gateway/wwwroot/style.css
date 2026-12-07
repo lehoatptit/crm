@@ -1100,3 +1100,5 @@ body:has(#phoneDock) .toast{right:92px}
 @media (max-width:900px){.qdial{width:auto;margin-left:4px;padding-left:8px}.qdial input{width:96px}.qdial .btn span{display:none}.qd-sug{position:fixed;top:60px;left:12px;right:12px;min-width:0}}
 @media (max-width:480px){.qdial .qd-ic{display:none}.qdial input{width:84px}.topbar #themeBtn{display:none}}
 .qdial + .presence{margin-left:0}
+.cp-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:8px 10px;border-radius:10px;background:var(--warn-50);color:var(--warn)}
+.cp-warn svg{flex-shrink:0;margin-top:1px}

@@ -16,7 +16,7 @@ const phoneish = (s) => /^\+?[\d\s.\-()]{6,20}$/.test(String(s || "").trim());
 /* ------------------------------------------------------------ khởi động (gọi từ boot() của app.js) */
 async function callsInit() {
   callsStop();
-  try { CALL.me = await api("GET", "/calls/me"); } catch { CALL.me = null; return; }
+  try { CALL.me = await api("GET", "/calls/me"); } catch { CALL.me = null; quickDialRender(); return; }
   dockRender();
   quickDialRender();
   if (CALL.me.webrtc) sipStart();
@@ -77,6 +77,7 @@ async function callsLive() {
   popsRender();
 }
 function callTitle(c) {
+  if (c.info) return "Thông tin khách";
   if (c.pending) return "Đang gọi...";
   if (c.direction === "in") return c.state === "ringing" ? "Cuộc gọi đến" : "Đang nghe máy";
   return c.state === "dialing" ? `Đang gọi máy lẻ ${esc(c.extension || "")} — nhấc máy để nối với khách` : c.state === "ringing" ? "Đang đổ chuông khách" : "Đang gọi";
@@ -106,9 +107,10 @@ function popCard(c) {
   }
   const key = c.pending ? "p" : c.id;
   return `<div class="cpop ${c.state} ${c.direction}${c.pending ? " pending" : ""}" data-id="${key}">
-    <div class="cp-h">${icon("phone", "sm")}<b>${callTitle(c)}</b><span class="cp-t" data-since="${esc(c.answered_at || c.started_at)}"></span><button type="button" class="icon-btn" data-x="${key}" title="Ẩn">${icon("x", "sm")}</button></div>
+    <div class="cp-h">${icon("phone", "sm")}<b>${callTitle(c)}</b>${c.info ? "" : `<span class="cp-t" data-since="${esc(c.answered_at || c.started_at)}"></span>`}<button type="button" class="icon-btn" data-x="${key}" title="Ẩn">${icon("x", "sm")}</button></div>
     <div class="cp-b">${avatar(name || c.phone || "?", null)}<div style="min-width:0;flex:1"><b>${p?.vip || c.vip ? '<span class="vip">★</span>' : ""}${esc(who)}</b>${kind ? ` <span class="cp-kind">${kind}</span>` : ""}<div class="muted" style="font-size:12px">${meta}</div>
       <small class="muted">${[own, loading ? "Đang tra cứu hồ sơ..." : hist].filter(Boolean).join(" · ")}${c.queue ? " · hàng đợi " + esc(c.queue) : ""}${c.did ? " · gọi vào " + esc(c.did) : ""}</small></div></div>
+    ${c.info ? `<div class="cp-warn">${icon("info", "sm")}<span>${esc(c.info)}</span></div>` : ""}
     ${rows.length ? `<dl class="cp-info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}
     <div class="cp-f">${known ? `<button type="button" class="btn sm" data-open="${cid ? "customer" : "lead"}:${cid || lid}">${icon("user", "sm")}Mở hồ sơ</button>`
       : c.phone && !loading ? `<button type="button" class="btn sm" data-newlead="${esc(c.phone)}" data-cname="${esc(c.caller_name || "")}">${icon("plus", "sm")}Tạo khách tiềm năng</button>` : ""}
@@ -118,9 +120,9 @@ function popCard(c) {
 function popsRender() {
   let box = $("#callPops");
   if (!box) { box = document.createElement("div"); box.id = "callPops"; box.className = "call-pops"; document.body.appendChild(box); }
-  if (CALL.pending && Date.now() - CALL.pending.t0 > 60000) CALL.pending = null;
+  if (CALL.pending && !CALL.pending.info && Date.now() - CALL.pending.t0 > 60000) CALL.pending = null;
   const items = CALL.live.filter((c) => !CALL.dismissed.has(c.id));
-  if (CALL.pending) items.unshift({ pending: true, phone: CALL.pending.phone, direction: "out", state: "dialing", started_at: new Date(CALL.pending.t0).toISOString().replace("Z", "") });
+  if (CALL.pending) items.unshift({ pending: true, info: CALL.pending.info, phone: CALL.pending.phone, direction: "out", state: "dialing", started_at: new Date(CALL.pending.t0).toISOString().replace("Z", "") });
   const html = items.map(popCard).join("");
   if (box._html !== html) { // chỉ vẽ lại khi nội dung đổi (đồng hồ chạy riêng) — tránh nháy
     const known = new Set($$(".cpop", box).map((e) => e.dataset.id));
@@ -147,19 +149,19 @@ function tickRun() {
 function tickPaint() {
   $$(".cp-t[data-since]").forEach((el) => (el.textContent = mmss((Date.now() - parseDt(el.dataset.since)) / 1000)));
   const t = $("#pdTimer"); if (t && CALL.sess?._start) t.textContent = mmss((Date.now() - CALL.sess._start) / 1000);
-  if (CALL.pending && Date.now() - CALL.pending.t0 > 60000) popsRender();
+  if (CALL.pending && !CALL.pending.info && Date.now() - CALL.pending.t0 > 60000) popsRender();
 }
 
 /* ------------------------------------------------------------ click-to-call */
 async function dial(phone, ctx = {}) {
   phone = String(phone || "").trim();
   if (!phone) return;
-  if (!CALL.me?.extension) {
-    toast(CALL.me?.enabled ? "Bạn chưa được gán máy lẻ — nhờ quản trị viên gán trong Cuộc gọi → Cấu hình tổng đài" : "Chưa kết nối tổng đài — quản trị viên cấu hình trong Cuộc gọi → Cấu hình tổng đài", true);
-    return;
-  }
+  // chưa gọi được qua tổng đài: vẫn tra và hiện hồ sơ khách, kèm lý do
+  const showInfo = (msg) => { CALL.pending = { phone, t0: Date.now(), info: msg }; profile(phone, true); popsRender(); toast(msg, true); };
+  if (!CALL.me?.enabled) return showInfo("Chưa bật kênh gọi điện — quản trị viên cấu hình trong Cuộc gọi → Cấu hình tổng đài.");
+  if (!CALL.me.extension) return showInfo("Tài khoản của bạn chưa được gán máy lẻ — gán trong Cuộc gọi → Cấu hình tổng đài → Máy lẻ của nhân viên.");
   const viaSip = CALL.me.webrtc && CALL.reg === "on";
-  if (!viaSip && !CALL.me.click_to_call) return toast("Tổng đài chưa kết nối nên chưa gọi được từ CRM", true);
+  if (!viaSip && !CALL.me.click_to_call) return showInfo("Tổng đài chưa kết nối nên chưa gọi được từ CRM — kiểm tra trong Cuộc gọi → Cấu hình tổng đài.");
   // hiện ngay hồ sơ khách (tra CSDL theo số) trong lúc tổng đài nối máy
   CALL.pending = { phone, t0: Date.now() };
   profile(phone, true);
@@ -169,13 +171,12 @@ async function dial(phone, ctx = {}) {
     await api("POST", "/calls/dial", { phone, ...ctx });
     toast(`Điện thoại máy lẻ ${CALL.me.extension} sẽ đổ chuông — nhấc máy để nối với ${phone}`);
     setTimeout(callsLive, 600);
-  } catch (e) { CALL.pending = null; popsRender(); toast(e.message, true); }
+  } catch (e) { CALL.pending = { phone, t0: Date.now(), info: "Không gọi được: " + e.message }; popsRender(); toast(e.message, true); }
 }
 
 /* ------------------------------------------------------------ ô gọi nhanh trên thanh trên cùng: gõ số / tên → gợi ý khách → Gọi */
 function quickDialRender() {
   $("#qdial")?.remove();
-  if (!CALL.me?.extension) return;
   const host = $(".topbar .presence");
   if (!host) return;
   const w = document.createElement("form");
