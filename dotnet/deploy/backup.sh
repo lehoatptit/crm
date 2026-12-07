@@ -3,12 +3,13 @@
 #   ./deploy/backup.sh
 #   cron hằng ngày 2h:  0 2 * * * cd /opt/omini-crm/dotnet && ./deploy/backup.sh >> backups/backup.log 2>&1
 set -euo pipefail
+trap 'echo "✗ $(basename "$0") dừng do lỗi ở dòng $LINENO: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/.."
 OUT=${BACKUP_DIR:-./backups}
 KEEP=${KEEP:-14}
 mkdir -p "$OUT"
 TS=$(date +%Y%m%d-%H%M%S)
-val() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- ; }
+val() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 DB=$(val POSTGRES_DB); DB=${DB:-omini}
 US=$(val POSTGRES_USER); US=${US:-omini}
 

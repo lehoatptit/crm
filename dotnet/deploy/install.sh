@@ -25,7 +25,7 @@ if grep -qE "^ADMIN_PASSWORD=$" .env; then
 fi
 
 # thư mục dữ liệu theo .env (mặc định ./data/...)
-val() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- ; }
+val() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 UP=$(val UPLOAD_PATH); UP=${UP:-./data/uploads}
 LG=$(val LOG_PATH);    LG=${LG:-./data/logs}
 IM=$(val IMPORT_DIR);  IM=${IM:-./data/import}

@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DUMP=${1:?Cách dùng: restore.sh <db-*.dump> [uploads-*.tar.gz]}
 UPTAR=${2:-}
-val() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- ; }
+val() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 DB=$(val POSTGRES_DB); DB=${DB:-omini}
 US=$(val POSTGRES_USER); US=${US:-omini}
 
