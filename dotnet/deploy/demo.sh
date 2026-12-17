@@ -2,7 +2,7 @@
 # Dữ liệu mẫu để xem thử dashboard / báo cáo (KHÔNG dùng trên hệ thống đang chạy thật nếu không muốn số liệu lẫn dữ liệu mẫu).
 #   ./deploy/demo.sh load     # xóa bộ mẫu cũ (nếu có) rồi tạo mới — thời gian tính lùi từ hôm nay
 #   ./deploy/demo.sh clear    # xóa toàn bộ dữ liệu mẫu, dữ liệu thật giữ nguyên
-# Đăng nhập thử bằng nhân viên mẫu: duc.tran.minh@... → xem danh sách ở cuối lệnh load; mật khẩu chung Demo@123
+# Đăng nhập thử bằng nhân viên mẫu, vd tran.minh.duc@demo.omini.vn (danh sách in ra cuối lệnh load), mật khẩu chung Demo@123
 set -euo pipefail
 trap 'echo "✗ $(basename "$0") dừng do lỗi ở dòng $LINENO: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/.."
