@@ -153,7 +153,16 @@ Mở cổng TCP 5038 của tổng đài **chỉ cho IP máy chủ CRM**. Tổng 
 
 Tra lỗi: `tail -f data/logs/connection/ami.log` (kết nối / từng cuộc gọi), `docker compose logs -f telephony`.
 
-## 8. Phát triển
+## 8. Dữ liệu mẫu (xem thử dashboard)
+
+```bash
+./deploy/demo.sh load     # sao lưu, xóa bộ mẫu cũ rồi tạo mới — thời gian tính lùi từ hôm nay
+./deploy/demo.sh clear    # xóa toàn bộ dữ liệu mẫu, dữ liệu thật giữ nguyên
+```
+
+Tạo 6 nhân viên mẫu (mật khẩu `Demo@123`), 45 khách hàng, 70 khách tiềm năng, 55 cơ hội trong 6 tháng, công việc, hoạt động, khoảng 130 hội thoại đa kênh 14 ngày (case, phiếu hỗ trợ, khảo sát CSAT, vài khách đang chờ) và khoảng 250 cuộc gọi 30 ngày. Dữ liệu mẫu được nhận diện bằng email `@demo.omini.vn`, mã hội thoại / cuộc gọi bắt đầu bằng `demo-` và nhóm có chữ `(mẫu)` — lệnh `clear` chỉ xóa đúng những dữ liệu này. Số liệu "hôm nay" chỉ đúng trong ngày nạp; chạy lại `load` để làm mới.
+
+## 9. Phát triển
 
 ```bash
 dotnet build OminiCrm.sln
