@@ -12,7 +12,7 @@
   --side-w:248px;
   --hover:#fafbff; --col:#f1f3f8; --scroll:#d6dae3; --line-strong:#d7dbe5; --glass:rgba(255,255,255,.72);
   --side-bg:rgba(255,255,255,.78); --card-hover:0 8px 24px -12px rgba(15,23,42,.18);
-  --aura-1:rgba(99,102,241,.13); --aura-2:rgba(168,85,247,.10); --aura-3:rgba(14,165,233,.09); --grid-dot:rgba(15,23,42,.05);
+  --aura-1:rgba(99,102,241,.16); --aura-2:rgba(168,85,247,.12); --aura-3:rgba(14,165,233,.12); --aura-4:rgba(236,72,153,.06); --grid-dot:rgba(15,23,42,.05);
   color-scheme:light;
   font-size:14px;
 }
@@ -478,15 +478,20 @@ h3.sec:first-child{margin-top:0}
 @media (max-width:1300px){.mon-grid{grid-template-columns:1fr}}
 
 /* ---------- nền hiệu ứng & giao diện tối ---------- */
-body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none;
-  background:radial-gradient(900px 520px at 8% -6%,var(--aura-1),transparent 62%),
-    radial-gradient(760px 520px at 96% 4%,var(--aura-2),transparent 60%),
-    radial-gradient(900px 640px at 55% 112%,var(--aura-3),transparent 62%);
-  animation:aura 28s ease-in-out infinite alternate}
+/* nền động: 3 quầng màu mờ trôi rất chậm (chỉ transform → GPU, không tốn CPU) + lưới chấm mờ dần */
+.bg-fx{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;contain:strict}
+.bg-fx i{position:absolute;border-radius:50%;will-change:transform;backface-visibility:hidden}
+.bg-fx .o1{width:64vmax;height:64vmax;left:-22vmax;top:-30vmax;background:radial-gradient(circle,var(--aura-1) 0,transparent 64%);animation:orb1 38s ease-in-out infinite alternate}
+.bg-fx .o2{width:56vmax;height:56vmax;right:-24vmax;top:-14vmax;background:radial-gradient(circle,var(--aura-2) 0,transparent 64%);animation:orb2 47s ease-in-out infinite alternate}
+.bg-fx .o3{width:66vmax;height:66vmax;left:22vw;bottom:-38vmax;background:radial-gradient(circle,var(--aura-3) 0,transparent 64%);animation:orb3 56s ease-in-out infinite alternate}
+.bg-fx .o4{width:30vmax;height:30vmax;left:55vw;top:30vh;background:radial-gradient(circle,var(--aura-4) 0,transparent 66%);animation:orb4 34s ease-in-out infinite alternate}
+@keyframes orb1{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(14vw,10vh,0) scale(1.1)}100%{transform:translate3d(24vw,-2vh,0) scale(.96)}}
+@keyframes orb2{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(-12vw,20vh,0) scale(.92)}100%{transform:translate3d(-22vw,6vh,0) scale(1.08)}}
+@keyframes orb3{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(-16vw,-12vh,0) scale(1.12)}100%{transform:translate3d(10vw,-20vh,0) scale(1)}}
+@keyframes orb4{0%{transform:translate3d(0,0,0) scale(.9);opacity:.6}50%{opacity:1}100%{transform:translate3d(-30vw,-16vh,0) scale(1.2);opacity:.7}}
 body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background-image:radial-gradient(var(--grid-dot) 1px,transparent 1px);background-size:22px 22px;
-  -webkit-mask-image:linear-gradient(180deg,#000,transparent 70%);mask-image:linear-gradient(180deg,#000,transparent 70%)}
-@keyframes aura{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(2%,1.5%,0) scale(1.04)}100%{transform:translate3d(-2%,-1%,0) scale(1.02)}}
+  -webkit-mask-image:radial-gradient(ellipse 90% 70% at 50% 0%,#000 30%,transparent 75%);mask-image:radial-gradient(ellipse 90% 70% at 50% 0%,#000 30%,transparent 75%)}
 .side{background:var(--side-bg);backdrop-filter:saturate(1.4) blur(14px)}
 .card{transition:box-shadow .2s,transform .2s,border-color .2s}
 .card:hover{box-shadow:var(--card-hover)}
@@ -509,7 +514,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 .pv.light{background:#f6f7fb;color:#0f172a}.pv.light i{background:#fff;border-right:1px solid #e7e9f0}
 .pv.dark{background:#0b1020;color:#e5e9f2}.pv.dark i{background:#121a2e;border-right:1px solid #243049}
 .pv.auto{background:linear-gradient(135deg,#f6f7fb 50%,#0b1020 50%);color:#64748b}.pv.auto i{background:linear-gradient(135deg,#fff 50%,#121a2e 50%)}
-@media (prefers-reduced-motion:reduce){body::before,.login-hero::before,.login-hero::after,#view.enter{animation:none}}
+@media (prefers-reduced-motion:reduce){.bg-fx i,.login-hero::before,.login-hero::after,#view.enter{animation:none}}
 
 :root[data-theme="dark"]{
   color-scheme:dark;
@@ -522,7 +527,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   --shadow-lg:0 24px 60px -12px rgba(0,0,0,.6); --card-hover:0 10px 30px -12px rgba(0,0,0,.6),0 0 0 1px rgba(109,106,247,.18);
   --hover:#16203a; --col:#0e1628; --scroll:#2a3754; --line-strong:#2e3d5e; --glass:rgba(13,20,38,.72);
   --side-bg:rgba(13,20,38,.82);
-  --aura-1:rgba(99,102,241,.22); --aura-2:rgba(168,85,247,.16); --aura-3:rgba(14,165,233,.12); --grid-dot:rgba(255,255,255,.045);
+  --aura-1:rgba(99,102,241,.26); --aura-2:rgba(168,85,247,.18); --aura-3:rgba(14,165,233,.15); --aura-4:rgba(236,72,153,.08); --grid-dot:rgba(255,255,255,.045);
 }
 :root[data-theme="dark"] input:focus,:root[data-theme="dark"] select:focus,:root[data-theme="dark"] textarea:focus{border-color:#6d6af7}
 :root[data-theme="dark"] .c-violet{background:rgba(124,58,237,.16)} :root[data-theme="dark"] .c-sky{background:rgba(2,132,199,.16)}
@@ -1102,3 +1107,4 @@ body:has(#phoneDock) .toast{right:92px}
 .qdial + .presence{margin-left:0}
 .cp-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:8px 10px;border-radius:10px;background:var(--warn-50);color:var(--warn)}
 .cp-warn svg{flex-shrink:0;margin-top:1px}
+.inline-filters input,.inline-filters select{width:auto;min-width:150px}

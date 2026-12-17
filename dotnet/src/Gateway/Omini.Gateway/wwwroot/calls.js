@@ -460,7 +460,7 @@ async function callLog() {
 async function callReport() {
   const st = (callReport.st ||= { date_from: "", date_to: "", agent_id: "" }); // để trống: máy chủ tính 7 ngày gần nhất theo giờ Việt Nam
   const b = $("#clBody");
-  b.innerHTML = `<form class="card" id="crf"><div class="card-b" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+  b.innerHTML = `<form class="card" id="crf"><div class="card-b inline-filters" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <span class="lbl">Từ</span><input type="date" name="date_from" value="${st.date_from}"><span class="lbl">đến</span><input type="date" name="date_to" value="${st.date_to}">
       ${isManager() ? `<select name="agent_id"><option value="">Tất cả nhân viên</option>${S.users.map((u) => `<option value="${u.id}" ${String(st.agent_id) === String(u.id) ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>` : ""}
       <button class="btn primary">${icon("search", "sm")}Xem</button></div></form><div id="crOut" style="margin-top:16px"><div class="empty"><span class="spin"></span></div></div>`;
