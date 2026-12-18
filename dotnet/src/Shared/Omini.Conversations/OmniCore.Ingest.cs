@@ -90,6 +90,33 @@ public partial class OmniCore
         }
     }
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ProfileAt = new();
+    static string Placeholder(string channel, string extId) => $"Khách {Labels.Of(channel).ToLower()} #{(extId.Length > 4 ? extId[^4..] : extId)}";
+
+    /// <summary>Lấy lại tên / ảnh đại diện Messenger, Zalo khi lần trước chưa lấy được (thiếu quyền, lỗi mạng),
+    /// và làm mới ảnh mỗi ngày (link ảnh Facebook hết hạn sau vài ngày). Tên do nhân viên tự sửa thì giữ nguyên.</summary>
+    async Task RefreshProfile(Conversation conv)
+    {
+        if (conv.Channel is not ("messenger" or "zalo")) return;
+        var placeholder = string.IsNullOrEmpty(conv.Name) || conv.Name == Placeholder(conv.Channel, conv.ExternalUserId);
+        var key = $"{conv.Channel}:{conv.ExternalUserId}";
+        var wait = placeholder || string.IsNullOrEmpty(conv.Avatar) ? TimeSpan.FromMinutes(10) : TimeSpan.FromHours(24);
+        if (ProfileAt.TryGetValue(key, out var at) && Clock.Now - at < wait) return;
+        ProfileAt[key] = Clock.Now;
+        if (ProfileAt.Count > 20000) ProfileAt.Clear();
+        (string? Name, string? Avatar) p;
+        try { p = conv.Channel == "zalo" ? await ZaloProfile(conv.ExternalUserId) : await MessengerProfile(conv.ExternalUserId); }
+        catch (Exception e) { log.LogWarning("profile lookup failed: {Err}", e.Message); return; }
+        if (!string.IsNullOrEmpty(p.Avatar)) conv.Avatar = p.Avatar.Trunc(600);
+        if (placeholder && !string.IsNullOrEmpty(p.Name))
+        {
+            var old = conv.Name;
+            conv.Name = p.Name.Trunc(200);
+            if (conv.LeadId is int lid && await db.Leads.FindAsync(lid) is { } ld && ld.Name == old) ld.Name = conv.Name;
+            if (conv.CustomerId is int cid && await db.Customers.FindAsync(cid) is { } cu && cu.Name == old) cu.Name = conv.Name;
+        }
+    }
+
     /// <summary>Lưu một tin (vào hoặc ra) của kênh. Trả về null nếu trùng (nền tảng gửi lại / tin của chính mình).</summary>
     public async Task<Message?> Ingest(string channel, string userExtId, string? text, List<InAtt> attachments, string? extMsgId, long? tsMs,
         string direction = "in", string? name = null, string? contact = null, string? subject = null, string? avatar = null)
@@ -103,15 +130,15 @@ public partial class OmniCore
             (string? Name, string? Avatar) profile = (null, null);
             try
             {
+                ProfileAt[$"{channel}:{userExtId}"] = Clock.Now;
                 if (channel == "zalo") profile = await ZaloProfile(userExtId);
                 else if (channel == "messenger") profile = await MessengerProfile(userExtId);
             }
             catch (Exception e) { log.LogWarning("profile lookup failed: {Err}", e.Message); } // hồ sơ chỉ là best-effort
-            var tail = userExtId.Length > 4 ? userExtId[^4..] : userExtId;
             conv = new Conversation
             {
                 Channel = channel, ExternalUserId = userExtId, Status = "open", Priority = 1, CreatedAt = Clock.Now, LastMessageAt = Clock.Now,
-                Name = (profile.Name ?? name ?? $"Khách {Labels.Of(channel).ToLower()} #{tail}").Trunc(200),
+                Name = (profile.Name ?? name ?? Placeholder(channel, userExtId)).Trunc(200),
                 Avatar = profile.Avatar ?? avatar, Subject = subject, Contact = contact,
             };
             db.Conversations.Add(conv);
@@ -119,6 +146,7 @@ public partial class OmniCore
         }
         else
         {
+            if (direction == "in") await RefreshProfile(conv);
             if (!string.IsNullOrEmpty(contact) && string.IsNullOrEmpty(conv.Contact)) conv.Contact = contact;
             if (!string.IsNullOrEmpty(subject) && string.IsNullOrEmpty(conv.Subject)) conv.Subject = subject;
         }

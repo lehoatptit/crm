@@ -272,9 +272,11 @@ public partial class OmniCore
 
     async Task<(string? Name, string? Avatar)> MessengerProfile(string psid)
     {
-        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/{psid}?" + Qs(("fields", "first_name,last_name,profile_pic"), ("access_token", await FbToken())));
+        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/{psid}?" + Qs(("fields", "name,first_name,last_name,profile_pic"), ("access_token", await FbToken())));
+        if (data["error"] is JsonObject e) // ghi đúng lỗi Meta (FbCheck diễn giải theo ngữ cảnh gửi tin, không hợp với tra hồ sơ)
+            throw new ChannelError($"Messenger hồ sơ {psid}: ({S(e["code"])}) {S(e["message"])}");
         var d = FbCheck(st, data);
-        var name = string.Join(" ", new[] { S(d["last_name"]), S(d["first_name"]) }.Where(x => !string.IsNullOrEmpty(x)));
+        var name = string.Join(" ", new[] { S(d["last_name"]), S(d["first_name"]) }.Where(x => !string.IsNullOrEmpty(x))).NullIfEmpty() ?? S(d["name"]);
         return (name.NullIfEmpty(), S(d["profile_pic"]));
     }
 
