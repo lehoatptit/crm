@@ -122,6 +122,7 @@ Mỗi dòng có `svc=` cho biết service ghi. Nội dung tin nhắn trong log: 
 | `DB_POOL_SIZE`, `PG_MAX_CONNECTIONS` | Số kết nối CSDL |
 | `RECORDING_PATH` | Thư mục ghi âm của Asterisk gắn vào service telephony (chỉ đọc), vd `/var/spool/asterisk/monitor` |
 | `AMI_LOG_EVENTS` | `1` = ghi toàn bộ sự kiện AMI vào `logs/connection/ami.log` để dò lỗi |
+| `ORG_NAME`, `ORG_EMAIL`, `ORG_PHONE`, `ORG_ADDRESS` | Thông tin doanh nghiệp hiện trên trang công khai `/privacy` (chính sách quyền riêng tư) và `/data-deletion` (hướng dẫn xóa dữ liệu) — dán 2 link này vào Meta / Zalo khi đăng ký ứng dụng |
 | `TAG` | Nhãn phiên bản ảnh Docker (`omini-crm/<service>:TAG`) |
 
 ## 7. Kênh gọi điện (Asterisk / FreePBX)

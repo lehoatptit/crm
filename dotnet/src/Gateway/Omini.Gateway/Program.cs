@@ -97,6 +97,31 @@ IResult Page(HttpContext ctx, string html, string cache)
 app.MapGet("/", (HttpContext ctx) => Page(ctx, index, "no-cache, no-store, must-revalidate"));
 app.MapGet("/index.html", (HttpContext ctx) => Page(ctx, index, "no-cache, no-store, must-revalidate"));
 app.MapGet("/survey/{token}", (HttpContext ctx, string token) => Page(ctx, Read("survey.html"), "no-cache"));
+// Trang công khai cho Meta/Zalo (URL chính sách quyền riêng tư, hướng dẫn xóa dữ liệu). Thông tin lấy từ .env: ORG_NAME, ORG_EMAIL, ORG_PHONE, ORG_ADDRESS.
+string Legal(HttpContext ctx, string tpl)
+{
+    static string E(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
+    string Env(string k) => (Environment.GetEnvironmentVariable(k) ?? "").Trim();
+    var host = Env("PUBLIC_URL") is { Length: > 0 } pu && Uri.TryCreate(pu, UriKind.Absolute, out var u) ? u.Host : ctx.Request.Host.Host;
+    var org = Env("ORG_NAME") is { Length: > 0 } o ? o : host;
+    var rows = new List<string>();
+    if (Env("ORG_EMAIL") is { Length: > 0 } em) rows.Add($"<li>Email: <a href=\"mailto:{E(em)}\">{E(em)}</a></li>");
+    if (Env("ORG_PHONE") is { Length: > 0 } ph) rows.Add($"<li>Điện thoại / Phone: {E(ph)}</li>");
+    if (Env("ORG_ADDRESS") is { Length: > 0 } ad) rows.Add($"<li>Địa chỉ / Address: {E(ad)}</li>");
+    rows.Add("<li>Tin nhắn tới Fanpage của chúng tôi / Message our Facebook Page</li>");
+    var updated = File.GetLastWriteTimeUtc(Path.Combine(webRoot, "legal", tpl)).ToString("dd/MM/yyyy");
+    const string css = "*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Arial,sans-serif;background:#f4f5fb;color:#1f2937;line-height:1.65}"
+        + "main{max-width:820px;margin:32px auto;background:#fff;border-radius:16px;box-shadow:0 10px 40px rgba(17,24,39,.08);padding:36px 40px}"
+        + "h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 8px}.meta{color:#6b7280;font-size:13px;margin:0 0 22px}a{color:#4f46e5}"
+        + "hr{border:0;border-top:1px solid #e5e7eb;margin:34px 0 8px}ul,ol{padding-left:22px}@media(max-width:600px){main{margin:0;border-radius:0;padding:24px 18px}}";
+    return Read(Path.Combine("legal", tpl)).Replace("{{CSS}}", css).Replace("{{ORG}}", E(org)).Replace("{{HOST}}", E(host))
+        .Replace("{{UPDATED}}", updated).Replace("{{CONTACT}}", $"<ul>{string.Join("", rows)}</ul>");
+}
+foreach (var p in new[] { "/privacy", "/privacy-policy", "/chinh-sach-bao-mat" })
+    app.MapGet(p, (HttpContext ctx) => Page(ctx, Legal(ctx, "privacy.tpl"), "public, max-age=3600"));
+foreach (var p in new[] { "/data-deletion", "/xoa-du-lieu" })
+    app.MapGet(p, (HttpContext ctx) => Page(ctx, Legal(ctx, "data-deletion.tpl"), "public, max-age=3600"));
+app.MapGet("/terms", (HttpContext ctx) => Results.Redirect("/privacy"));
 app.MapGet("/api/health", () => Results.Json(new { ok = true }));
 app.MapGet("/healthz", () => Results.Json(new { ok = true, service = "gateway" }));
 
