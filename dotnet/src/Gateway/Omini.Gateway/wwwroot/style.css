@@ -596,6 +596,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 .fext.txt{background:var(--ok-50);color:var(--ok);border-color:#a7f3d0}
 .att-survey{display:flex;width:max-content;gap:6px;align-items:center;font-size:12px;font-weight:600;background:rgba(255,255,255,.2);border-radius:999px;padding:3px 10px;margin-top:6px}
 .bubble.in .att-survey{background:var(--warn-50);color:var(--warn)}
+.att-survey.bad{background:rgba(220,38,38,.18);color:#fecaca}
 .att-missing{opacity:.8}
 .att-pend{display:flex;flex-wrap:wrap;gap:8px}
 .pchip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:5px 6px 5px 6px;max-width:250px;font-size:12px}

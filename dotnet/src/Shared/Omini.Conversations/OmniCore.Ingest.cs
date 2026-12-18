@@ -116,7 +116,7 @@ public partial class OmniCore
             }
         var placeholder = string.IsNullOrEmpty(conv.Name) || conv.Name == Placeholder(conv.Channel, conv.ExternalUserId);
         var key = $"{conv.Channel}:{conv.ExternalUserId}";
-        var wait = placeholder || string.IsNullOrEmpty(conv.Avatar) ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(24);
+        var wait = placeholder ? TimeSpan.FromMinutes(5) : string.IsNullOrEmpty(conv.Avatar) ? TimeSpan.FromHours(6) : TimeSpan.FromHours(24);
         if (!force && ProfileAt.TryGetValue(key, out var at) && Clock.Now - at < wait) return null;
         ProfileAt[key] = Clock.Now;
         if (ProfileAt.Count > 20000) ProfileAt.Clear();

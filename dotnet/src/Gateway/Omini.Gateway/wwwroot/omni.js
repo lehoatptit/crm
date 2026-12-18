@@ -33,9 +33,9 @@ function slaChip(c) {
 const fsize = (n) => (n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1).replace(".0", "") + " MB");
 const extOf = (name) => ((name || "").split(".").pop() || "").slice(0, 4).toUpperCase();
 const stars = (n) => `<span class="stars" title="${n}/5">${"★".repeat(n)}<i>${"☆".repeat(5 - n)}</i></span>`;
-function attHtml(a) {
+function attHtml(a, failed) {
   if (a.type === "call" && typeof callAttHtml === "function") return callAttHtml(a);
-  if (a.type === "survey") return `<div class="att-survey">${icon("star", "sm")}Đã gửi khảo sát mức độ hài lòng</div>`;
+  if (a.type === "survey") return failed ? `<div class="att-survey bad">${icon("star", "sm")}Khảo sát chưa gửi được tới khách</div>` : `<div class="att-survey">${icon("star", "sm")}Đã gửi khảo sát mức độ hài lòng</div>`;
   const u = a.url;
   const label = a.name || { image: "Hình ảnh", file: "Tệp", audio: "Âm thanh", video: "Video", sticker: "Sticker" }[a.type] || "Đính kèm";
   if (!u) return `<span class="att-missing">[${esc(label)}]</span>`;
@@ -192,7 +192,7 @@ async function viewInbox(params) {
     if (m.direction === "note") return `<div class="note-msg"><b>${icon("note", "sm")}Ghi chú nội bộ · ${esc(m.sender_name || "")}</b>${esc(m.text)}<small>${hhmm(m.created_at)} · chỉ nhân viên nhìn thấy</small></div>`;
     const cls = m.status === "failed" ? "out failed" : m.direction;
     const atts = m.attachments || [], sv = atts.filter((a) => a.type === "survey"), files = atts.filter((a) => a.type !== "survey");
-    return `<div class="bubble ${cls}">${files.map(attHtml).join("")}${esc(m.text || "")}${sv.map(attHtml).join("")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Tự động") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
+    return `<div class="bubble ${cls}">${files.map(attHtml).join("")}${esc(m.text || "")}${sv.map((a) => attHtml(a, m.status === "failed")).join("")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Tự động") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
   };
   const renderMsgs = (msgs, append) => {
     const th = $("#thread");

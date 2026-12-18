@@ -240,7 +240,38 @@ public partial class OmniCore
     }
 
     // ---------------------------------------------------------------- Messenger
-    async Task<string> FbToken() => (await Settings()).Get("fb_page_token").NullIfEmpty() ?? throw new ChannelError("Chưa cấu hình Page access token Messenger");
+    // token đã dán → token Trang dùng thật (đã kiểm tra loại). Dán nhầm mã người dùng: tự đổi sang mã Trang qua me/accounts.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> FbResolved = new();
+
+    async Task<string> FbToken()
+    {
+        var raw = (await Settings()).Get("fb_page_token").NullIfEmpty() ?? throw new ChannelError("Chưa cấu hình Page access token Messenger");
+        if (FbResolved.TryGetValue(raw, out var ok)) return ok;
+        var (_, me, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me?" + Qs(("fields", "id,name"), ("metadata", "1"), ("access_token", raw)));
+        var typ = S(me["metadata"]?["type"]);
+        if (typ is null) return raw; // không xác định được (lỗi mạng / token hỏng) — để lệnh gọi thật báo lỗi
+        if (typ == "page")
+        {
+            FbResolved[raw] = raw;
+            if (S(me["id"]) is { Length: > 0 } pid && (await Settings()).Get("fb_page_id") != pid) { await SetSetting("fb_page_id", pid); await db.SaveChangesAsync(); }
+            return raw;
+        }
+        var (_, acc, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me/accounts?" + Qs(("fields", "id,name,access_token"), ("limit", "100"), ("access_token", raw)));
+        var pages = Arr(acc["data"]).OfType<JsonObject>().Where(x => !string.IsNullOrEmpty(S(x["access_token"]))).ToList();
+        var want = (await Settings()).Get("fb_page_id");
+        var page = pages.FirstOrDefault(x => S(x["id"]) == want) ?? (pages.Count == 1 ? pages[0] : null);
+        if (page is null)
+            throw new ChannelError(pages.Count == 0
+                ? $"Mã đã dán là mã NGƯỜI DÙNG ({S(me["name"])}) và tài khoản này không quản lý Trang nào (hoặc thiếu quyền pages_show_list) — hãy dán mã Trang"
+                : $"Mã đã dán là mã NGƯỜI DÙNG, tài khoản quản lý {pages.Count} Trang ({string.Join(", ", pages.Select(x => S(x["name"])))}) — hãy dán mã của đúng Trang cần kết nối");
+        var ptok = S(page["access_token"])!;
+        await SetSetting("fb_page_token", ptok); // lưu luôn mã Trang để các service khác dùng
+        await SetSetting("fb_page_id", S(page["id"]));
+        await db.SaveChangesAsync();
+        FbResolved[raw] = ptok; FbResolved[ptok] = ptok;
+        log.LogInformation("messenger: đã tự đổi mã người dùng sang mã Trang {Page}", S(page["name"]));
+        return ptok;
+    }
 
     static JsonObject FbCheck(int status, JsonObject data)
     {
@@ -275,25 +306,66 @@ public partial class OmniCore
 
     async Task<(string? Name, string? Avatar)> MessengerProfile(string psid)
     {
-        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/{psid}?" + Qs(("fields", "name,first_name,last_name,profile_pic"), ("access_token", await FbToken())));
-        if (data["error"] is JsonObject e) // ghi đúng lỗi Meta (FbCheck diễn giải theo ngữ cảnh gửi tin, không hợp với tra hồ sơ)
-            throw new ChannelError($"Messenger hồ sơ {psid}: ({S(e["code"])}) {S(e["message"])}");
+        var tok = await FbToken();
+        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/{psid}?" + Qs(("fields", "name,first_name,last_name,profile_pic"), ("access_token", tok)));
+        if (data["error"] is JsonObject e)
+        {
+            // Ứng dụng chưa được duyệt quyền tra hồ sơ (lỗi #3 / #10 / #230): lấy tên qua danh sách người tham gia hội thoại của Trang.
+            try
+            {
+                var (_, cv, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me/conversations?" + Qs(("platform", "messenger"), ("user_id", psid),
+                    ("fields", "participants"), ("access_token", tok)));
+                var who = Arr(cv["data"]).OfType<JsonObject>().SelectMany(x => Arr(x["participants"]?["data"]).OfType<JsonObject>())
+                    .FirstOrDefault(x => S(x["id"]) == psid);
+                if (S(who?["name"]) is { Length: > 0 } nm)
+                {
+                    string? pic = null;
+                    var (_, pi, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/{psid}/picture?" + Qs(("redirect", "0"), ("type", "large"), ("access_token", tok)));
+                    if (pi["data"]?["is_silhouette"]?.GetValueKind() != JsonValueKind.True) pic = S(pi["data"]?["url"]);
+                    return (nm, pic);
+                }
+            }
+            catch (Exception) { /* báo lỗi gốc bên dưới */ }
+            var code = e.Int("code");
+            var hint = code is 3 or 10 or 230 ? " — ứng dụng Meta chưa được duyệt quyền xem hồ sơ khách (Business Asset User Profile Access); tên sẽ tự hiện khi được duyệt" : "";
+            throw new ChannelError($"Messenger hồ sơ {psid}: ({S(e["code"])}) {S(e["message"])}{hint}");
+        }
         var d = FbCheck(st, data);
         var name = string.Join(" ", new[] { S(d["last_name"]), S(d["first_name"]) }.Where(x => !string.IsNullOrEmpty(x))).NullIfEmpty() ?? S(d["name"]);
         return (name.NullIfEmpty(), S(d["profile_pic"]));
     }
 
+    static readonly string[] FbNeed = ["pages_messaging", "pages_manage_metadata", "pages_read_engagement", "pages_read_user_content", "pages_manage_engagement"];
+
     async Task<string> MessengerTest()
     {
-        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me?" + Qs(("fields", "id,name"), ("metadata", "1"), ("access_token", await FbToken())));
+        var tok = await FbToken(); // tự đổi mã người dùng → mã Trang nếu cần
+        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me?" + Qs(("fields", "id,name"), ("metadata", "1"), ("access_token", tok)));
         var err = data["error"] as JsonObject ?? [];
-        if (S(data["metadata"]?["type"]) is { } typ && typ != "page")
-            throw new ChannelError($"Đây là mã truy cập NGƯỜI DÙNG ({S(data["name"])}), không phải mã của Trang — không gửi được tin nhắn. "
-                + "Trong Graph API Explorer chạy me/accounts bằng mã này rồi lấy access_token ở dòng Fanpage, dán vào ô Mã truy cập Trang");
         if (err.Int("code") == 190) throw new ChannelError("Page Access Token không hợp lệ hoặc đã hết hạn — hãy tạo token mới");
-        if (err.Int("code") is 10 or 100 or 200 && (S(err["message"]) ?? "").Contains("permission", StringComparison.OrdinalIgnoreCase))
-            return "token hợp lệ, nhắn tin Messenger dùng được — nhưng thiếu quyền pages_read_engagement nên CHƯA đọc/trả lời được bình luận bài viết: thêm quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement cho ứng dụng rồi tạo lại Page Access Token";
-        return S(FbCheck(st, data)["name"]).NullIfEmpty() ?? "OK";
+        if (S(data["metadata"]?["type"]) is { } typ && typ != "page")
+            throw new ChannelError("Mã truy cập không phải mã Trang — hãy dán mã Trang (lấy từ me/accounts)");
+        var name = S(data["name"]).NullIfEmpty() ?? "Trang";
+        if (err.Count > 0 && data["name"] is null) name = "(không đọc được tên Trang)";
+        // token tự kiểm tra chính nó: quyền đã cấp + hạn dùng
+        var notes = new List<string>();
+        try
+        {
+            var (_, dbg, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/debug_token?" + Qs(("input_token", tok), ("access_token", tok)));
+            var d = dbg["data"] as JsonObject ?? [];
+            var scopes = Arr(d["scopes"]).Select(x => S(x) ?? "").ToHashSet();
+            if (scopes.Count > 0)
+            {
+                if (!scopes.Contains("pages_messaging")) throw new ChannelError($"Mã Trang {name} thiếu quyền pages_messaging — không gửi được tin nhắn. Tạo lại mã có quyền này");
+                var miss = FbNeed.Where(x => !scopes.Contains(x)).ToList();
+                if (miss.Count > 0) notes.Add("thiếu quyền " + string.Join(", ", miss) + " (bình luận / webhook có thể không chạy)");
+            }
+            var exp = d["expires_at"] is { } e && e.GetValueKind() == JsonValueKind.Number ? e.GetValue<long>() : 0;
+            if (exp > 0) notes.Add($"mã sẽ HẾT HẠN lúc {Clock.FromUnixMs(exp * 1000).AddHours(7):HH:mm dd/MM} — nên dùng mã Trang lấy từ mã người dùng đã gia hạn để không hết hạn");
+        }
+        catch (ChannelError) { throw; }
+        catch (Exception) { /* debug_token chỉ để tham khảo */ }
+        return notes.Count == 0 ? $"{name} — đủ quyền, mã không hết hạn" : $"{name} — lưu ý: {string.Join("; ", notes)}";
     }
 
     // ---------------------------------------------------------------- WhatsApp Cloud API
