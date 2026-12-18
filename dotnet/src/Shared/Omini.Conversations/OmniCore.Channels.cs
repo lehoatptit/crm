@@ -284,7 +284,7 @@ public partial class OmniCore
         var err = data["error"] as JsonObject ?? [];
         if (err.Int("code") == 190) throw new ChannelError("Page Access Token không hợp lệ hoặc đã hết hạn — hãy tạo token mới");
         if (err.Int("code") is 10 or 100 or 200 && (S(err["message"]) ?? "").Contains("permission", StringComparison.OrdinalIgnoreCase))
-            return "token hợp lệ (thiếu quyền pages_read_engagement để đọc tên Trang — không ảnh hưởng nhắn tin)";
+            return "token hợp lệ, nhắn tin Messenger dùng được — nhưng thiếu quyền pages_read_engagement nên CHƯA đọc/trả lời được bình luận bài viết: thêm quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement cho ứng dụng rồi tạo lại Page Access Token";
         return S(FbCheck(st, data)["name"]).NullIfEmpty() ?? "OK";
     }
 
