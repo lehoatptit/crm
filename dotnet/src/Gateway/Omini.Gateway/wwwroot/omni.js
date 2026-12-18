@@ -345,7 +345,7 @@ async function viewInbox(params) {
     const box = $("#cinfo");
     const mineOrLead = lead || c.owner_id === S.me.id;
     const ownerSel = mineOrLead ? `<select id="cOwner">${agentOpts(c.owner_id)}</select>` : `<div class="t2">${esc(c.owner_name || (claimMode ? "Chờ tiếp nhận" : "Hàng đợi"))}</div>`;
-    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + (phoneish(c.contact) ? telLink(c.contact) : esc(c.contact)) : ""}</div></div>
+    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + (phoneish(c.contact) ? telLink(c.contact) : esc(c.contact)) : ""}</div>${c.channel === "messenger" || c.channel === "zalo" ? `<button class="btn sm" id="cProfile" style="margin-top:8px" title="Lấy lại tên và ảnh đại diện thật của khách từ ${c.channel === "zalo" ? "Zalo" : "Facebook"}">${icon("refresh", "sm")}Lấy tên &amp; ảnh từ ${c.channel === "zalo" ? "Zalo" : "Facebook"}</button>` : ""}</div>
       <section><h3>Phân công</h3><div class="mini-form">
         <label>Người xử lý${ownerSel}</label>
         <label>Nhóm<select id="cTeam" ${lead ? "" : "disabled"}>${teamOpts(c.team_id)}</select></label>
@@ -373,6 +373,11 @@ async function viewInbox(params) {
     $("#cSkill", box).onchange = (e) => patch({ skill: e.target.value });
     $("#cTags", box).onchange = (e) => patch({ tags: e.target.value }, "Đã lưu thẻ");
     $$("[data-tk]", box).forEach((b) => (b.onclick = () => ticketModal(c.sessions.find((x) => x.id === +b.dataset.tk), c, openConv)));
+    $("#cProfile", box)?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+      try { const r = await api("POST", `/conversations/${c.id}/profile`); toast(`Đã cập nhật: ${r.name}${r.avatar ? "" : " (không có ảnh)"}`); }
+      catch (err) { toast(err.message, true); return; }
+      openConv(); loadList();
+    }));
     $("#goLead", box)?.addEventListener("click", () => openDetail("lead", c.lead.id, openConv));
     $("#goCust", box)?.addEventListener("click", () => openDetail("customer", c.customer.id, openConv));
     $("#mkLead", box)?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("POST", `/conversations/${c.id}/lead`); toast("Đã tạo khách tiềm năng"); openConv(); }));

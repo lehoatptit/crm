@@ -95,20 +95,32 @@ public partial class OmniCore
 
     /// <summary>Lấy lại tên / ảnh đại diện Messenger, Zalo khi lần trước chưa lấy được (thiếu quyền, lỗi mạng),
     /// và làm mới ảnh mỗi ngày (link ảnh Facebook hết hạn sau vài ngày). Tên do nhân viên tự sửa thì giữ nguyên.</summary>
-    async Task RefreshProfile(Conversation conv)
+    /// <param name="force">Nhân viên bấm "Lấy tên & ảnh": bỏ qua giới hạn thời gian, ghi đè cả tên; lỗi ném ra để báo lên giao diện.</param>
+    public async Task RefreshProfile(Conversation conv, bool force = false)
     {
-        if (conv.Channel is not ("messenger" or "zalo")) return;
+        if (conv.Channel is not ("messenger" or "zalo"))
+        {
+            if (force) throw new ChannelError("Chỉ lấy được hồ sơ khách của Messenger và Zalo");
+            return;
+        }
         var placeholder = string.IsNullOrEmpty(conv.Name) || conv.Name == Placeholder(conv.Channel, conv.ExternalUserId);
         var key = $"{conv.Channel}:{conv.ExternalUserId}";
         var wait = placeholder || string.IsNullOrEmpty(conv.Avatar) ? TimeSpan.FromMinutes(10) : TimeSpan.FromHours(24);
-        if (ProfileAt.TryGetValue(key, out var at) && Clock.Now - at < wait) return;
+        if (!force && ProfileAt.TryGetValue(key, out var at) && Clock.Now - at < wait) return;
         ProfileAt[key] = Clock.Now;
         if (ProfileAt.Count > 20000) ProfileAt.Clear();
         (string? Name, string? Avatar) p;
         try { p = conv.Channel == "zalo" ? await ZaloProfile(conv.ExternalUserId) : await MessengerProfile(conv.ExternalUserId); }
-        catch (Exception e) { log.LogWarning("profile lookup failed: {Err}", e.Message); return; }
+        catch (Exception e)
+        {
+            log.LogWarning("profile lookup failed: {Err}", e.Message);
+            if (force) throw e as ChannelError ?? new ChannelError(e.Message);
+            return;
+        }
+        if (force && string.IsNullOrEmpty(p.Name) && string.IsNullOrEmpty(p.Avatar))
+            throw new ChannelError("Nền tảng không trả về tên / ảnh của khách này");
         if (!string.IsNullOrEmpty(p.Avatar)) conv.Avatar = p.Avatar.Trunc(600);
-        if (placeholder && !string.IsNullOrEmpty(p.Name))
+        if ((placeholder || force) && !string.IsNullOrEmpty(p.Name))
         {
             var old = conv.Name;
             conv.Name = p.Name.Trunc(200);

@@ -280,6 +280,17 @@ public static class ConversationApi
             return Dicts.Survey(sv);
         });
 
+        api.MapPost("/conversations/{cid:int}/profile", async (int cid, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var user = await ctx.CurrentUser(db);
+            var c = await GetConv(cid, user, db);
+            try { await core.RefreshProfile(c, force: true); }
+            catch (ChannelError e) { throw ApiError.Bad(e.Message); }
+            await db.SaveChangesAsync();
+            core.Poke.Send("conv");
+            return await ConvOut(c, db);
+        });
+
         api.MapPost("/conversations/{cid:int}/claim", async (int cid, HttpContext ctx, AppDb db, OmniCore core) =>
         {
             var user = await ctx.CurrentUser(db);
