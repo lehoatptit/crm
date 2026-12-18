@@ -56,6 +56,15 @@ public sealed class Worker(IServiceScopeFactory sf, ILogger<Worker> log) : Backg
                             log.LogInformation("worker.tick {Res}", string.Join(" ", r.Select(kv => $"{kv.Key}={kv.Value}")));
                             core.Poke.Send("tick");
                         }
+                        if (n % 3 == 1) // ~1 phút/lần: tự lấy tên & ảnh khách Messenger/Zalo còn thiếu
+                        {
+                            try
+                            {
+                                var got = await core.SweepProfiles();
+                                if (got > 0) log.LogInformation("profile.sweep updated={N}", got);
+                            }
+                            catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("profile sweep failed: {Err}", e.Message); }
+                        }
                         if (n % 3 == 0)
                         {
                             try

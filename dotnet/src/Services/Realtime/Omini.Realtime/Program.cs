@@ -100,6 +100,10 @@ sealed class Hub(IServiceScopeFactory sf, ILogger<Hub> log) : BackgroundService
             ["fb"] = S(await db.FbComments.MaxAsync(c => (int?)c.Id)),
             ["survey"] = S(await db.Surveys.MaxAsync(s => s.AnsweredAt)),
             ["call"] = S(await db.Calls.MaxAsync(c => (DateTime?)c.UpdatedAt)),
+            // tên / ảnh khách Messenger, Zalo vừa được lấy về (tên tạm "Khách ... #" → tên thật, có ảnh)
+            ["prof"] = S(await db.Conversations.Where(c => (c.Channel == "messenger" || c.Channel == "zalo")
+                && c.Avatar != null && c.Avatar != "").CountAsync()) + ":" + S(await db.Conversations.Where(c => (c.Channel == "messenger" || c.Channel == "zalo")
+                && c.Name != null && !c.Name.StartsWith("Khách ")).CountAsync()),
         };
     }
 

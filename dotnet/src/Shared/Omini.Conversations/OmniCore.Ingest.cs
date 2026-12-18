@@ -91,22 +91,33 @@ public partial class OmniCore
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ProfileAt = new();
+    static readonly HashSet<string> ProfileTok = []; // chữ ký token đang dùng, theo kênh 
     static string Placeholder(string channel, string extId) => $"Khách {Labels.Of(channel).ToLower()} #{(extId.Length > 4 ? extId[^4..] : extId)}";
 
     /// <summary>Lấy lại tên / ảnh đại diện Messenger, Zalo khi lần trước chưa lấy được (thiếu quyền, lỗi mạng),
     /// và làm mới ảnh mỗi ngày (link ảnh Facebook hết hạn sau vài ngày). Tên do nhân viên tự sửa thì giữ nguyên.</summary>
     /// <param name="force">Nhân viên bấm "Lấy tên & ảnh": bỏ qua giới hạn thời gian, ghi đè cả tên; lỗi ném ra để báo lên giao diện.</param>
-    public async Task RefreshProfile(Conversation conv, bool force = false)
+    /// <returns>null = bỏ qua (chưa đến lúc thử lại), true = đã tra được, false = tra lỗi.</returns>
+    public async Task<bool?> RefreshProfile(Conversation conv, bool force = false)
     {
         if (conv.Channel is not ("messenger" or "zalo"))
         {
             if (force) throw new ChannelError("Chỉ lấy được hồ sơ khách của Messenger và Zalo");
-            return;
+            return null;
         }
+        // Đổi token (vd. vừa thay mã Trang đủ quyền) → bỏ bộ đếm thời gian, thử lại ngay cho mọi khách.
+        var tok = (await Settings()).Get(conv.Channel == "zalo" ? "zalo_access_token" : "fb_page_token") ?? "";
+        var sig = $"{conv.Channel}:{tok.GetHashCode()}";
+        lock (ProfileTok)
+            if (!ProfileTok.Contains(sig))
+            {
+                foreach (var k in ProfileAt.Keys.Where(k => k.StartsWith(conv.Channel + ":")).ToList()) ProfileAt.TryRemove(k, out _);
+                ProfileTok.RemoveWhere(x => x.StartsWith(conv.Channel + ":")); ProfileTok.Add(sig);
+            }
         var placeholder = string.IsNullOrEmpty(conv.Name) || conv.Name == Placeholder(conv.Channel, conv.ExternalUserId);
         var key = $"{conv.Channel}:{conv.ExternalUserId}";
-        var wait = placeholder || string.IsNullOrEmpty(conv.Avatar) ? TimeSpan.FromMinutes(10) : TimeSpan.FromHours(24);
-        if (!force && ProfileAt.TryGetValue(key, out var at) && Clock.Now - at < wait) return;
+        var wait = placeholder || string.IsNullOrEmpty(conv.Avatar) ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(24);
+        if (!force && ProfileAt.TryGetValue(key, out var at) && Clock.Now - at < wait) return null;
         ProfileAt[key] = Clock.Now;
         if (ProfileAt.Count > 20000) ProfileAt.Clear();
         (string? Name, string? Avatar) p;
@@ -115,7 +126,7 @@ public partial class OmniCore
         {
             log.LogWarning("profile lookup failed: {Err}", e.Message);
             if (force) throw e as ChannelError ?? new ChannelError(e.Message);
-            return;
+            return false;
         }
         if (force && string.IsNullOrEmpty(p.Name) && string.IsNullOrEmpty(p.Avatar))
             throw new ChannelError("Nền tảng không trả về tên / ảnh của khách này");
@@ -127,6 +138,32 @@ public partial class OmniCore
             if (conv.LeadId is int lid && await db.Leads.FindAsync(lid) is { } ld && ld.Name == old) ld.Name = conv.Name;
             if (conv.CustomerId is int cid && await db.Customers.FindAsync(cid) is { } cu && cu.Name == old) cu.Name = conv.Name;
         }
+        return true;
+    }
+
+    /// <summary>Chạy nền: tự lấy tên / ảnh cho các hội thoại Messenger, Zalo còn tên tạm hoặc chưa có ảnh
+    /// (ví dụ tạo lúc token còn thiếu quyền). Gặp lỗi ở một kênh thì dừng kênh đó (thường cùng một nguyên nhân).</summary>
+    public async Task<int> SweepProfiles(int max = 25)
+    {
+        var cfg = await Settings();
+        var since = Clock.Now.AddDays(-30);
+        var n = 0;
+        foreach (var ch in new[] { "messenger", "zalo" })
+        {
+            if (string.IsNullOrEmpty(cfg.Get(ch == "zalo" ? "zalo_access_token" : "fb_page_token"))) continue;
+            var prefix = $"Khách {Labels.Of(ch).ToLower()} #";
+            var list = await db.Conversations.Where(c => c.Channel == ch && c.LastMessageAt >= since
+                    && (c.Name == null || c.Name.StartsWith(prefix) || c.Avatar == null || c.Avatar == ""))
+                .OrderByDescending(c => c.LastMessageAt).Take(max).ToListAsync();
+            foreach (var c in list)
+            {
+                var r = await RefreshProfile(c);
+                if (r == false) break;
+                if (r == true) n++;
+            }
+        }
+        if (n > 0) { await db.SaveChangesAsync(); poke.Send("conv"); }
+        return n;
     }
 
     /// <summary>Lưu một tin (vào hoặc ra) của kênh. Trả về null nếu trùng (nền tảng gửi lại / tin của chính mình).</summary>

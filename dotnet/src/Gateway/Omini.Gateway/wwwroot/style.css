@@ -1108,3 +1108,13 @@ body:has(#phoneDock) .toast{right:92px}
 .cp-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:8px 10px;border-radius:10px;background:var(--warn-50);color:var(--warn)}
 .cp-warn svg{flex-shrink:0;margin-top:1px}
 .inline-filters input,.inline-filters select{width:auto;min-width:150px}
+
+/* Tên & ảnh khách Messenger/Zalo: trạng thái tự tra hồ sơ */
+#cProfBox:empty{display:none}
+#cProfBox{margin-top:10px;display:grid;gap:8px;justify-items:center}
+.prof-wait{display:flex;align-items:center;gap:6px;font-size:12px}
+.prof-wait svg{animation:spin 1s linear infinite}
+.prof-err{display:flex;gap:6px;align-items:flex-start;text-align:left;font-size:12px;line-height:1.45;color:#b45309;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);border-radius:10px;padding:8px 10px}
+.prof-err svg{flex:none;margin-top:1px}
+:root[data-theme="dark"] .prof-err{color:#fbbf24}
+@keyframes spin{to{transform:rotate(360deg)}}

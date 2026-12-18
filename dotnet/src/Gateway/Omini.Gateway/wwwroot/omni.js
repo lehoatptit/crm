@@ -341,11 +341,47 @@ async function viewInbox(params) {
     $("#aiReply").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", `/ai/reply/${c.id}`); if (st.mode !== "reply") { st.mode = "reply"; await openConv(); } $("#msgText").value = r.text; $("#msgText").oninput(); $("#msgText").focus(); });
     pollUnread(); if (canSend || st.noteFor === c.id) ta.focus();
   }
+  // Tên & ảnh thật của khách Messenger/Zalo: tự tra khi mở hội thoại còn tên tạm / chưa có ảnh (mỗi hội thoại 1 lần mỗi 5 phút).
+  // Chỉ khi tra lỗi mới hiện lý do + nút thử lại.
+  const PROF = new Map();
+  function profAuto(c, box) {
+    const pb = $("#cProfBox", box);
+    if (!pb || (c.channel !== "messenger" && c.channel !== "zalo")) return;
+    const src = c.channel === "zalo" ? "Zalo" : "Facebook";
+    const need = /^Khách (messenger|zalo) #/i.test(c.name || "") || !c.avatar;
+    const st0 = PROF.get(c.id);
+    const cur = () => (st.active === c.id ? $("#cProfBox") : null); // khung có thể được vẽ lại trong lúc chờ
+    const show = (err) => {
+      const pb = cur(); if (!pb) return;
+      pb.innerHTML = `<div class="prof-err">${icon("info", "sm")}<span>Chưa lấy được tên &amp; ảnh ${src}: ${esc(err)}</span></div>
+        <button class="btn sm" id="cProfile" type="button">${icon("refresh", "sm")}Thử lại</button>`;
+      $("#cProfile", pb).onclick = (e) => { PROF.delete(c.id); run(e.currentTarget); };
+    };
+    const run = (btn) => {
+      PROF.set(c.id, { at: Date.now() });
+      if (!btn) wait();
+      const go = async () => {
+        try {
+          const r = await api("POST", `/conversations/${c.id}/profile`);
+          PROF.set(c.id, { at: Date.now(), ok: true });
+          if (btn) toast(`Đã cập nhật: ${r.name}`);
+          if (st.active === c.id) pollThread();
+          loadList();
+        } catch (err) { PROF.set(c.id, { at: Date.now(), err: err.message }); show(err.message); }
+      };
+      btn ? busy(btn, go) : go();
+    };
+    const wait = () => { const pb = cur(); if (pb) pb.innerHTML = `<div class="muted prof-wait">${icon("refresh", "sm")}Đang lấy tên &amp; ảnh từ ${src}…</div>`; };
+    if (!need) return;
+    if (st0?.err && Date.now() - st0.at < 300000) return show(st0.err);
+    if (st0 && !st0.ok && !st0.err && Date.now() - st0.at < 15000) return wait();
+    if (!st0 || (!st0.ok && Date.now() - st0.at > 300000)) run();
+  }
   function drawInfo(c) {
     const box = $("#cinfo");
     const mineOrLead = lead || c.owner_id === S.me.id;
     const ownerSel = mineOrLead ? `<select id="cOwner">${agentOpts(c.owner_id)}</select>` : `<div class="t2">${esc(c.owner_name || (claimMode ? "Chờ tiếp nhận" : "Hàng đợi"))}</div>`;
-    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + (phoneish(c.contact) ? telLink(c.contact) : esc(c.contact)) : ""}</div>${c.channel === "messenger" || c.channel === "zalo" ? `<button class="btn sm" id="cProfile" style="margin-top:8px" title="Lấy lại tên và ảnh đại diện thật của khách từ ${c.channel === "zalo" ? "Zalo" : "Facebook"}">${icon("refresh", "sm")}Lấy tên &amp; ảnh từ ${c.channel === "zalo" ? "Zalo" : "Facebook"}</button>` : ""}</div>
+    box.innerHTML = `<div class="who">${avatar(c.name, c.avatar, "lg", c.channel)}<h2>${esc(c.name)}</h2><div class="muted" style="font-size:12px;margin-top:4px">${CHN[c.channel]?.label || c.channel}${c.contact ? " · " + (phoneish(c.contact) ? telLink(c.contact) : esc(c.contact)) : ""}</div><div id="cProfBox"></div></div>
       <section><h3>Phân công</h3><div class="mini-form">
         <label>Người xử lý${ownerSel}</label>
         <label>Nhóm<select id="cTeam" ${lead ? "" : "disabled"}>${teamOpts(c.team_id)}</select></label>
@@ -373,11 +409,7 @@ async function viewInbox(params) {
     $("#cSkill", box).onchange = (e) => patch({ skill: e.target.value });
     $("#cTags", box).onchange = (e) => patch({ tags: e.target.value }, "Đã lưu thẻ");
     $$("[data-tk]", box).forEach((b) => (b.onclick = () => ticketModal(c.sessions.find((x) => x.id === +b.dataset.tk), c, openConv)));
-    $("#cProfile", box)?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      try { const r = await api("POST", `/conversations/${c.id}/profile`); toast(`Đã cập nhật: ${r.name}${r.avatar ? "" : " (không có ảnh)"}`); }
-      catch (err) { toast(err.message, true); return; }
-      openConv(); loadList();
-    }));
+    profAuto(c, box);
     $("#goLead", box)?.addEventListener("click", () => openDetail("lead", c.lead.id, openConv));
     $("#goCust", box)?.addEventListener("click", () => openDetail("customer", c.customer.id, openConv));
     $("#mkLead", box)?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("POST", `/conversations/${c.id}/lead`); toast("Đã tạo khách tiềm năng"); openConv(); }));
@@ -400,13 +432,14 @@ async function viewInbox(params) {
     threadBusy = true;
     try { await pollThread2(); } finally { threadBusy = false; }
   };
-  S.onRt = (k) => { if (["msg", "conv", "assign", "queue", "open", "closed", "survey"].some((x) => k.has(x))) { loadList(); pollThread(); } };
+  S.onRt = (k) => { if (["msg", "conv", "assign", "queue", "open", "closed", "survey"].some((x) => k.has(x))) { loadList(); pollThread(); }
+    if (k.has("prof")) { loadList(); if (st.active) pollThread(); } };
   S.timers.push(setInterval(() => { if (!S.rtLive) loadList(); }, 7000), setInterval(loadList, 30000));
   S.timers.push(setInterval(() => { if (!S.rtLive) pollThread(); }, 3000));
   async function pollThread2() {
     const c = await api("GET", `/conversations/${st.active}?after=${lastMsgId}`).catch(() => null);
     if (!c) return;
-    if (c.owner_id !== chatData.owner_id || c.status !== chatData.status) {
+    if (c.owner_id !== chatData.owner_id || c.status !== chatData.status || c.name !== chatData.name || c.avatar !== chatData.avatar) {
       const ta = $("#msgText"), draft = ta && ta.value;
       await openConv();
       if (draft && $("#msgText")) $("#msgText").value = draft;
