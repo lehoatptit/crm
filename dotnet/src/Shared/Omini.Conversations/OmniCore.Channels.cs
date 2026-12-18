@@ -249,6 +249,9 @@ public partial class OmniCore
             var e = data["error"] as JsonObject ?? [];
             var msg = S(e["message"]) ?? status.ToString();
             if (e.Int("code") == 10 || e.Int("error_subcode") == 2018278) msg = "Đã quá 24 giờ kể từ tin nhắn cuối của khách, Messenger không cho phép gửi";
+            else if (e.Int("code") == 100 && e.Int("error_subcode") == 33 && msg.Contains("'me'"))
+                msg = "Mã truy cập Trang sai loại (đang là mã người dùng) hoặc thiếu quyền — vào Kênh kết nối, dán Page Access Token lấy từ me/accounts rồi bấm Kiểm tra kết nối";
+            else if (e.Int("code") == 190) msg = "Page Access Token không hợp lệ hoặc đã hết hạn — hãy tạo token mới";
             throw new ChannelError($"Messenger: {msg}");
         }
         return data;
@@ -282,8 +285,11 @@ public partial class OmniCore
 
     async Task<string> MessengerTest()
     {
-        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me?" + Qs(("fields", "name"), ("access_token", await FbToken())));
+        var (st, data, _) = await Call("messenger", HttpMethod.Get, $"{FbGraph}/me?" + Qs(("fields", "id,name"), ("metadata", "1"), ("access_token", await FbToken())));
         var err = data["error"] as JsonObject ?? [];
+        if (S(data["metadata"]?["type"]) is { } typ && typ != "page")
+            throw new ChannelError($"Đây là mã truy cập NGƯỜI DÙNG ({S(data["name"])}), không phải mã của Trang — không gửi được tin nhắn. "
+                + "Trong Graph API Explorer chạy me/accounts bằng mã này rồi lấy access_token ở dòng Fanpage, dán vào ô Mã truy cập Trang");
         if (err.Int("code") == 190) throw new ChannelError("Page Access Token không hợp lệ hoặc đã hết hạn — hãy tạo token mới");
         if (err.Int("code") is 10 or 100 or 200 && (S(err["message"]) ?? "").Contains("permission", StringComparison.OrdinalIgnoreCase))
             return "token hợp lệ, nhắn tin Messenger dùng được — nhưng thiếu quyền pages_read_engagement nên CHƯA đọc/trả lời được bình luận bài viết: thêm quyền pages_read_engagement, pages_read_user_content, pages_manage_engagement cho ứng dụng rồi tạo lại Page Access Token";
