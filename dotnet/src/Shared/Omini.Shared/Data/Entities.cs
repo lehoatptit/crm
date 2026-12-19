@@ -307,6 +307,42 @@ public class FbComment
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 
+/// <summary>Bài soạn trong CRM để đăng lên Fanpage: nháp → (chờ duyệt) → hẹn giờ / đang đăng → đã đăng | lỗi | bị từ chối.</summary>
+public class FbPagePost
+{
+    public int Id { get; set; }
+    public string Status { get; set; } = "draft";     // draft | pending | scheduled | publishing | published | failed | rejected
+    public string Kind { get; set; } = "photo";       // photo | video | link | text
+    public string? Message { get; set; }
+    public string? Link { get; set; }
+    public string? Media { get; set; }                // JSON mảng id tệp tải lên (files.uploads), theo thứ tự
+    public DateTime? ScheduledAt { get; set; }        // giờ đăng (UTC); null = đăng ngay khi duyệt / bấm đăng
+    public string? FirstComment { get; set; }         // bình luận đầu tiên của Trang sau khi đăng
+    public int? AssigneeId { get; set; }              // nhân viên phụ trách bình luận của bài
+    public int? CreatedBy { get; set; }
+    public int? ApprovedBy { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+    public string? RejectReason { get; set; }
+    public string? FbPostId { get; set; }             // id bài trên Facebook sau khi đăng
+    public string? FbVideoId { get; set; }
+    public string? Error { get; set; }
+    public int Attempts { get; set; }
+    public DateTime? PublishedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+    public DateTime UpdatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Mẫu bài viết Fanpage (khuyến mãi, chúc lễ, tuyển dụng...).</summary>
+public class FbPostTemplate
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Category { get; set; }
+    public string Message { get; set; } = "";
+    public int? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+}
+
 // ======================================================= schema files
 public class Upload
 {

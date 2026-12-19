@@ -207,6 +207,7 @@ async function boot() {
   rtConnect();
   if (typeof callsInit === "function") callsInit();
   if (typeof tsInit === "function") tsInit();
+  if (typeof fbpInit === "function") fbpInit();
   clearInterval(S.hbTimer); S.hbTimer = setInterval(heartbeat, 60000);
   route();
 }
@@ -265,7 +266,7 @@ const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.rol
 
 /* ------------------------------------------------------------ router */
 const ROUTES = {
-  home: ["Bảng điều khiển", viewHome], dashboard: ["Tổng quan kinh doanh", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
+  home: ["Bảng điều khiển", viewHome], dashboard: ["Tổng quan kinh doanh", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Fanpage", viewPosts], fbhome: ["Tổng quan Fanpage", () => viewFbHome()], fbposts: ["Bài viết & lịch đăng", (p) => viewFbPosts(p)], fbnew: ["Tạo bài viết", (p) => viewFbNew(p)], fbtpl: ["Mẫu bài viết", () => viewFbTpl()], fbcfg: ["Cài đặt Fanpage", () => viewFbCfg()], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
   routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], calls: ["Cuộc gọi", (p) => viewCalls(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
   dial: ["Gọi tiếp", (p) => viewDial(p)], campaigns: ["Chiến dịch gọi", (p) => viewCampaigns(p)], tsdata: ["Kho data & phân bổ", (p) => viewTsData(p)], callbacks: ["Lịch gọi lại", (p) => viewCallbacks(p)], tsreport: ["Báo cáo telesale", (p) => viewTsReport(p)],
@@ -747,7 +748,7 @@ async function viewPosts(params) {
   if (params.get("tab")) st.tab = params.get("tab");
   const v = $("#view");
   const lead = isManager();
-  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Bài viết Fanpage</h1><p>Bài đăng của Trang tự hiện ở đây. ${lead ? "Phân bổ bài viết hoặc từng bình luận cho nhân viên" : "Trả lời các bình luận được giao cho bạn"} — trả lời sẽ đăng lên Facebook dưới tên Trang.</p></div>
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Bình luận Fanpage</h1><p>Bài đăng của Trang tự hiện ở đây. ${lead ? "Phân bổ bài viết hoặc từng bình luận cho nhân viên" : "Trả lời các bình luận được giao cho bạn"} — trả lời sẽ đăng lên Facebook dưới tên Trang.</p></div>
       <div class="seg" id="ptab"><button data-t="posts">${icon("post", "sm")}Bài viết</button><button data-t="queue">${icon("inbox", "sm")}${lead ? "Bình luận cần xử lý" : "Bình luận của tôi"}</button></div>
       ${lead ? `<button class="btn" id="syncFb">${icon("refresh", "sm")}Đồng bộ từ Facebook</button>` : ""}</div>
     <div id="pbody"></div>`;

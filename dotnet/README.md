@@ -168,6 +168,21 @@ Tên tệp là mã ngẫu nhiên (không đoán được đường dẫn); tên 
 - **Bài đăng video / reels** hiện nút ▶ và phát ngay trong CRM; link phát lấy mới từ Facebook mỗi lần xem (link video của Facebook có hạn).
 - Quyền Page Access Token cần: `pages_read_engagement`, `pages_read_user_content`, `pages_manage_engagement`.
 
+## 6c. Quản lý Fanpage (nhóm menu «Fanpage Facebook»)
+
+| Mục | Chức năng |
+|---|---|
+| **Tổng quan Fanpage** | người theo dõi, lượt tiếp cận, tương tác, bình luận chờ, thời gian trả lời TB, bài nổi bật, giờ đăng hiệu quả (số liệu Facebook, lưu đệm 5 phút) |
+| **Bài viết & lịch đăng** | bài soạn trong CRM theo trạng thái (đã đăng · đã lên lịch · chờ duyệt · nháp · lỗi), lịch tháng, kéo thả đổi ngày hẹn, Đăng ngay / Hủy hẹn / Duyệt / Từ chối / Thử lại |
+| **Tạo bài viết** | soạn + xem trước kiểu Facebook (máy tính / điện thoại): ảnh & album (≤ 10), video, liên kết, chỉ chữ; emoji, hashtag, mẫu, **AI viết / viết lại**; đăng ngay · hẹn giờ (2 phút – 75 ngày, gợi ý giờ vàng) · gửi duyệt; bình luận đầu tiên của Trang; nhân viên phụ trách bình luận; tự lưu nháp 20 giây |
+| **Bình luận cần xử lý** | trả lời, Thích, sticker, ảnh / GIF / video, cảm xúc (mục 6b) |
+| **Mẫu bài viết** | lưu bài hay dùng theo nhóm, có 4 mẫu dựng sẵn |
+| **Cài đặt Fanpage** | trạng thái kết nối & quyền của mã Trang, nhân viên / bình luận đầu mặc định, giờ vàng, bắt buộc duyệt bài, **tự trả lời bình luận theo từ khóa** |
+
+Cách hoạt động: bài hẹn giờ do **CRM tự đăng** (service `channels` kiểm tra mỗi 20 giây), không phụ thuộc lịch của Facebook; ảnh / video được Facebook tải từ `PUBLIC_URL` nên phải là HTTPS truy cập được từ Internet. Tệp tải lên nằm ở `uploads/facebook/posts/`. Video giới hạn theo `UPLOAD_MAX_MB` (mặc định 25 MB — tăng trong `.env` nếu đăng video dài; Nginx cũng cần `client_max_body_size` tương ứng). Bài đã đăng lên Facebook không xóa / sửa từ CRM.
+
+Quyền mã Trang: **`pages_manage_posts`** (đăng bài), `pages_manage_engagement`, `pages_read_engagement`, `pages_read_user_content`, **`read_insights`** (Tổng quan đầy đủ). Thiếu quyền nào, mục *Cài đặt Fanpage* báo rõ.
+
 ## 7. Kênh gọi điện (Asterisk / FreePBX)
 
 Tính năng: popup thông tin khách khi máy lẻ đổ chuông, click-to-call (bấm số ở mọi nơi), softphone trên trình duyệt (WebRTC), lịch sử + nghe/tải ghi âm, báo cáo cuộc gọi. Mỗi cuộc gọi kết thúc thành một tin trong **Hộp thư đa kênh** (kênh «Cuộc gọi») — gọi nhỡ vào hàng chờ để gọi lại như các kênh chat.

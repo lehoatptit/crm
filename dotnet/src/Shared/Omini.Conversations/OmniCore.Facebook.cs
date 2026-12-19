@@ -74,6 +74,11 @@ public partial class OmniCore
         if (!string.IsNullOrEmpty(videoId)) post.VideoId = videoId;
         if (updated is not null) post.FbUpdatedAt = ParseTime(updated);
         await db.SaveChangesAsync();
+        if (!string.IsNullOrEmpty(videoId) && await db.FbPagePosts.FirstOrDefaultAsync(x => x.FbVideoId == videoId && x.FbPostId == null) is { } pp)
+        {
+            pp.FbPostId = fbId; post.OwnerId ??= pp.AssigneeId;
+            await db.SaveChangesAsync();
+        }
         return post;
     }
 
@@ -120,6 +125,7 @@ public partial class OmniCore
         }
         db.FbComments.Add(c);
         await db.SaveChangesAsync();
+        if (!isPage) await AutoReply(c);
         return c;
     }
 

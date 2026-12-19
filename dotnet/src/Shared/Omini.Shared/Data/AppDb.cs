@@ -40,6 +40,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<InternalRead> InternalReads => Set<InternalRead>();
     public DbSet<FbPost> FbPosts => Set<FbPost>();
     public DbSet<FbComment> FbComments => Set<FbComment>();
+    public DbSet<FbPagePost> FbPagePosts => Set<FbPagePost>();
+    public DbSet<FbPostTemplate> FbPostTemplates => Set<FbPostTemplate>();
     public DbSet<Upload> Uploads => Set<Upload>();
     public DbSet<Setting> Settings => Set<Setting>();
     public DbSet<Call> Calls => Set<Call>();
@@ -72,6 +74,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         (typeof(InternalRead), "omni", "internal_reads"),
         (typeof(FbPost), "social", "fb_posts"),
         (typeof(FbComment), "social", "fb_comments"),
+        (typeof(FbPagePost), "social", "page_posts"),
+        (typeof(FbPostTemplate), "social", "post_templates"),
         (typeof(Upload), "files", "uploads"),
         (typeof(Setting), "system", "settings"),
         (typeof(Call), "voice", "calls"),
@@ -210,6 +214,14 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.HasIndex(x => x.PostId); e.HasIndex(x => x.ParentFbId); e.HasIndex(x => x.CreatedTime); e.HasIndex(x => x.Status); e.HasIndex(x => x.AssigneeId);
             e.Property(x => x.AttachmentType).HasMaxLength(30); e.Property(x => x.Reactions).HasMaxLength(400); e.Property(x => x.PageReaction).HasMaxLength(10);
         });
+        b.Entity<FbPagePost>(e =>
+        {
+            e.Property(x => x.Status).HasMaxLength(12); e.Property(x => x.Kind).HasMaxLength(10); e.Property(x => x.Link).HasMaxLength(1000);
+            e.Property(x => x.Media).HasMaxLength(2000); e.Property(x => x.FirstComment).HasMaxLength(2000); e.Property(x => x.RejectReason).HasMaxLength(500);
+            e.Property(x => x.FbPostId).HasMaxLength(100); e.Property(x => x.FbVideoId).HasMaxLength(100); e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasIndex(x => new { x.Status, x.ScheduledAt }); e.HasIndex(x => x.FbPostId); e.HasIndex(x => x.CreatedBy);
+        });
+        b.Entity<FbPostTemplate>(e => { e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Category).HasMaxLength(60); });
         b.Entity<Upload>(e =>
         {
             e.Property(x => x.Token).HasMaxLength(40); e.HasIndex(x => x.Token).IsUnique();

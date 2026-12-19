@@ -15,4 +15,5 @@ var api = app.MapGroup("/api");
 ConversationApi.Map(api);
 AdminApi.Map(api);
 FacebookApi.Map(api);
+FanpageApi.Map(api);
 app.Run();

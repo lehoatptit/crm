@@ -27,7 +27,7 @@ var services = new Dictionary<string, (string Url, string[] Prefixes)>
     ["identity"] = (Url("IDENTITY_URL", "http://identity:8080"), ["/api/auth", "/api/users", "/api/teams"]),
     ["crm"] = (Url("CRM_URL", "http://crm:8080"), ["/api/customers", "/api/leads", "/api/deals", "/api/tasks", "/api/activities",
         "/api/dashboard", "/api/export", "/api/import", "/api/public", "/api/ai/score-lead", "/api/ai/email", "/api/ai/summary", "/api/ai/ask"]),
-    ["omnichannel"] = (Url("OMNICHANNEL_URL", "http://omnichannel:8080"), ["/api/conversations", "/api/tickets", "/api/channels", "/api/fb",
+    ["omnichannel"] = (Url("OMNICHANNEL_URL", "http://omnichannel:8080"), ["/api/conversations", "/api/tickets", "/api/channels", "/api/fb", "/api/fanpage",
         "/api/me", "/api/monitor", "/api/routing", "/api/quick-replies", "/api/internal", "/api/history", "/api/email", "/api/ai/reply"]),
     ["channels"] = (Url("CHANNELS_URL", "http://channels:8080"), ["/api/webhooks", "/api/livechat", "/api/survey"]),
     ["files"] = (Url("FILES_URL", "http://files:8080"), ["/api/uploads", "/files"]),
@@ -69,7 +69,7 @@ string Read(string f) => File.ReadAllText(Path.Combine(webRoot, f), Encoding.UTF
 string AssetVersion()
 {
     using var sha = SHA256.Create();
-    foreach (var f in new[] { "app.js", "omni.js", "home.js", "calls.js", "telesale.js", "style.css", "index.html" })
+    foreach (var f in new[] { "app.js", "omni.js", "home.js", "calls.js", "telesale.js", "fanpage.js", "style.css", "index.html" })
     {
         var p = Path.Combine(webRoot, f);
         if (!File.Exists(p)) continue;
@@ -83,7 +83,7 @@ var version = AssetVersion();
 string IndexHtml()
 {
     var html = Read("index.html");
-    foreach (var a in new[] { "/style.css", "/omni.js", "/home.js", "/calls.js", "/telesale.js", "/app.js" }) html = html.Replace($"\"{a}\"", $"\"{a}?v={version}\"");
+    foreach (var a in new[] { "/style.css", "/omni.js", "/home.js", "/calls.js", "/telesale.js", "/fanpage.js", "/app.js" }) html = html.Replace($"\"{a}\"", $"\"{a}?v={version}\"");
     return html;
 }
 var index = IndexHtml();

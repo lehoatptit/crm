@@ -79,6 +79,7 @@ public static partial class FileStore
             "customer" => $"customer/{ch}",
             "facebook-comment" => "facebook/comments",
             "facebook-reply" => "facebook/replies",
+            "facebook-post" => "facebook/posts",
             _ => $"agent/{ch}",
         };
     }
