@@ -1774,3 +1774,17 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .qs-badge{font-size:11px;font-weight:600;white-space:nowrap;padding:2px 8px;border-radius:999px;color:var(--warn);background:var(--warn-50)}
 .qs-th-s{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
 .qs-tabs{flex-wrap:nowrap!important;overflow-x:auto}.qs-tabs button{padding:6px 7px!important;font-size:11.5px!important;white-space:nowrap}
+
+/* tinh chỉnh bố cục: thanh công cụ danh sách, tab bối cảnh, trạng thái trả lời */
+.qw-tools{display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:8px}.qw-tools .search{grid-column:1/-1;flex:none!important}.qw-tools select{width:100%!important;max-width:none!important;min-width:0}.qw-tools .btn{white-space:nowrap}
+.qs-tabs{display:grid!important;grid-template-columns:1fr 1fr;gap:4px;overflow:visible!important}.qs-tabs button{padding:7px 8px!important;font-size:12px!important;text-align:center}
+.qs-fs{display:flex;gap:6px;flex-wrap:wrap}.qs-fs button{font:inherit;font-size:12px;padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-2);cursor:pointer}.qs-fs button.on{border-color:var(--primary);color:var(--primary);background:rgba(99,102,241,.12);font-weight:600}
+.qs-badge.ok{color:var(--ok);background:rgba(34,197,94,.14)}
+.qs-st{font-size:11px;font-weight:600;margin:1px 0 2px}.qs-st.wait{color:var(--warn)}.qs-st.ok{color:var(--ok)}.qs-st.done{color:var(--muted)}
+.qs-th-p{flex-wrap:wrap}.qs-ptitle{max-width:100%}
+.qs-mh{flex-wrap:wrap}
+@media (max-width:1450px){.qw{grid-template-columns:minmax(320px,380px) minmax(0,1fr)}}
+/* thu phóng / màn hẹp: các hàng chip, bộ lọc tự xuống dòng thay vì tràn ngang trang */
+.mon-teamsbar,.mon-teams,.mon-tools,.mon-quick,.tpre,.mon-right{flex-wrap:wrap;max-width:100%;min-width:0}
+.mon-teams .tchip{max-width:100%}.qchip,.tchip{white-space:normal}
+.qw-bar .seg{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.qw-bar .seg::-webkit-scrollbar{display:none}.qw-bar .seg button{white-space:nowrap;padding:6px 9px;font-size:12.5px;flex:1 1 auto}

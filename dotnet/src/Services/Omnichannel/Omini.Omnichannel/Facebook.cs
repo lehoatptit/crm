@@ -256,11 +256,11 @@ public static class FacebookApi
             var items = page.Select(g => new
             {
                 id = g.Target.Id, root = g.Key, post_id = g.Target.PostId, post = (posts.GetValueOrDefault(g.Target.PostId) ?? "").Trunc(90), first_time = g.First, last_time = g.Last,
-                replies = g.Replies, reactions = g.React, pending = g.Pending, more = Math.Max(0, g.Items.Count - 10),
+                replies = g.Replies, reactions = g.React, pending = g.Pending, answered = !g.Pending && g.Items.Any(x => !x.IsPage), more = Math.Max(0, g.Items.Count - 10),
                 messages = g.Items.TakeLast(10).Select(x => new
                 {
                     x.Id, from_name = x.IsPage ? "Trang" : x.FromName, is_page = x.IsPage, mine = !x.IsPage && x.FromId == c.FromId, message = (x.Message ?? "").Trunc(400), x.CreatedTime,
-                    by = nm.Get(x.RepliedBy), x.AttachmentType, x.Status, x.ReactionTotal,
+                    by = nm.Get(x.RepliedBy), x.AttachmentType, x.Status, x.ReactionTotal, x.RepliedAt,
                 }).ToList(),
             }).ToList();
             return Results.Json(new { mode, total = list.Count, more = sk + tk < list.Count, items }, J.Opts);
