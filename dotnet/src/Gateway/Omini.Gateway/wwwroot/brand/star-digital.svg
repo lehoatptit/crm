@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Star Digital Platform">
+  <defs>
+    <linearGradient id="sdp-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset=".45" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="sdp-glow" cx="24" cy="18" r="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sdp-star" x1="20" y1="12" x2="44" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#ffe4f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#sdp-bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#sdp-glow)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/>
+  <!-- quỹ đạo số -->
+  <path d="M12 41c8 6.5 26 7.5 39-2" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 5.2"/>
+  <!-- ngôi sao chính -->
+  <path d="M32 11.5c1.3 9.4 5.3 14.6 15.5 16.5-10.2 1.9-14.2 7.1-15.5 16.5-1.3-9.4-5.3-14.6-15.5-16.5 10.2-1.9 14.2-7.1 15.5-16.5z" fill="url(#sdp-star)"/>
+  <!-- sao phụ + điểm ảnh -->
+  <path d="M47.5 39c.5 3.3 1.9 5 5.5 5.6-3.6.6-5 2.3-5.5 5.6-.5-3.3-1.9-5-5.5-5.6 3.6-.6 5-2.3 5.5-5.6z" fill="#fff" fill-opacity=".9"/>
+  <rect x="15" y="14" width="4" height="4" rx="1.2" fill="#fff" fill-opacity=".75"/>
+  <rect x="20.5" y="14" width="2.6" height="2.6" rx=".8" fill="#fff" fill-opacity=".45"/>
+  <rect x="15" y="19.5" width="2.6" height="2.6" rx=".8" fill="#fff" fill-opacity=".45"/>
+</svg>

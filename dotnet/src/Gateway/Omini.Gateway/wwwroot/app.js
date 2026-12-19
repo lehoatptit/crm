@@ -300,6 +300,7 @@ function setTheme(pref) { try { localStorage.setItem(THEME_KEY, pref); } catch {
 darkMQ.addEventListener?.("change", () => themePref() === "auto" && applyTheme());
 $("#themeBtn")?.addEventListener("click", () => { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); if (location.hash.startsWith("#/settings")) viewSettings(); });
 applyTheme();
+$$(".cp-year").forEach((el) => (el.textContent = new Date().getFullYear()));
 
 function route() {
   clearTimers();
