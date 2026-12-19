@@ -1067,7 +1067,11 @@ async function drawQueue() {
         <div class="qs-stats"><div><b>${cu.total}</b><span>bình luận</span></div><div><b>${cu.handled}</b><span>đã xử lý</span></div><div class="${cu.pending ? "warn" : ""}"><b>${cu.pending}</b><span>đang chờ</span></div></div>
         <div class="qs-meta"><span>Lần đầu: ${cu.first_seen ? fmtDate(cu.first_seen) : "—"}</span><span>Gần nhất: ${cu.last_seen ? ago(cu.last_seen) : "—"}</span></div>
         ${cu.lead_id ? `<div class="qs-act"><a class="btn sm" data-lead="${cu.lead_id}">★ Xem khách tiềm năng</a></div>` : '<p class="muted qs-note">Chưa là khách tiềm năng — bấm <b>Tạo khách tiềm năng</b> dưới bình luận để lưu vào CRM.</p>'}
-        ${cu.recent.length ? `<div class="qs-h2">Bình luận trước đó</div>${cu.recent.map((r) => `<div class="qs-his" data-sel="${r.id}"><small class="muted">${ago(r.created_time)}${r.post ? " · " + esc(r.post) : ""}</small><div>${esc(r.message || "[đính kèm]")}</div></div>`).join("")}` : ""}</div>` : "";
+        ${cu.recent.length ? `<div class="qs-h2">Hội thoại trước đó (${cu.recent.length})</div>${cu.recent.map((r) => `<div class="qs-th" data-sel="${r.id}" title="Bấm để mở hội thoại này">
+          <div class="qs-th-h"><small class="muted">${fmtTime(r.created_time)}${r.post ? " · " + esc(r.post) : ""}</small></div>
+          ${r.messages.map((m) => `<div class="qs-m ${m.is_page ? "page" : m.mine ? "mine" : "other"}"><div class="qs-mh"><b>${m.is_page ? "Trang" + (m.by ? " · " + esc(m.by) : "") : esc(m.from_name || "Người dùng") + (m.mine ? "" : " (người khác)")}</b><small>${ago(m.created_time)}</small></div>
+            <div class="qs-mt">${esc(m.message || (m.attachment_type ? "[" + ({ photo: "Ảnh", sticker: "Sticker", animated_image: "Ảnh động", video: "Video" }[m.attachment_type] || "Đính kèm") + "]" : ""))}</div></div>`).join("")}
+          ${r.more ? `<small class="muted">… và ${r.more} bình luận trước đó trong chuỗi</small>` : ""}</div>`).join("")}` : ""}</div>` : "";
     return postCard + custCard;
   };
   let reqSeq = 0;

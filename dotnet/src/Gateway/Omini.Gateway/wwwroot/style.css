@@ -1758,3 +1758,9 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .qw-tools{flex-wrap:wrap}.qw-tools .search{flex:1 1 150px;min-width:0}.qw-tools select{flex:0 0 auto;width:auto;max-width:140px}
 .qw-bulk select{flex:1 1 130px;min-width:110px;max-width:200px;width:auto}
 .qd-thread .cmt .cbub{max-width:100%}
+
+.qs-th{display:flex;flex-direction:column;gap:5px;padding:9px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);cursor:pointer}.qs-th:hover{border-color:var(--primary)}
+.qs-m{padding:6px 9px;border-radius:9px;border-left:3px solid var(--line-2);background:var(--surface);font-size:12.5px;line-height:1.45}
+.qs-m.mine{border-left-color:var(--primary)}.qs-m.page{border-left-color:var(--ok);background:rgba(34,197,94,.07)}.qs-m.other{border-left-color:var(--muted)}
+.qs-mh{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.qs-mh b{font-size:12px}.qs-mh small{color:var(--muted);font-size:11px;white-space:nowrap}
+.qs-mt{overflow-wrap:anywhere;white-space:pre-wrap;margin-top:1px}

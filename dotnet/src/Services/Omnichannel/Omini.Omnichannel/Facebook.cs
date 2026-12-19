@@ -204,15 +204,37 @@ public static class FacebookApi
             if (!c.IsPage && !string.IsNullOrEmpty(c.FromId))
             {
                 var mine = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.FromId == c.FromId && x.Status != "removed");
-                var recent = await (from x in mine.Where(x => x.Id != c.Id).OrderByDescending(x => x.CreatedTime).Take(5)
-                                    join p in db.FbPosts.AsNoTracking() on x.PostId equals p.Id into pj from p in pj.DefaultIfEmpty()
-                                    select new { x.Id, x.Message, x.CreatedTime, x.Status, post = p != null ? p.Message : null }).ToListAsync();
+                // lịch sử: các cuộc hội thoại (chuỗi bình luận) trước đó của khách, kèm MỌI trả lời của Trang / nhân viên / người khác để tư vấn có đủ ngữ cảnh
+                var curRoot = root;
+                var prev = await mine.Where(x => x.Id != c.Id && x.FbId != curRoot && x.ParentFbId != curRoot).OrderByDescending(x => x.CreatedTime).Take(40)
+                    .Select(x => new { x.Id, x.PostId, x.FbId, x.ParentFbId, x.CreatedTime }).ToListAsync();
+                var threads = prev.GroupBy(x => x.ParentFbId ?? x.FbId).Take(6).ToList();
+                var roots = threads.Select(g => g.Key).ToList();
+                var msgsAll = roots.Count == 0 ? [] : await db.FbComments.AsNoTracking().Where(x => x.Status != "removed" && (roots.Contains(x.FbId) || (x.ParentFbId != null && roots.Contains(x.ParentFbId))))
+                    .OrderBy(x => x.CreatedTime).ThenBy(x => x.Id).ToListAsync();
+                var postIds = threads.SelectMany(g => g.Select(x => x.PostId)).Distinct().ToList();
+                var postText = await db.FbPosts.AsNoTracking().Where(p => postIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Message);
+                var recent = threads.Select(g =>
+                {
+                    var all = msgsAll.Where(x => x.FbId == g.Key || x.ParentFbId == g.Key).ToList();
+                    var mineLast = g.OrderByDescending(x => x.CreatedTime).First();
+                    return new
+                    {
+                        id = mineLast.Id, created_time = all.Count > 0 ? all[0].CreatedTime : mineLast.CreatedTime, post = (postText.GetValueOrDefault(mineLast.PostId) ?? "").Trunc(60),
+                        more = Math.Max(0, all.Count - 10),
+                        messages = all.TakeLast(10).Select(x => new
+                        {
+                            x.Id, from_name = x.IsPage ? "Trang" : x.FromName, is_page = x.IsPage, mine = !x.IsPage && x.FromId == c.FromId, message = (x.Message ?? "").Trunc(400), x.CreatedTime,
+                            by = nm.Get(x.RepliedBy), x.AttachmentType, x.Status,
+                        }).ToList(),
+                    };
+                }).ToList();
                 cust = J.Node(new
                 {
                     from_id = c.FromId, name = c.FromName, total = await mine.CountAsync(), pending = await mine.CountAsync(x => x.Status == "new"),
                     handled = await mine.CountAsync(x => x.Status == "replied" || x.Status == "done"),
                     first_seen = await mine.MinAsync(x => (DateTime?)x.CreatedTime), last_seen = await mine.MaxAsync(x => (DateTime?)x.CreatedTime),
-                    lead_id = c.LeadId, recent = recent.Select(x => new { x.Id, message = (x.Message ?? "").Trunc(140), x.CreatedTime, x.Status, post = (x.post ?? "").Trunc(60) }),
+                    lead_id = c.LeadId, recent,
                 });
             }
             return Results.Json(new { comment_id = c.Id, post = postOut, thread = thread.Select(x => CommentDict(x, nm)), customer = cust }, J.Opts);
