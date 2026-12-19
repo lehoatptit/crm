@@ -66,6 +66,8 @@ public static class Home
         var feedback = rows7.Where(r => r.Csat is not null).OrderByDescending(r => r.ClosedAt ?? r.OpenedAt).Take(6).ToList();
 
         // --- bình luận Fanpage (cùng bộ đếm với báo cáo và giám sát)
+        var callsBy = await ChannelStats.Calls(db, day);
+        var msgsBy = await ChannelStats.MsgOut(db, day);
         var cm = await CommentStats.Compute(db, day, day.AddDays(1), sla, lead ? null : user.Id);
         var cmY = await CommentStats.Compute(db, yday, sameTimeYday, sla, lead ? null : user.Id);
         var d7 = Clock.VnMidnightUtc(6);
@@ -143,7 +145,8 @@ public static class Home
                 presence = user.Presence.NullIfEmpty() ?? "offline", reason = user.PresenceReason, since = user.PresenceSince,
                 max_chats = user.MaxChats, accept_chats = user.AcceptChats, time = await PresenceToday(db, user.Id, day, now),
                 rank = myClosed != 0 ? 1 + closedBy.Values.Count(v => v > myClosed) : (int?)null, ranked = closedBy.Count,
-                msgs_out_today = await db.Messages.CountAsync(m => m.Direction == "out" && m.SenderUserId == user.Id && m.CreatedAt >= day),
+                msgs_out_today = (await ChannelStats.MsgOut(db, day)).GetValueOrDefault(user.Id),
+                calls_today = callsBy.GetValueOrDefault(user.Id)?.Total ?? 0, calls_answered_today = callsBy.GetValueOrDefault(user.Id)?.Answered ?? 0, talk_sec_today = callsBy.GetValueOrDefault(user.Id)?.TalkSec ?? 0,
                 comments_handled_today = cm.Handled, comments_replies_today = cm.Replies, comments_pending = cm.Pending, comments_overdue = cm.Overdue,
             };
             outp["mine"] = new
@@ -173,6 +176,8 @@ public static class Home
                 ["cases"] = ss?.Sessions ?? 0, ["closed"] = ss?.Closed ?? 0,
                 ["avg_first_response_sec"] = ss?.FrtSec, ["sla_met_rate"] = ss?.SlaMetRate,
                 ["csat_avg"] = k.GetValueOrDefault("csat_avg"), ["resolution_rate"] = k.GetValueOrDefault("resolution_rate"),
+                ["calls"] = callsBy.GetValueOrDefault(u.Id)?.Total ?? 0, ["calls_answered"] = callsBy.GetValueOrDefault(u.Id)?.Answered ?? 0, ["talk_sec"] = callsBy.GetValueOrDefault(u.Id)?.TalkSec ?? 0,
+                ["msgs_out"] = msgsBy.GetValueOrDefault(u.Id),
                 ["comments_handled"] = cm.Agents.GetValueOrDefault(u.Id)?.Handled ?? 0, ["comments_replies"] = cm.Agents.GetValueOrDefault(u.Id)?.Replies ?? 0,
                 ["comments_pending"] = cm.Agents.GetValueOrDefault(u.Id)?.Pending ?? 0, ["comments_frt"] = cm.Agents.GetValueOrDefault(u.Id)?.FrtSec,
             };

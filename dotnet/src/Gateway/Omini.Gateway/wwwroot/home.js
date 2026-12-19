@@ -218,7 +218,7 @@ function hmTeam(team, sla) {
   const order = { online: 0, busy: 1, offline: 2 };
   const rows = [...team].sort((a, b) => order[a.presence] - order[b.presence] || b.closed - a.closed);
   const best = Math.max(...team.map((t) => t.closed));
-  return `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Đang xử lý</th><th class="r">Case</th><th class="r">Đã đóng</th><th class="r">Phản hồi đầu</th><th class="r">Đạt SLA</th><th class="r">CSAT</th><th class="r" title="Bình luận Fanpage đã xử lý / đang chờ">Bình luận</th></tr></thead><tbody>
+  return `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Đang xử lý</th><th class="r">Case</th><th class="r">Đã đóng</th><th class="r">Phản hồi đầu</th><th class="r">Đạt SLA</th><th class="r">CSAT</th><th class="r" title="Tin nhắn nhân viên đã gửi (chat, email, Messenger, Zalo, WhatsApp)">Tin gửi</th><th class="r" title="Cuộc gọi kết nối / tổng số cuộc gọi hôm nay">Cuộc gọi</th><th class="r" title="Bình luận Fanpage đã xử lý / đang chờ">Bình luận</th></tr></thead><tbody>
     ${rows.map((t) => { const load = t.max_chats ? t.open / t.max_chats : 0;
       return `<tr><td><div class="hm-ag"><div class="av-wrap">${avatar(t.name, null, "sm")}<span class="pdot ${t.presence}"></span></div><b>${esc(t.name)}</b>${best && t.closed === best ? '<span class="hm-top" title="Đóng nhiều case nhất hôm nay">TOP</span>' : ""}</div></td>
       <td><span class="hm-pst ${t.presence}">${esc(presLabel(t.presence, t.reason))}</span>${t.since && t.presence !== "offline" ? `<small class="muted"> ${ago(t.since)}</small>` : ""}</td>
@@ -226,6 +226,7 @@ function hmTeam(team, sla) {
       <td class="r">${t.cases}</td><td class="r"><b>${t.closed}</b></td>
       <td class="r ${sla && t.avg_first_response_sec > sla ? "t-bad" : ""}">${hmSec(t.avg_first_response_sec)}</td>
       <td class="r">${hmPct(t.sla_met_rate)}</td><td class="r">${t.csat_avg == null ? "—" : String(t.csat_avg).replace(".", ",") + "★"}</td>
+      <td class="r">${t.msgs_out || 0}</td><td class="r">${t.calls ? `<b>${t.calls_answered}</b>/${t.calls}` : "—"}</td>
       <td class="r"><b>${t.comments_handled || 0}</b>${t.comments_pending ? ` <span class="t-bad" title="đang chờ xử lý">· ${t.comments_pending} chờ</span>` : ""}</td></tr>`; }).join("")}
     </tbody></table></div>`;
 }

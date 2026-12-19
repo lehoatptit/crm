@@ -94,8 +94,8 @@ public static class AdminApi
                 .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var waitBy = await db.Conversations.Where(c => c.Status == "open" && c.OwnerId != null && c.WaitingSince != null).GroupBy(c => c.OwnerId!.Value)
                 .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
-            var outBy = await db.Messages.Where(m => m.Direction == "out" && m.CreatedAt >= day && m.SenderUserId != null).GroupBy(m => m.SenderUserId!.Value)
-                .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+            var outBy = await ChannelStats.MsgOut(db, day);
+            var callBy = await ChannelStats.Calls(db, day);
             var cm = await CommentStats.Compute(db, day, day.AddDays(1), RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
             var sessBy = await SessionStats.Today(db, day, RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
             var logs = await db.PresenceLogs.AsNoTracking().Where(p => p.EndedAt == null || p.EndedAt >= day).ToListAsync();
@@ -120,6 +120,8 @@ public static class AdminApi
                     presence = u.Presence.NullIfEmpty() ?? "offline", reason = u.PresenceReason, since = u.PresenceSince, last_seen = u.PresenceAt,
                     open = openBy.GetValueOrDefault(u.Id), max_chats = u.MaxChats, waiting = waitBy.GetValueOrDefault(u.Id),
                     msgs_out_today = outBy.GetValueOrDefault(u.Id),
+                    calls_today = callBy.GetValueOrDefault(u.Id)?.Total ?? 0, calls_answered_today = callBy.GetValueOrDefault(u.Id)?.Answered ?? 0,
+                    calls_out_today = callBy.GetValueOrDefault(u.Id)?.Out ?? 0, talk_sec_today = callBy.GetValueOrDefault(u.Id)?.TalkSec ?? 0,
                     comments_handled_today = cm.Agents.GetValueOrDefault(u.Id)?.Handled ?? 0, comments_replies_today = cm.Agents.GetValueOrDefault(u.Id)?.Replies ?? 0,
                     comments_pending = cm.Agents.GetValueOrDefault(u.Id)?.Pending ?? 0, comments_overdue = cm.Agents.GetValueOrDefault(u.Id)?.Overdue ?? 0,
                     comments_oldest_sec = cm.Agents.GetValueOrDefault(u.Id)?.OldestSec, comments_frt_sec = cm.Agents.GetValueOrDefault(u.Id)?.FrtSec,

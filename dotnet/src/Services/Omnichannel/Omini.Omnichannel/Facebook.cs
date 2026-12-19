@@ -276,6 +276,7 @@ public static class FacebookApi
             try { res = await core.Graph(HttpMethod.Post, $"{c.FbId}/comments", json: body); }
             catch (ChannelError e) { throw ApiError.Bad(e.Message); }
             var r = core.AddPageReply(c, res.Str("id"), text, user, await core.PageId(), shown, attType);
+            if (c.LeadId is int lid) db.Activities.Add(new Activity { Kind = "note", RelatedType = "lead", RelatedId = lid, UserId = user.Id, Content = $"Trả lời bình luận Facebook: {text.Trunc(200)}", CreatedAt = Clock.Now });
             await db.SaveChangesAsync();
             core.Poke.Send("fb");
             return new { ok = true, reply = CommentDict(r, await db.UserNames()) };
@@ -349,6 +350,7 @@ public static class FacebookApi
                 }
             }
             if (c.Status == "new") { c.Status = "replied"; c.RepliedBy = user.Id; c.RepliedAt = Clock.Now; }
+            if (c.LeadId is int plid) db.Activities.Add(new Activity { Kind = "note", RelatedType = "lead", RelatedId = plid, UserId = user.Id, Content = $"Nhắn riêng Messenger từ bình luận Facebook: {data.Text.Trunc(200)}", CreatedAt = Clock.Now });
             await db.SaveChangesAsync();
             core.Poke.Send("fb");
             return new { ok = true, conversation_id = convId };
