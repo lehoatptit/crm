@@ -1174,3 +1174,37 @@ body:has(#phoneDock) .toast{right:92px}
 .ag-card>*{min-width:0}
 .ag-state{flex:none}
 .ag-top .av,.ag-top .avatar{flex:none}
+/* Giám sát: bộ lọc nhóm (chọn nhiều + gợi ý thông minh) */
+.mon-teamsbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;min-width:0}
+.tdrop{position:relative}
+.tdrop-btn{font:inherit;font-size:13px;display:flex;align-items:center;gap:8px;max-width:280px;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:10px;padding:7px 12px;cursor:pointer;font-weight:600}
+.tdrop-btn.has{border-color:var(--primary);color:var(--primary)}
+.tdrop-btn em{font-style:normal;font-size:11px;background:var(--primary);color:#fff;border-radius:999px;padding:0 7px}
+.tdrop-btn .car{font-size:10px;color:var(--muted)}
+.tdrop-pop{display:none;position:absolute;z-index:40;top:calc(100% + 6px);left:0;width:380px;max-width:calc(100vw - 32px);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px}
+.tdrop.open .tdrop-pop{display:block}
+.tdrop-pop .mon-search{width:100%;margin-bottom:8px}
+.tdrop-list{max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.trow{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:13px;min-width:0}
+.trow:hover{background:var(--surface-2)}
+.trow .ell{flex:1;min-width:0}
+.trow.all{border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;margin-bottom:4px}
+.trow.short .ell{text-decoration:underline dashed var(--muted);text-underline-offset:3px}
+.trow .tw{font-size:11px;font-weight:600;color:var(--warn);white-space:nowrap}
+.trow .tc,.tchip .tc{display:flex;gap:4px}
+.trow .tc i{font-style:normal;font-size:11px;font-weight:700;min-width:20px;text-align:center;border-radius:6px;padding:1px 5px}
+.trow .tc i.on{background:var(--ok-50);color:var(--ok)} .trow .tc i.busy{background:var(--bad-50);color:var(--bad)} .trow .tc i.off{background:var(--surface-2);color:var(--muted)}
+.trow .tonly{font:inherit;font-size:11px;border:0;background:none;color:var(--primary);cursor:pointer;padding:2px 4px;visibility:hidden;white-space:nowrap}
+.trow:hover .tonly{visibility:visible}
+@media (hover:none){.trow .tonly{visibility:visible}}
+.tdrop-foot{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.tdrop-foot .muted{flex:1;font-size:12px}
+.tpre{display:flex;gap:6px;flex-wrap:wrap}
+.tlegend{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
+.tlegend i{width:9px;height:9px;border-radius:3px;display:inline-block;margin-left:6px}
+.tlegend i.on{background:var(--ok)} .tlegend i.busy{background:var(--bad)} .tlegend i.off{background:var(--line-2)}
+.tchip.more{color:var(--primary);font-weight:600;border-style:dashed}
+.tdrop-list label.trow{display:flex;flex-direction:row;align-items:center;text-align:left;margin:0;font-weight:400;color:var(--text)}
+.tdrop-list label.trow input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--primary)}
+.tdrop-list label.trow .tc{flex:none}
+@media (max-width:640px){.tdrop-pop{width:calc(100vw - 72px)}.tlegend{margin-left:0}}

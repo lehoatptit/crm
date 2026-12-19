@@ -836,8 +836,13 @@ GET ${c.base_url}/api/livechat/messages?channel=app&amp;visitor_id=user123&amp;t
 // Hai màn: «Đang làm việc» (sẵn sàng + bận, dạng thẻ trực tiếp) và «Ngoại tuyến» (bảng gọn).
 // Bộ lọc thông minh: nhóm (đếm trực tiếp), lọc nhanh theo tình huống, tìm kiếm, sắp xếp — nhớ lựa chọn trên máy.
 const MON_KEY = "sf_monitor";
-const monSt = () => { try { return { team: "", quick: "", q: "", sort: "status", ...JSON.parse(localStorage.getItem(MON_KEY) || "{}") }; } catch { return { team: "", quick: "", q: "", sort: "status" }; } };
-const monSave = (st) => { try { localStorage.setItem(MON_KEY, JSON.stringify({ team: st.team, quick: st.quick, sort: st.sort })); } catch { /* bỏ qua */ } };
+const monSt = () => {
+  let o = {};
+  try { o = JSON.parse(localStorage.getItem(MON_KEY) || "{}"); } catch { /* bỏ qua */ }
+  const teams = Array.isArray(o.teams) ? o.teams : o.team ? [o.team] : [];
+  return { quick: "", q: "", sort: "status", ...o, teams, tq: "", tOpen: false };
+};
+const monSave = (st) => { try { localStorage.setItem(MON_KEY, JSON.stringify({ teams: st.teams, quick: st.quick, sort: st.sort })); } catch { /* bỏ qua */ } };
 const NO_TEAM = "__none";
 const MON_QUICK = {
   online: [["", "Tất cả"], ["ready", "Sẵn sàng"], ["busy", "Đang bận"], ["waiting", "Có khách chờ"], ["full", "Quá tải ≥ 80%"], ["free", "Còn nhận được"], ["idle", "Rảnh, chưa có khách"], ["manual", "Không nhận tự động"]],
@@ -847,7 +852,7 @@ async function viewMonitor(params) {
   const v = $("#view");
   const tab = ["online", "offline", "sessions"].includes(params.get("tab")) ? params.get("tab") : "online";
   const st = monSt();
-  if (params.get("team") != null) st.team = params.get("team");
+  if (params.get("team") != null) st.teams = params.get("team") ? params.get("team").split(",") : [];
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Giám sát nhân viên</h1><p>Trạng thái làm việc theo thời gian thực, tải hội thoại, lý do bận và nhật ký phiên</p></div></div>
     <div class="seg mon-tabs" style="margin-bottom:16px">${[["online", "Đang làm việc", "dot-on"], ["offline", "Ngoại tuyến", "dot-off"], ["sessions", "Nhật ký phiên hội thoại", ""]]
       .map(([k, l, d]) => `<button onclick="location.hash='#/monitor?tab=${k}'" class="${tab === k ? "on" : ""}">${d ? `<span class="pdot ${d === "dot-on" ? "online" : "offline"}"></span>` : icon("clock", "sm")}${l}${d ? `<span class="n" id="mt-${k}"></span>` : ""}</button>`).join("")}</div>
@@ -863,7 +868,7 @@ async function viewMonitor(params) {
   const tkey = (a) => a.team_name || NO_TEAM;
   const tname = (k) => (k === NO_TEAM ? "Chưa có nhóm" : k);
   const match = (a) => {
-    if (st.team && tkey(a) !== st.team) return false;
+    if (st.teams.length && !st.teams.includes(tkey(a))) return false;
     if (st.q) { const q = st.q.toLowerCase(); if (!`${a.name} ${a.email} ${a.team_name || ""}`.toLowerCase().includes(q)) return false; }
     const p = pres(a), offSec = a.last_seen ? (now - parseDt(a.last_seen).getTime()) / 1000 : Infinity;
     switch (st.quick) {
@@ -941,8 +946,26 @@ async function viewMonitor(params) {
     // nhóm + đếm trực tiếp (trên toàn bộ nhân viên, để thấy nhóm nào đang thiếu người)
     const teams = {};
     d.agents.forEach((a) => { const k = tkey(a); (teams[k] ||= { on: 0, busy: 0, off: 0, wait: 0 }); const p = pres(a); p === "online" ? teams[k].on++ : p === "busy" ? teams[k].busy++ : teams[k].off++; teams[k].wait += a.waiting; });
-    if (st.team && !teams[st.team]) st.team = "";
-    const scoped = d.agents.filter((a) => !st.team || tkey(a) === st.team);
+    st.teams = st.teams.filter((k) => teams[k]);
+    const sel = new Set(st.teams);
+    const scoped = d.agents.filter((a) => !sel.size || sel.has(tkey(a)));
+    const tkeys = Object.keys(teams).sort((x, y) => (x === NO_TEAM) - (y === NO_TEAM) || tname(x).localeCompare(tname(y)));
+    // bộ lọc nhóm thông minh: tự tính theo trạng thái hiện tại
+    const PRE = [
+      ["short", "Thiếu người", "Nhóm không còn ai sẵn sàng", tkeys.filter((k) => teams[k].on === 0)],
+      ["wait", "Có khách chờ", "Nhóm có khách đang chờ trả lời", tkeys.filter((k) => teams[k].wait > 0)],
+      ["active", "Đang có người làm", "Nhóm có ít nhất 1 người sẵn sàng hoặc bận", tkeys.filter((k) => teams[k].on + teams[k].busy > 0)],
+    ];
+    const same = (ks) => ks.length > 0 && ks.length === sel.size && ks.every((k) => sel.has(k));
+    const tc = (t) => `<span class="tc" title="Sẵn sàng / Bận / Ngoại tuyến"><i class="on">${t.on}</i><i class="busy">${t.busy}</i><i class="off">${t.off}</i></span>`;
+    const all = { on: d.agents.filter((a) => pres(a) === "online").length, busy: d.agents.filter((a) => pres(a) === "busy").length, off: d.agents.filter((a) => pres(a) === "offline").length };
+    // chip hiện nhanh: nhóm đang chọn + nhóm cần chú ý trước, tối đa 8
+    const CHIP_MAX = 8;
+    const prio = (k) => (sel.has(k) ? 0 : 1e6) - teams[k].wait * 1000 - (teams[k].on === 0 ? 500 : 0);
+    const chipSet = new Set([...tkeys].sort((x, y) => prio(x) - prio(y)).slice(0, Math.max(CHIP_MAX, sel.size)));
+    const hiddenN = tkeys.length - chipSet.size;
+    const tq = st.tq.trim().toLowerCase();
+    const selLabel = !sel.size ? "Tất cả nhóm" : sel.size === 1 ? tname(st.teams[0]) : `${tname(st.teams[0])} +${sel.size - 1}`;
     const cnt = (p) => scoped.filter((a) => pres(a) === p).length;
     const list = pool.filter(match).sort(sorters[st.sort]);
     const qCount = (k) => { const o = st.quick; st.quick = k; const n = pool.filter(match).length; st.quick = o; return n; };
@@ -958,9 +981,25 @@ async function viewMonitor(params) {
         ${kpi("slot", "Chỗ trống nhận khách", freeSlots, "c-violet", "tổng suất còn lại của người sẵn sàng", "online:free")}
         ${kpi("q", "Khách chờ tiếp nhận", d.queue, "c-amber", d.oldest_wait_sec != null ? `Lâu nhất ${dur(d.oldest_wait_sec)}` : "", "")}
       </div>
-      <div class="card mon-filter"><div class="mon-teams">
-          <button class="tchip ${!st.team ? "on" : ""}" data-team=""><b>Tất cả nhóm</b><span class="tc"><i class="on">${d.agents.filter((a) => pres(a) === "online").length}</i><i class="busy">${d.agents.filter((a) => pres(a) === "busy").length}</i><i class="off">${d.agents.filter((a) => pres(a) === "offline").length}</i></span></button>
-          ${Object.entries(teams).sort((x, y) => (x[0] === NO_TEAM) - (y[0] === NO_TEAM) || x[0].localeCompare(y[0])).map(([k, t]) => `<button class="tchip ${st.team === k ? "on" : ""} ${t.on === 0 ? "short" : ""}" data-team="${esc(k)}" title="${t.on === 0 ? "Nhóm không có ai sẵn sàng" : ""}"><b>${esc(tname(k))}</b><span class="tc"><i class="on">${t.on}</i><i class="busy">${t.busy}</i><i class="off">${t.off}</i></span>${t.wait ? `<span class="tw">${t.wait} chờ</span>` : ""}</button>`).join("")}
+      <div class="card mon-filter"><div class="mon-teamsbar">
+          <div class="tdrop ${st.tOpen ? "open" : ""}">
+            <button class="tdrop-btn ${sel.size ? "has" : ""}" id="tdBtn" title="Chọn một hoặc nhiều nhóm">${icon("users", "sm")}<span class="ell">${esc(selLabel)}</span>${sel.size ? `<em>${sel.size}</em>` : ""}<span class="car">▾</span></button>
+            <div class="tdrop-pop">
+              <div class="mon-search">${icon("search", "sm")}<input id="monTeamQ" placeholder="Tìm nhóm…" value="${esc(st.tq)}"></div>
+              <div class="tdrop-list">
+                <label class="trow all"><input type="checkbox" data-tall ${!sel.size ? "checked" : ""}><b class="ell">Tất cả nhóm</b>${tc(all)}</label>
+                ${tkeys.filter((k) => !tq || tname(k).toLowerCase().includes(tq)).map((k) => `<label class="trow ${teams[k].on === 0 ? "short" : ""}"><input type="checkbox" data-tk="${esc(k)}" ${sel.has(k) ? "checked" : ""}><span class="ell">${esc(tname(k))}</span>${teams[k].wait ? `<span class="tw">${teams[k].wait} chờ</span>` : ""}${tc(teams[k])}<button class="tonly" data-tonly="${esc(k)}" title="Chỉ xem nhóm này">Chỉ nhóm này</button></label>`).join("") || '<div class="muted" style="padding:10px">Không tìm thấy nhóm</div>'}
+              </div>
+              <div class="tdrop-foot"><span class="muted">${sel.size ? `Đã chọn ${sel.size}/${tkeys.length} nhóm` : `${tkeys.length} nhóm`}</span><button class="btn sm" data-tclear ${sel.size ? "" : "disabled"}>Bỏ chọn</button><button class="btn sm primary" data-tdone>Xong</button></div>
+            </div>
+          </div>
+          <div class="tpre">${PRE.map(([k, l, t, ks]) => `<button class="qchip ${same(ks) ? "on" : ""}" data-tpre="${k}" title="${t}" ${ks.length ? "" : "data-zero"}>${l}<span>${ks.length}</span></button>`).join("")}</div>
+          <span class="tlegend"><i class="on"></i>Sẵn sàng<i class="busy"></i>Bận<i class="off"></i>Ngoại tuyến</span>
+        </div>
+        <div class="mon-teams">
+          <button class="tchip ${!sel.size ? "on" : ""}" data-team=""><b>Tất cả nhóm</b>${tc(all)}</button>
+          ${tkeys.filter((k) => chipSet.has(k)).map((k) => { const t = teams[k]; return `<button class="tchip ${sel.has(k) ? "on" : ""} ${t.on === 0 ? "short" : ""}" data-team="${esc(k)}" title="${t.on === 0 ? "Nhóm không có ai sẵn sàng · " : ""}Bấm để chọn/bỏ chọn — chọn được nhiều nhóm"><b>${esc(tname(k))}</b>${tc(t)}${t.wait ? `<span class="tw">${t.wait} chờ</span>` : ""}</button>`; }).join("")}
+          ${hiddenN > 0 ? `<button class="tchip more" data-tmore>+${hiddenN} nhóm khác</button>` : ""}
         </div>
         <div class="mon-tools">
           <div class="mon-quick">${MON_QUICK[tab].map(([k, l]) => { const n = qCount(k); return `<button class="qchip ${st.quick === k ? "on" : ""}" data-q="${k}" ${n === 0 && k ? "data-zero" : ""}>${l}<span>${n}</span></button>`; }).join("")}</div>
@@ -972,7 +1011,23 @@ async function viewMonitor(params) {
         : `<div class="card table-card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Nhân viên</th><th>Nhóm</th><th>Ngoại tuyến</th><th>Hoạt động cuối</th><th>Sẵn sàng / Bận hôm nay</th><th>Kết quả hôm nay</th><th>Còn giữ</th><th></th></tr></thead><tbody>${list.map(offRow).join("")}</tbody></table></div></div>`)
         : `<div class="card"><div class="empty">${pool.length ? `Không có nhân viên phù hợp bộ lọc. <a href="javascript:void 0" id="monReset">Bỏ lọc</a>` : tab === "online" ? "Chưa có nhân viên nào đang làm việc" : "Tất cả nhân viên đang làm việc 🎉"}</div></div>`}
       <div class="muted mon-note">${list.length} / ${pool.length} nhân viên · tự cập nhật theo thời gian thực</div>`;
-    $$("[data-team]", body).forEach((b) => (b.onclick = () => { st.team = b.dataset.team; monSave(st); render(); }));
+    const setTeams = (ks) => { st.teams = ks; monSave(st); render(); };
+    const toggle = (k) => setTeams(sel.has(k) ? st.teams.filter((x) => x !== k) : [...st.teams, k]);
+    $$("[data-team]", body).forEach((b) => (b.onclick = () => (b.dataset.team ? toggle(b.dataset.team) : setTeams([]))));
+    const openDrop = (o) => { st.tOpen = o; $(".tdrop", body)?.classList.toggle("open", o); if (o) $("#monTeamQ")?.focus(); };
+    $("#tdBtn").onclick = (e) => { e.stopPropagation(); openDrop(!st.tOpen); };
+    $("[data-tmore]", body)?.addEventListener("click", (e) => { e.stopPropagation(); openDrop(true); });
+    $(".tdrop-pop", body).onclick = (e) => e.stopPropagation();
+    body.onclick = () => st.tOpen && openDrop(false);
+    $$("[data-tk]", body).forEach((c) => (c.onchange = () => toggle(c.dataset.tk)));
+    $("[data-tall]", body).onchange = () => setTeams([]);
+    $$("[data-tonly]", body).forEach((b) => (b.onclick = (e) => { e.preventDefault(); st.tOpen = false; setTeams([b.dataset.tonly]); }));
+    $("[data-tclear]", body).onclick = () => setTeams([]);
+    $("[data-tdone]", body).onclick = () => openDrop(false);
+    $$("[data-tpre]", body).forEach((b) => (b.onclick = () => { const ks = PRE.find((x) => x[0] === b.dataset.tpre)[3]; if (ks.length) setTeams(same(ks) ? [] : ks); }));
+    const tqi = $("#monTeamQ");
+    tqi.oninput = () => { st.tq = tqi.value; clearTimeout(render.tt); render.tt = setTimeout(() => { render(); const n = $("#monTeamQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 150); };
+    tqi.onkeydown = (e) => { if (e.key === "Escape") openDrop(false); };
     $$("[data-q]", body).forEach((b) => (b.onclick = () => { st.quick = st.quick === b.dataset.q ? "" : b.dataset.q; monSave(st); render(); }));
     $$("[data-go]", body).forEach((b) => (b.onclick = () => {
       if (!b.dataset.go) { location.hash = "#/inbox"; return; }
@@ -982,14 +1037,14 @@ async function viewMonitor(params) {
     $("#monSort").onchange = (e) => { st.sort = e.target.value; monSave(st); render(); };
     const qi = $("#monQ");
     qi.oninput = () => { st.q = qi.value; clearTimeout(render.t); render.t = setTimeout(() => { render(); const n = $("#monQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 200); };
-    $("#monReset")?.addEventListener("click", () => { Object.assign(st, { team: "", quick: "", q: "" }); monSave(st); render(); });
+    $("#monReset")?.addEventListener("click", () => { Object.assign(st, { teams: [], quick: "", q: "" }); monSave(st); render(); });
     $$("[data-set]", body).forEach((b) => (b.onclick = () => setPresence(d.agents.find((x) => x.id == b.dataset.set))));
     $$("[data-tl]", body).forEach((b) => (b.onclick = () => timeline(d.agents.find((x) => x.id == b.dataset.tl))));
   };
   const load = async () => {
     const r = await api("GET", "/monitor/agents").catch(() => null);
     if (!r || !$("#mbody")) return;
-    if (document.activeElement?.id === "monQ" && d) { d = r; now = parseDt(r.now).getTime(); return; } // đang gõ tìm: không vẽ lại giữa chừng
+    if (["monQ", "monTeamQ"].includes(document.activeElement?.id) && d) { d = r; now = parseDt(r.now).getTime(); return; } // đang gõ tìm: không vẽ lại giữa chừng
     d = r; now = parseDt(r.now).getTime();
     try { render(); } catch (e) { console.error(e); body.innerHTML = `<div class="card"><div class="empty">Lỗi hiển thị: ${esc(e.message)}</div></div>`; }
   };
