@@ -194,32 +194,50 @@ public partial class OmniCore
         o["post_count"] = posts.Count;
         o["best_hours"] = new JsonArray(hours.OrderByDescending(x => (double)x.Value.Eng / x.Value.Posts).Take(3).Select(x => (JsonNode)x.Key).ToArray());
 
-        // thống kê của Facebook (cần quyền read_insights) — lượt tiếp cận theo ngày
+        // thống kê của Facebook (cần quyền read_insights) — lượt tiếp cận theo ngày.
+        // Meta đổi / ngừng chỉ số theo thời gian → thử từng chỉ số (mới trước, cũ sau), mỗi chỉ số một lệnh gọi riêng.
         var series = new JsonArray();
-        try
+        var reach = new SortedDictionary<string, long>();
+        var eng = new SortedDictionary<string, long>();
+        var errors = new List<string>();
+        var tried = new List<string>();
+        async Task Metric(string[] names, SortedDictionary<string, long> into)
         {
-            var ins = await Graph(HttpMethod.Get, $"{pid}/insights", new()
+            foreach (var name in names)
             {
-                ["metric"] = "page_impressions_unique,page_post_engagements", ["period"] = "day",
-                ["since"] = since.ToUnixTimeSeconds().ToString(), ["until"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),
-            });
-            var reach = new SortedDictionary<string, long>();
-            var eng = new SortedDictionary<string, long>();
-            foreach (var m in Arr(ins["data"]).OfType<JsonObject>())
-                foreach (var v in Arr(m["values"]).OfType<JsonObject>())
+                tried.Add(name);
+                try
                 {
-                    var d = (ParseTime(v["end_time"]) + Clock.Vn).AddDays(-1).ToString("yyyy-MM-dd");
-                    var val = v["value"]?.GetValueKind() == JsonValueKind.Number ? v["value"]!.GetValue<long>() : 0;
-                    if (m.Str("name") == "page_impressions_unique") reach[d] = val; else eng[d] = val;
+                    var ins = await Graph(HttpMethod.Get, $"{pid}/insights", new()
+                    {
+                        ["metric"] = name, ["period"] = "day",
+                        ["since"] = since.ToUnixTimeSeconds().ToString(), ["until"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),
+                    });
+                    foreach (var m in Arr(ins["data"]).OfType<JsonObject>())
+                        foreach (var v in Arr(m["values"]).OfType<JsonObject>())
+                        {
+                            var d = (ParseTime(v["end_time"]) + Clock.Vn).AddDays(-1).ToString("yyyy-MM-dd");
+                            into[d] = v["value"]?.GetValueKind() == JsonValueKind.Number ? v["value"]!.GetValue<long>() : 0;
+                        }
+                    if (into.Count > 0) return;
+                    errors.Add($"{name}: Facebook trả dữ liệu rỗng");
                 }
-            foreach (var d in reach.Keys.Union(eng.Keys).Order())
-                series.Add(new JsonObject { ["day"] = d, ["reach"] = reach.GetValueOrDefault(d), ["engagement"] = eng.GetValueOrDefault(d) });
-            o["reach"] = reach.Values.Sum();
-            o["insights"] = true;
+                catch (ChannelError e) { errors.Add($"{name}: {e.Message.Split(" — ")[0]}"); }
+            }
         }
-        catch (ChannelError e)
+        await Metric(["page_total_media_view_unique", "page_impressions_unique", "page_views_total"], reach);
+        await Metric(["page_post_engagements", "page_total_actions"], eng);
+        foreach (var d in reach.Keys.Union(eng.Keys).Order())
+            series.Add(new JsonObject { ["day"] = d, ["reach"] = reach.Count > 0 ? reach.GetValueOrDefault(d) : null, ["engagement"] = eng.Count > 0 ? eng.GetValueOrDefault(d) : null });
+        o["reach"] = reach.Values.Sum();
+        o["insights"] = reach.Count > 0;
+        if (reach.Count == 0)
         {
-            o["insights"] = false; o["insights_error"] = e.Message.Contains("insights", StringComparison.OrdinalIgnoreCase) ? "thiếu quyền read_insights" : e.Message.Split(" — ")[0];
+            var perm = errors.Any(x => x.Contains("read_insights", StringComparison.OrdinalIgnoreCase) || x.Contains("(#200)") || x.Contains("(#10)") || x.Contains("permission", StringComparison.OrdinalIgnoreCase));
+            o["insights_missing_permission"] = perm;
+            o["insights_error"] = perm ? "Facebook từ chối vì thiếu quyền read_insights" : errors.FirstOrDefault() ?? "Facebook không trả số liệu";
+            o["insights_detail"] = new JsonArray(errors.Select(x => (JsonNode)x).ToArray());
+            log.LogWarning("fanpage.insights unavailable: {Err}", string.Join(" | ", errors));
             foreach (var (d, v) in byDay) series.Add(new JsonObject { ["day"] = d, ["reach"] = null, ["engagement"] = v });
         }
         o["series"] = series;
