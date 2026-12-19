@@ -110,13 +110,23 @@ async function api(method, path, body, isForm) {
     if (isForm) opt.body = body;
     else { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   }
-  const r = await fetch("/api" + path, opt);
+  // máy chủ đang khởi động lại (cập nhật) → GET tự thử lại vài lần thay vì báo lỗi ngay
+  let r;
+  for (let attempt = 0; ; attempt++) {
+    try { r = await fetch("/api" + path, opt); }
+    catch { if (method === "GET" && attempt < 4) { await new Promise((ok) => setTimeout(ok, 1500 * (attempt + 1))); continue; } throw new Error("Mất kết nối tới máy chủ — kiểm tra mạng rồi thử lại"); }
+    if ([502, 503, 504].includes(r.status) && method === "GET" && attempt < 4) { await new Promise((ok) => setTimeout(ok, 1500 * (attempt + 1))); continue; }
+    break;
+  }
+  if ([502, 503, 504].includes(r.status) && !(r.headers.get("content-type") || "").includes("json"))
+    throw new Error(r.status === 504 ? "Máy chủ phản hồi quá lâu — thử lại sau ít phút" : "Máy chủ đang khởi động lại hoặc đang cập nhật — đợi vài giây rồi thử lại");
   if (r.status === 401 && path !== "/auth/login") { logout(); throw new Error("Phiên đăng nhập hết hạn"); }
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) {
     let d = data.detail ?? data;
     if (Array.isArray(d)) d = d.map((e) => `${(e.loc || []).slice(-1)[0]}: ${e.msg}`).join("; ");
+    if (typeof d === "string" && /^\s*</.test(d)) d = `Lỗi máy chủ (${r.status}) — thử lại sau`; // trang lỗi HTML của Nginx
     throw new Error(typeof d === "string" ? d : "Có lỗi xảy ra");
   }
   return data;
