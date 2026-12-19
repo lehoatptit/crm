@@ -190,7 +190,7 @@ async function viewFbPosts(params) {
       if (p.status === "failed") a.push(`<button class="btn sm primary" data-act="now" data-id="${p.id}">Thử lại</button>`, `<a class="btn sm" href="#/fbnew?id=${p.id}">Sửa</a>`, `<button class="btn sm ghost" data-act="del" data-id="${p.id}" title="Xóa">${icon("trash", "sm")}</button>`);
       return a.join("");
     };
-    $("#fblList").innerHTML = r.items.length ? r.items.map((p) => `<div class="ls"><div class="ls-th">${thumb(p)}</div><div class="tx"><b>${esc((p.message || p.link || "(Chưa có nội dung)").slice(0, 110))}</b><small>${{ photo: `${(p.media || []).length} ảnh`, video: "1 video", link: "Chia sẻ liên kết", text: "Chỉ chữ" }[p.kind] || ""} · ${esc(p.created_by_name || "—")}${p.assignee_name ? ` · phụ trách: ${esc(p.assignee_name)}` : ""}</small>${p.error ? `<small style="color:var(--bad)">⚠ ${esc(p.error)}</small>` : ""}${p.reject_reason && p.status === "rejected" ? `<small style="color:var(--bad)">Lý do: ${esc(p.reject_reason)}</small>` : ""}</div>
+    $("#fblList").innerHTML = r.items.length ? r.items.map((p) => `<div class="ls"><div class="ls-th">${thumb(p)}</div><div class="tx"><b>${esc((p.message || p.link || "(Chưa có nội dung)").slice(0, 110))}</b><small>${{ photo: `${(p.media || []).length} ảnh`, video: "1 video", link: "Chia sẻ liên kết", text: "Chỉ chữ" }[p.kind] || ""} · ${esc(p.created_by_name || "—")}${p.assignee_name ? ` · phụ trách: ${esc(p.assignee_name)}` : ""}${p.campaign_name ? ` · 🎯 <a href="#/fbcamps?id=${p.campaign_id}">${esc(p.campaign_name)}</a>` : ""}</small>${p.error ? `<small style="color:var(--bad)">⚠ ${esc(p.error)}</small>` : ""}${p.reject_reason && p.status === "rejected" ? `<small style="color:var(--bad)">Lý do: ${esc(p.reject_reason)}</small>` : ""}</div>
       <div class="st">${pill(FBP_PILL[p.status], `${FBP_ICON[p.status]} ${FBP_STATUS[p.status]}`)}<small>${when(p)}</small></div><div class="act">${acts(p)}</div></div>`).join("")
       : `<div class="empty">${st.status ? "Không có bài nào ở trạng thái này." : 'Chưa có bài nào soạn trong CRM — bấm <b>Tạo bài viết</b>. Bài đã đăng trên Facebook xem ở <a href="#/posts">Bình luận</a>.'}</div>`;
     $$("[data-act]", $("#fblList")).forEach((b) => (b.onclick = () => rowAct(b)));
@@ -255,12 +255,12 @@ async function viewFbNew(params) {
   if (!S.users) S.users = await api("GET", "/users").catch(() => []);
   const lead = isManager();
   const tomorrow = vnLocal(new Date(Date.now() + 86400e3)).slice(0, 10);
-  const st = { id: +params.get("id") || null, kind: "photo", message: "", link: "", media: [], when: "now", date: params.get("d") || tomorrow, time: "19:30", first: cfg.default_first_comment || "", assignee: cfg.default_assignee_id || "", device: "pc", panel: "", saved: "", dirty: false, busy: false, readonly: false };
+  const st = { id: +params.get("id") || null, kind: "photo", message: "", link: "", media: [], when: "now", date: params.get("d") || tomorrow, time: "19:30", first: cfg.default_first_comment || "", assignee: cfg.default_assignee_id || "", device: "pc", panel: "", saved: "", camp: +params.get("camp") || null, campName: "", dirty: false, busy: false, readonly: false };
   let tpls = [];
   if (st.id) {
     try {
       const p = await api("GET", `/fanpage/posts/${st.id}`);
-      Object.assign(st, { kind: p.kind, message: p.message || "", link: p.link || "", media: p.media || [], first: p.first_comment || "", assignee: p.assignee_id || "", status: p.status });
+      Object.assign(st, { kind: p.kind, message: p.message || "", link: p.link || "", media: p.media || [], first: p.first_comment || "", assignee: p.assignee_id || "", status: p.status, camp: p.campaign_id || st.camp, theme: p.theme || "", campName: p.campaign_name || "" });
       if (p.scheduled_at) { st.when = "schedule"; st.date = vnDay(p.scheduled_at); st.time = vnHm(p.scheduled_at); }
       if (["published", "publishing"].includes(p.status)) st.readonly = true;
     } catch (e) { fail(e); location.hash = "#/fbposts"; return; }
@@ -268,12 +268,14 @@ async function viewFbNew(params) {
     tpls = await api("GET", "/fanpage/templates").catch(() => []);
     st.message = tpls.find((t) => t.id === +params.get("tpl"))?.message || "";
   }
+  if (st.camp && !st.campName) { try { const cc = await api("GET", `/fanpage/campaigns/${st.camp}`); st.campName = cc.name; st.campTag = cc.hashtag; if (!st.id) { st.first = cc.first_comment || st.first; st.assignee = cc.assignee_id || st.assignee; } } catch { st.camp = null; } }
   const golden = (cfg.golden_hours || "11:30,19:30,20:30").split(",").map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}$/.test(x));
 
-  v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/fbposts" class="muted ts-back">${icon("left", "sm")}Bài viết &amp; lịch đăng</a><h1>${st.id ? "Sửa bài viết" : "Tạo bài viết"}</h1><p>Soạn, xem trước và đăng bài lên Fanpage — đăng ngay, hẹn giờ hoặc gửi quản lý duyệt</p></div><div class="row" style="gap:8px"><span class="muted" id="cpSaved" style="font-size:12px"></span></div></div>
+  v.innerHTML = `<div class="page-head"><div class="titles"><a href="${st.camp ? `#/fbcamps?id=${st.camp}` : "#/fbposts"}" class="muted ts-back">${icon("left", "sm")}${st.camp ? "Chiến dịch đăng bài" : "Bài viết &amp; lịch đăng"}</a><h1>${st.id ? "Sửa bài viết" : "Tạo bài viết"}</h1><p>Soạn, xem trước và đăng bài lên Fanpage — đăng ngay, hẹn giờ hoặc gửi quản lý duyệt</p></div><div class="row" style="gap:8px"><span class="muted" id="cpSaved" style="font-size:12px"></span></div></div>
     ${st.readonly ? `<div class="ts-alert bad" style="margin-bottom:12px">${icon("info", "sm")}Bài này đã đăng lên Facebook nên không sửa được.</div>` : ""}
     ${cfg.connected === false ? `<div class="ts-alert bad" style="margin-bottom:12px">${icon("info", "sm")}<span>Chưa kết nối Fanpage — vào <a href="#/channels">Kênh kết nối</a> nhập mã truy cập Trang.</span></div>` : ""}
     ${cfg.connected && cfg.permissions && !cfg.permissions.find((x) => x.scope === "pages_manage_posts")?.ok && cfg.permissions.length ? `<div class="ts-alert bad" style="margin-bottom:12px">${icon("info", "sm")}<span>Mã Trang thiếu quyền <b>pages_manage_posts</b> nên chưa đăng được. <a href="#/fbcfg">Xem hướng dẫn</a></span></div>` : ""}
+    ${st.camp ? `<div class="ts-alert ok" style="margin-bottom:12px">${icon("target", "sm")}<span>Bài thuộc chiến dịch <b>${esc(st.campName)}</b>${st.campTag ? ` — hashtag <b>${esc(st.campTag)}</b> sẽ tự gắn khi đăng` : ""}.</span></div>` : ""}
     <div class="cp"><div class="card" id="cpForm"></div><div class="card" id="cpPrev" style="position:sticky;top:76px"></div></div>`;
 
   const msgLen = () => [...st.message].length;
@@ -377,7 +379,7 @@ async function viewFbNew(params) {
 
   const body = () => ({
     kind: st.kind, message: st.message, link: st.kind === "link" ? st.link : null, media: st.media.map((m) => m.id), first_comment: st.first || null,
-    assignee_id: st.assignee ? +st.assignee : null, scheduled_at: st.when === "schedule" || (st.when === "review" && st.revTime) ? `${st.date}T${st.time}` : null,
+    assignee_id: st.assignee ? +st.assignee : null, campaign_id: st.camp || null, theme: st.theme || null, scheduled_at: st.when === "schedule" || (st.when === "review" && st.revTime) ? `${st.date}T${st.time}` : null,
   });
   const save = async (quiet) => {
     if (st.readonly) return;
@@ -401,7 +403,7 @@ async function viewFbNew(params) {
     st.dirty = false;
     if (r.status === "failed") { toast("Facebook từ chối: " + (r.error || "lỗi không rõ"), true); location.hash = "#/fbposts?s=failed"; return; }
     toast(r.status === "published" ? "Đã đăng lên Fanpage" : r.status === "scheduled" ? `Đã hẹn đăng lúc ${vnHm(r.scheduled_at)} ${fmtDate(vnDay(r.scheduled_at))}` : "Đã gửi quản lý duyệt");
-    fbpBadge(); location.hash = "#/fbposts";
+    fbpBadge(); location.hash = st.camp ? `#/fbcamps?id=${st.camp}` : "#/fbposts";
   };
 
   /* ---------------- xem trước kiểu Facebook */
@@ -501,4 +503,225 @@ async function viewFbCfg() {
     }));
   };
   draw();
+}
+
+/* ================================================================== CHIẾN DỊCH ĐĂNG BÀI */
+const FBC_GOAL = { awareness: ["📣", "Tăng nhận diện"], sales: ["🛒", "Bán hàng"], engage: ["💬", "Tăng tương tác"], recruit: ["🧑‍💼", "Tuyển dụng"], event: ["🎉", "Sự kiện"] };
+const FBC_STATUS = { draft: ["Nháp", "low"], running: ["Đang chạy", "won"], ended: ["Đã kết thúc", "lost"] };
+const FBC_DOW = [["1", "T2"], ["2", "T3"], ["3", "T4"], ["4", "T5"], ["5", "T6"], ["6", "T7"], ["0", "CN"]];
+const fbcDate = (d) => (d ? fmtDate(d) : "…");
+
+async function viewFbCamps(params) {
+  if (params.get("new")) return fbcWizard();
+  if (params.get("id")) return fbcDetail(+params.get("id"));
+  const v = $("#view");
+  const lead = isManager();
+  const st = { f: "" };
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Chiến dịch đăng bài</h1><p>Lập kế hoạch cả chuỗi bài cho một mục tiêu: chọn ngày giờ đăng, để AI soạn nội dung, theo dõi hiệu quả cả chiến dịch</p></div>
+    <div class="row" style="gap:8px"><a class="btn primary" href="#/fbcamps?new=1">${icon("plus", "sm")}Tạo chiến dịch</a></div></div><div id="fcBody"><div class="fbx-skel"><i></i><i></i><i></i><i></i></div></div>`;
+  const load = async () => {
+    const list = await api("GET", "/fanpage/campaigns").catch((e) => (fail(e), null));
+    if (!list || !$("#fcBody")) return;
+    const cnt = (s) => list.filter((c) => !s || c.status === s).length;
+    const shown = list.filter((c) => !st.f || c.status === st.f);
+    $("#fcBody").innerHTML = `<div class="seg ts-rtabs" id="fcTabs">${[["", "Tất cả"], ["running", "Đang chạy"], ["draft", "Nháp"], ["ended", "Đã kết thúc"]].map(([k, l]) => `<button data-f="${k}" class="${st.f === k ? "on" : ""}">${l} <span class="n">${cnt(k)}</span></button>`).join("")}</div>
+      ${shown.length ? `<div class="fbc-cards">${shown.map((c) => {
+        const k = c.counts, pct = k.total ? Math.round((100 * k.published) / k.total) : 0, g = FBC_GOAL[c.goal] || FBC_GOAL.engage, s = FBC_STATUS[c.status] || FBC_STATUS.draft;
+        return `<a class="card fbc-card" href="#/fbcamps?id=${c.id}"><div class="fbc-top"><span class="fbc-goal">${g[0]} ${g[1]}</span>${pill(s[1], s[0])}</div>
+          <h3>${esc(c.name)}</h3><div class="fbc-meta">${fbcDate(c.start_date)} – ${fbcDate(c.end_date)}${c.hashtag ? ` · <b>${esc(c.hashtag)}</b>` : ""}</div>
+          <div class="fbc-prog"><div class="ts-pb ok"><i style="width:${pct}%"></i></div><small>${k.published}/${k.total} bài đã đăng</small></div>
+          <div class="fbc-nums"><span><b>${k.scheduled}</b>đã hẹn</span><span class="${k.need_content ? "warn" : ""}"><b>${k.need_content}</b>cần soạn</span><span class="${k.failed ? "bad" : ""}"><b>${k.failed}</b>lỗi</span></div>
+          <div class="fbc-next">${c.next_at ? `🕒 Bài kế tiếp: <b>${vnHm(c.next_at)} ${fmtDate(vnDay(c.next_at))}</b>` : k.total ? (k.published === k.total ? "✓ Đã đăng hết các bài" : "Chưa có bài nào được hẹn giờ") : "Chưa có bài trong chiến dịch"}</div></a>`;
+      }).join("")}</div>` : `<div class="card"><div class="empty">${icon("target", "lg")}<p><b>${list.length ? "Không có chiến dịch ở trạng thái này." : "Chưa có chiến dịch đăng bài nào."}</b></p><p class="muted">Ví dụ: <i>Khuyến mãi cuối năm</i> — đăng 3 bài/tuần trong 4 tuần, mỗi bài một chủ đề, AI soạn sẵn nội dung.</p><a class="btn primary" href="#/fbcamps?new=1">${icon("plus", "sm")}Tạo chiến dịch đầu tiên</a></div></div>`}`;
+    $$("#fcTabs button").forEach((b) => (b.onclick = () => { st.f = b.dataset.f; load(); }));
+  };
+  S.onRt = (k) => { if (k.has("fb")) load(); };
+  S.timers.push(setInterval(load, 30000));
+  await load();
+}
+
+/* ---------------- trình tạo chiến dịch: thông tin → lịch đăng → soạn & xem lại */
+async function fbcWizard() {
+  const v = $("#view");
+  const cfg = await fbpSettings(true);
+  if (!S.users) S.users = await api("GET", "/users").catch(() => []);
+  const today = vnLocal(new Date()).slice(0, 10);
+  const plus = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const st = {
+    step: 0, name: "", goal: "engage", brief: "", hashtag: "", assignee: cfg.default_assignee_id || "", first: cfg.default_first_comment || "",
+    start: plus(today, 1), end: plus(today, 28), days: ["1", "3", "5"], times: ["19:30"], kind: "photo", themes: "Giới thiệu sản phẩm\nKhách hàng nói gì\nMẹo hay cho bạn\nKhuyến mãi & ưu đãi",
+    slots: [], gen: false, startNow: false,
+  };
+  const STEPS = ["Thông tin chiến dịch", "Lịch đăng bài", "Soạn nội dung & xem lại"];
+  v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/fbcamps" class="muted ts-back">${icon("left", "sm")}Chiến dịch đăng bài</a><h1>Tạo chiến dịch đăng bài</h1><p>Đặt mục tiêu, chọn lịch đăng, soạn cả chuỗi bài rồi xếp lịch một lần</p></div></div>
+    <div class="ts-wiz"><ol class="ts-steps" id="fwSteps"></ol><div class="card ts-wbody"><div id="fwBody"></div><div class="ts-wfoot" id="fwFoot"></div></div></div>`;
+
+  const themeList = () => st.themes.split("\n").map((x) => x.trim()).filter(Boolean);
+  const gen = () => {
+    const out = [], th = themeList();
+    const a = new Date(st.start + "T00:00:00Z"), b = new Date(st.end + "T00:00:00Z");
+    let n = 0;
+    for (let d = new Date(a); d <= b && out.length < 100; d.setUTCDate(d.getUTCDate() + 1)) {
+      if (!st.days.includes(String(d.getUTCDay()))) continue;
+      const day = d.toISOString().slice(0, 10);
+      for (const t of st.times.filter(Boolean).sort()) {
+        if (new Date(`${day}T${t}:00+07:00`) < new Date(Date.now() + 120e3)) continue;
+        out.push({ date: day, time: t, theme: th.length ? th[n % th.length] : "", message: "" }); n++;
+        if (out.length >= 100) break;
+      }
+    }
+    return out;
+  };
+  const keep = () => {
+    const g = (id) => $(id)?.value;
+    if ($("#fwName")) { st.name = g("#fwName"); st.brief = g("#fwBrief"); st.hashtag = g("#fwTag"); st.assignee = g("#fwAsg"); st.first = g("#fwFirst"); st.start = g("#fwStart") || st.start; st.end = g("#fwEnd") || st.end; }
+    if ($("#fwThemes")) { st.themes = g("#fwThemes"); st.kind = g("#fwKind"); st.times = $$(".fwTime").map((i) => i.value).filter(Boolean); st.days = $$(".fwDay.on").map((b) => b.dataset.d); }
+    if ($("#fwSlots")) $$("[data-sm]").forEach((t) => (st.slots[+t.dataset.sm].message = t.value));
+  };
+  const canNext = () => (st.step === 0 ? st.name.trim().length > 0 && st.start && st.end && st.end >= st.start : st.step === 1 ? !!gen().length : st.slots.length > 0);
+  const drawSteps = () => {
+    $("#fwSteps").innerHTML = STEPS.map((l, i) => `<li class="${i === st.step ? "on" : i < st.step ? "done" : ""}" data-go="${i}"><b>${i < st.step ? "✓" : i + 1}</b><span>${l}</span></li>`).join("");
+    $$("#fwSteps li").forEach((li) => (li.onclick = () => { const i = +li.dataset.go; if (i < st.step) { keep(); st.step = i; draw(); } }));
+  };
+  const drawFoot = () => {
+    const last = st.step === 2;
+    $("#fwFoot").innerHTML = `${st.step ? `<button class="btn" id="fwBack">${icon("left", "sm")}Quay lại</button>` : `<a class="btn" href="#/fbcamps">Hủy</a>`}<span class="grow"></span>
+      ${last ? `<label class="ts-chk2"><input type="checkbox" id="fwNow" ${st.startNow ? "checked" : ""}> Lên lịch ngay các bài đã có nội dung</label><button class="btn primary" id="fwGo">${icon("check", "sm")}Tạo chiến dịch (${st.slots.length} bài)</button>`
+        : `<button class="btn primary" id="fwNext" ${canNext() ? "" : "disabled"}>Tiếp tục${icon("right", "sm")}</button>`}`;
+    $("#fwBack")?.addEventListener("click", () => { keep(); st.step--; draw(); });
+    $("#fwNext")?.addEventListener("click", () => {
+      keep(); if (!canNext()) return;
+      if (st.step === 1 && (!st.gen || st.dirtyPlan)) { st.slots = gen(); st.gen = true; st.dirtyPlan = false; }
+      st.step++; draw();
+    });
+    $("#fwNow")?.addEventListener("change", (e) => (st.startNow = e.target.checked));
+    $("#fwGo")?.addEventListener("click", (e) => busy(e.currentTarget, create));
+  };
+  const create = async () => {
+    keep();
+    if (st.slots.some((s) => !s.date || !s.time)) return toast("Có bài chưa chọn ngày giờ", true);
+    const body = {
+      name: st.name, goal: st.goal, description: st.brief, start_date: st.start, end_date: st.end, hashtag: st.hashtag, assignee_id: st.assignee ? +st.assignee : null, first_comment: st.first || null,
+      kind: st.kind, plan: { days: st.days, times: st.times, themes: themeList() },
+      slots: st.slots.map((s) => ({ scheduled_at: `${s.date}T${s.time}`, message: s.message || null, theme: s.theme || null })),
+    };
+    const c = await api("POST", "/fanpage/campaigns", body);
+    let msg = `Đã tạo chiến dịch với ${st.slots.length} bài`;
+    if (st.startNow) { const r = await api("POST", `/fanpage/campaigns/${c.id}/start`); msg += ` — đã ${r.review ? "gửi duyệt" : "lên lịch"} ${r.scheduled} bài${r.need_content ? `, ${r.need_content} bài còn cần soạn` : ""}`; }
+    toast(msg); fbpBadge();
+    location.hash = `#/fbcamps?id=${c.id}`;
+  };
+  const aiFill = async (btn, onlyEmpty = true) => {
+    keep();
+    const idx = st.slots.map((s, i) => i).filter((i) => !onlyEmpty || !st.slots[i].message.trim());
+    if (!idx.length) return toast("Tất cả bài đã có nội dung", true);
+    if (!st.brief.trim()) { const b = prompt("Mô tả ngắn sản phẩm / ưu đãi để AI viết đúng nội dung (vd: Gói CRM Pro giảm 30%, tặng cài đặt miễn phí):", ""); if (!b) return; st.brief = b; }
+    let done = 0;
+    for (let i = 0; i < idx.length; i += 15) {
+      const part = idx.slice(i, i + 15);
+      btn.textContent = `AI đang viết… ${done}/${idx.length}`;
+      const r = await api("POST", "/fanpage/campaigns/ai-plan", { name: st.name, goal: st.goal, brief: st.brief, themes: part.map((k) => st.slots[k].theme) });
+      part.forEach((k, j) => (st.slots[k].message = r.posts[j] || ""));
+      done += part.length;
+    }
+    toast(`AI đã soạn ${done} bài — hãy đọc lại và chỉnh trước khi lên lịch`); draw();
+  };
+
+  const draw = () => {
+    drawSteps();
+    const b = $("#fwBody");
+    if (st.step === 0) {
+      b.innerHTML = `<div class="ts-wh"><h2>Thông tin chiến dịch</h2><p class="muted">Tên, mục tiêu và khoảng thời gian chạy.</p></div>
+        <div class="form"><label class="full">Tên chiến dịch <b style="color:var(--bad)">*</b><input id="fwName" maxlength="200" value="${esc(st.name)}" placeholder="VD: Khuyến mãi cuối năm 2026" autofocus></label>
+          <div class="full"><div class="ts-lbl">Mục tiêu</div><div class="fbc-goals">${Object.entries(FBC_GOAL).map(([k, [i, l]]) => `<button type="button" class="cp-type ${st.goal === k ? "on" : ""}" data-goal="${k}"><i>${i}</i>${l}</button>`).join("")}</div></div>
+          <label class="full">Mô tả / thông tin để AI soạn bài <span class="muted">(sản phẩm, ưu đãi, đối tượng khách)</span><textarea id="fwBrief" rows="3" placeholder="VD: Gói CRM Pro giảm 30% đến hết 31/12, tặng cài đặt & đào tạo miễn phí. Khách hàng là chủ cửa hàng, spa, phòng khám.">${esc(st.brief)}</textarea></label>
+          <label>Ngày bắt đầu<input type="date" id="fwStart" value="${esc(st.start)}" min="${today}"></label><label>Ngày kết thúc<input type="date" id="fwEnd" value="${esc(st.end)}" min="${esc(st.start)}"></label>
+          <label>Hashtag chiến dịch <span class="muted">(tự gắn cuối mỗi bài)</span><input id="fwTag" value="${esc(st.hashtag)}" placeholder="#KhuyenMaiCuoiNam"></label>
+          <label>Nhân viên phụ trách bình luận<select id="fwAsg"><option value="">— Chưa phân bổ —</option>${(S.users || []).filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id == st.assignee ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+          <label class="full">Bình luận đầu tiên của Trang (áp dụng mọi bài, tuỳ chọn)<input id="fwFirst" maxlength="2000" value="${esc(st.first)}" placeholder="Inbox ngay hoặc gọi 099 666 8888 để nhận ưu đãi 👇"></label></div>`;
+      $("#fwName").oninput = (e) => { st.name = e.target.value; drawFoot(); };
+      $$("[data-goal]").forEach((x) => (x.onclick = () => { keep(); st.goal = x.dataset.goal; draw(); }));
+      ["#fwStart", "#fwEnd"].forEach((i) => ($(i).onchange = () => { keep(); st.dirtyPlan = true; drawFoot(); }));
+    } else if (st.step === 1) {
+      const n = gen().length;
+      b.innerHTML = `<div class="ts-wh"><h2>Lịch đăng bài</h2><p class="muted">Chọn thứ trong tuần và giờ đăng — hệ thống xếp sẵn các bài từ ${fbcDate(st.start)} đến ${fbcDate(st.end)}.</p></div>
+        <div class="form"><div class="full"><div class="ts-lbl">Đăng vào các ngày</div><div class="fbc-dows">${FBC_DOW.map(([d, l]) => `<button type="button" class="fwDay cp-chip ${st.days.includes(d) ? "on" : ""}" data-d="${d}">${l}</button>`).join("")}</div></div>
+          <div class="full"><div class="ts-lbl">Giờ đăng <span class="muted">(tối đa 3 khung giờ mỗi ngày — gợi ý giờ vàng: ${esc(cfg.golden_hours || "11:30,19:30,20:30")})</span></div>
+            <div class="fbc-times">${st.times.map((t, i) => `<span class="fbc-time"><input type="time" class="fwTime" value="${esc(t)}">${st.times.length > 1 ? `<button type="button" data-rt="${i}" title="Bỏ">✕</button>` : ""}</span>`).join("")}${st.times.length < 3 ? `<button type="button" class="btn sm" id="fwAddT">${icon("plus", "sm")}Thêm giờ</button>` : ""}</div></div>
+          <label>Loại bài mặc định<select id="fwKind">${opts({ photo: "Ảnh / Album", video: "Video", link: "Chia sẻ liên kết", text: "Chỉ chữ" }, st.kind)}</select></label>
+          <label class="full">Chủ đề các bài <span class="muted">(mỗi dòng một chủ đề, xoay vòng theo thứ tự)</span><textarea id="fwThemes" rows="5">${esc(st.themes)}</textarea></label></div>
+        <div class="ts-alert ${n ? "ok" : "bad"}" style="margin-top:12px">${icon(n ? "check" : "info", "sm")}<span id="fwCount">${n ? `Sẽ xếp <b>${n} bài</b> trong chiến dịch` + (n >= 100 ? " (tối đa 100 bài)" : "") : "Chưa xếp được bài nào — chọn ít nhất 1 ngày, 1 giờ và khoảng thời gian trong tương lai."}</span></div>`;
+      const upd = () => { keep(); st.dirtyPlan = true; const m = gen().length; $("#fwCount").innerHTML = m ? `Sẽ xếp <b>${m} bài</b> trong chiến dịch` : "Chưa xếp được bài nào — chọn ít nhất 1 ngày, 1 giờ và khoảng thời gian trong tương lai."; $("#fwCount").parentElement.className = "ts-alert " + (m ? "ok" : "bad"); drawFoot(); };
+      $$(".fwDay").forEach((x) => (x.onclick = () => { x.classList.toggle("on"); upd(); }));
+      $$(".fwTime").forEach((x) => (x.onchange = upd)); $("#fwThemes").oninput = upd; $("#fwKind").onchange = upd;
+      $("#fwAddT")?.addEventListener("click", () => { keep(); st.times.push("11:30"); st.dirtyPlan = true; draw(); });
+      $$("[data-rt]").forEach((x) => (x.onclick = () => { keep(); st.times.splice(+x.dataset.rt, 1); st.dirtyPlan = true; draw(); }));
+    } else {
+      const empty = st.slots.filter((s) => !s.message.trim()).length;
+      b.innerHTML = `<div class="ts-wh"><h2>Soạn nội dung &amp; xem lại</h2><p class="muted">${st.slots.length} bài sẽ được tạo. Soạn nội dung ngay hoặc để trống, soạn sau trong chiến dịch (ảnh / video thêm ở từng bài).</p></div>
+        <div class="fbc-aibar"><button class="btn ai-btn" id="fwAi" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI — Kênh kết nối → Trí tuệ nhân tạo"'}>✨ AI soạn nội dung ${empty === st.slots.length ? "tất cả bài" : `${empty} bài còn trống`}</button><span class="muted">${st.hashtag ? `Hashtag <b>${esc(st.hashtag)}</b> tự gắn khi đăng.` : "Chưa đặt hashtag chiến dịch."}</span></div>
+        <div id="fwSlots" class="fbc-slots">${st.slots.map((s, i) => `<div class="fbc-slot"><div class="when"><input type="date" data-sd="${i}" value="${esc(s.date)}" min="${today}"><input type="time" data-st="${i}" value="${esc(s.time)}"></div>
+          <div class="body"><div class="th">${s.theme ? `<span class="cp-chip">${esc(s.theme)}</span>` : ""}<small class="muted">Bài ${i + 1}/${st.slots.length}</small></div><textarea data-sm="${i}" rows="3" placeholder="Nội dung bài viết… (để trống để soạn sau)">${esc(s.message)}</textarea></div>
+          <button type="button" class="btn sm ghost" data-del="${i}" title="Bỏ bài này">${icon("trash", "sm")}</button></div>`).join("")}</div>`;
+      $("#fwAi")?.addEventListener("click", (e) => busy(e.currentTarget, () => aiFill(e.currentTarget)).catch(fail));
+      $$("[data-sd]").forEach((x) => (x.onchange = () => (st.slots[+x.dataset.sd].date = x.value)));
+      $$("[data-st]").forEach((x) => (x.onchange = () => (st.slots[+x.dataset.st].time = x.value)));
+      $$("[data-del]").forEach((x) => (x.onclick = () => { keep(); st.slots.splice(+x.dataset.del, 1); draw(); }));
+    }
+    drawFoot();
+  };
+  draw();
+}
+
+/* ---------------- trang chi tiết chiến dịch */
+async function fbcDetail(id) {
+  const v = $("#view");
+  const lead = isManager();
+  v.innerHTML = `<div class="fbx-skel"><i></i><i></i><i></i><i></i></div>`;
+  let stats = null;
+  const load = async () => {
+    let c;
+    try { c = await api("GET", `/fanpage/campaigns/${id}`); } catch (e) { fail(e); location.hash = "#/fbcamps"; return; }
+    if (!$("#view")) return;
+    const k = c.counts, g = FBC_GOAL[c.goal] || FBC_GOAL.engage, s = FBC_STATUS[c.status] || FBC_STATUS.draft;
+    const pct = k.total ? Math.round((100 * k.published) / k.total) : 0;
+    const sm = {}; (stats?.posts || []).forEach((p) => (sm[p.id] = p));
+    const readyToStart = c.posts.filter((p) => ["draft", "rejected"].includes(p.status) && (p.message || (p.media || []).length || p.link)).length;
+    v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/fbcamps" class="muted ts-back">${icon("left", "sm")}Chiến dịch đăng bài</a>
+        <h1>${esc(c.name)} ${pill(s[1], s[0])}</h1><p>${g[0]} ${g[1]} · ${fbcDate(c.start_date)} – ${fbcDate(c.end_date)}${c.hashtag ? ` · <b>${esc(c.hashtag)}</b>` : ""}${c.assignee_name ? ` · phụ trách bình luận: ${esc(c.assignee_name)}` : ""}</p>${c.description ? `<p class="muted" style="margin-top:4px">${esc(c.description)}</p>` : ""}</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">${readyToStart && c.status !== "ended" ? `<button class="btn primary" id="fcStart">${icon("play", "sm")}Lên lịch ${readyToStart} bài đã soạn</button>` : ""}<a class="btn" href="#/fbnew?camp=${c.id}">${icon("plus", "sm")}Thêm bài</a>${lead ? `<button class="btn" id="fcEdit">${icon("edit", "sm")}Sửa</button>${c.status !== "ended" ? '<button class="btn" id="fcEnd">Kết thúc</button>' : ""}<button class="btn ghost" id="fcDel" title="Xóa chiến dịch">${icon("trash", "sm")}</button>` : ""}</div></div>
+      <div class="fbx-kpis">
+        <div class="card fbx-k k1"><div class="fbx-kh"><span class="fbx-ic">${icon("post")}</span><span>Tiến độ đăng bài</span></div><div class="fbx-kv">${k.published}<small style="font-size:16px;color:var(--muted)"> / ${k.total}</small></div><div class="ts-pb ok" style="margin-top:6px"><i style="width:${pct}%"></i></div><div class="fbx-kf"><small>${pct}% hoàn thành · ${k.scheduled} đã hẹn · ${k.pending} chờ duyệt</small></div></div>
+        <div class="card fbx-k k2"><div class="fbx-kh"><span class="fbx-ic">${icon("star")}</span><span>Tổng tương tác</span></div><div class="fbx-kv">${stats ? fbpNum(stats.engagement) : "…"}</div><div class="fbx-kf"><small>${stats ? (stats.error ? esc(stats.error) : "thích + bình luận + chia sẻ") : "đang lấy từ Facebook"}</small></div></div>
+        <div class="card fbx-k k3"><div class="fbx-kh"><span class="fbx-ic">${icon("inbox")}</span><span>Cảm xúc · Bình luận · Chia sẻ</span></div><div class="fbx-kv" style="font-size:22px">${stats ? `👍 ${fbpNum(stats.reactions)} · 💬 ${fbpNum(stats.comments)} · ↗ ${fbpNum(stats.shares)}` : "…"}</div><div class="fbx-kf"><small>${k.published ? `TB ${stats ? fbpNum(Math.round(stats.engagement / k.published)) : "…"} tương tác/bài` : "chưa có bài đăng"}</small></div></div>
+        <div class="card fbx-k k4"><div class="fbx-kh"><span class="fbx-ic">${icon("clock")}</span><span>Cần chú ý</span></div><div class="fbx-kv">${k.need_content + k.failed}</div><div class="fbx-kf"><small>${k.need_content} bài cần soạn nội dung · <span ${k.failed ? 'style="color:var(--bad)"' : ""}>${k.failed} lỗi</span></small></div></div>
+      </div>
+      <div class="card ts-pad"><div class="ts-ch"><h3>Lịch các bài trong chiến dịch</h3><span class="muted">${k.total} bài</span></div>
+      ${c.posts.length ? `<div class="fbc-tl">${c.posts.map((p) => {
+        const at = p.scheduled_at || p.published_at, m = sm[p.id];
+        const need = ["draft", "rejected"].includes(p.status) && !p.message && !(p.media || []).length && !p.link;
+        const thumb = (p.media || [])[0];
+        return `<div class="fbc-tr ${p.status}"><div class="d"><b>${at ? vnHm(at) : "—"}</b><small>${at ? fmtDate(vnDay(at)) : "chưa hẹn"}</small></div><div class="dot"></div>
+          <div class="c">${thumb && thumb.kind === "image" ? `<img src="${esc(thumb.url)}" alt="">` : ""}<div class="t"><div class="h">${pill(FBP_PILL[p.status], `${FBP_ICON[p.status]} ${FBP_STATUS[p.status]}`)}${p.theme ? `<span class="cp-chip">${esc(p.theme)}</span>` : ""}${need ? '<span class="fbc-need">Cần soạn nội dung</span>' : ""}</div>
+            <p>${esc((p.message || "").slice(0, 160)) || '<span class="muted">(chưa có nội dung)</span>'}</p>${p.error ? `<small style="color:var(--bad)">⚠ ${esc(p.error)}</small>` : ""}
+            ${m ? `<small class="fbc-m"><span>👍 ${fbpNum(m.reactions)}</span><span>💬 ${fbpNum(m.comments)}</span><span>↗ ${fbpNum(m.shares)}</span></small>` : ""}</div>
+            <div class="a">${p.status === "published" ? `${p.post_id ? `<a class="btn sm" href="#/posts?p=${p.post_id}">Bình luận${p.pending_comments ? ` (${p.pending_comments})` : ""}</a>` : ""}${p.permalink ? `<a class="btn sm ghost" href="${esc(p.permalink)}" target="_blank" rel="noopener">Xem</a>` : ""}` : `<a class="btn sm ${need ? "primary" : ""}" href="#/fbnew?id=${p.id}">${need ? "Soạn" : "Sửa"}</a>`}</div></div></div>`;
+      }).join("")}</div>` : '<div class="empty">Chiến dịch chưa có bài nào — bấm <b>Thêm bài</b>.</div>'}</div>`;
+    $("#fcStart")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+      const r = await api("POST", `/fanpage/campaigns/${id}/start`);
+      toast(`Đã ${r.review ? "gửi duyệt" : "lên lịch"} ${r.scheduled} bài${r.need_content ? ` · ${r.need_content} bài còn thiếu nội dung` : ""}${r.past ? ` · ${r.past} bài có giờ hẹn đã qua` : ""}`); fbpBadge(); load();
+    }));
+    $("#fcEnd")?.addEventListener("click", (e) => { const cancel = confirm("Kết thúc chiến dịch.\n\nBấm OK để đồng thời HỦY HẸN các bài chưa đăng (về Nháp).\nBấm Hủy để chỉ đánh dấu kết thúc và vẫn giữ lịch các bài đã hẹn."); busy(e.currentTarget, async () => { await api("POST", `/fanpage/campaigns/${id}/end`, { cancel_scheduled: cancel }); toast("Đã kết thúc chiến dịch"); load(); }); });
+    $("#fcDel")?.addEventListener("click", () => { if (confirm(`Xóa chiến dịch «${c.name}» cùng ${k.total} bài chưa đăng? Không thể hoàn tác.`)) api("DELETE", `/fanpage/campaigns/${id}`).then(() => { toast("Đã xóa chiến dịch"); location.hash = "#/fbcamps"; }).catch(fail); });
+    $("#fcEdit")?.addEventListener("click", () => formModal("Sửa chiến dịch", [
+      { k: "name", label: "Tên chiến dịch", required: true, full: true }, { k: "goal", label: "Mục tiêu", type: "select", options: Object.fromEntries(Object.entries(FBC_GOAL).map(([a, [i, l]]) => [a, `${i} ${l}`])) },
+      { k: "hashtag", label: "Hashtag chiến dịch" }, { k: "start_date", label: "Ngày bắt đầu", type: "date" }, { k: "end_date", label: "Ngày kết thúc", type: "date" },
+      { k: "description", label: "Mô tả", type: "textarea", full: true }, { k: "first_comment", label: "Bình luận đầu tiên mặc định", full: true },
+    ], { ...c, start_date: c.start_date || "", end_date: c.end_date || "" }, async (d) => { await api("PUT", `/fanpage/campaigns/${id}`, d); toast("Đã lưu chiến dịch"); load(); }));
+  };
+  S.onRt = (k) => { if (k.has("fb")) load(); };
+  S.timers.push(setInterval(() => { if (!$(".modal:not(.hidden)")) load(); }, 30000));
+  await load();
+  try { stats = await api("GET", `/fanpage/campaigns/${id}/stats`); } catch { stats = { posts: [], engagement: 0, reactions: 0, comments: 0, shares: 0, error: "chưa lấy được số liệu" }; }
+  if ($("#view")) load();
 }

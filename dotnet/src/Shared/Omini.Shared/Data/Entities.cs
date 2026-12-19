@@ -323,11 +323,32 @@ public class FbPagePost
     public int? ApprovedBy { get; set; }
     public DateTime? ApprovedAt { get; set; }
     public string? RejectReason { get; set; }
+    public int? CampaignId { get; set; }              // thuộc chiến dịch đăng bài nào
+    public string? Theme { get; set; }                // chủ đề / trụ cột nội dung của bài trong chiến dịch
     public string? FbPostId { get; set; }             // id bài trên Facebook sau khi đăng
     public string? FbVideoId { get; set; }
     public string? Error { get; set; }
     public int Attempts { get; set; }
     public DateTime? PublishedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+    public DateTime UpdatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Chiến dịch đăng bài Fanpage: một chuỗi bài có mục tiêu, thời gian, hashtag riêng và lịch đăng.</summary>
+public class FbPageCampaign
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Goal { get; set; } = "engage";      // awareness | sales | engage | recruit | event
+    public string? Description { get; set; }
+    public string Status { get; set; } = "draft";     // draft | running | ended
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public string? Hashtag { get; set; }              // tự gắn vào cuối mỗi bài khi đăng (nếu bài chưa có)
+    public int? AssigneeId { get; set; }
+    public string? FirstComment { get; set; }
+    public string? Plan { get; set; }                 // JSON: thứ trong tuần, giờ đăng, chủ đề (để dựng lại / thêm bài)
+    public int? CreatedBy { get; set; }
     public DateTime CreatedAt { get; set; } = Clock.Now;
     public DateTime UpdatedAt { get; set; } = Clock.Now;
 }

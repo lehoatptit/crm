@@ -179,6 +179,11 @@ Tên tệp là mã ngẫu nhiên (không đoán được đường dẫn); tên 
 | **Mẫu bài viết** | lưu bài hay dùng theo nhóm, có 4 mẫu dựng sẵn |
 | **Cài đặt Fanpage** | trạng thái kết nối & quyền của mã Trang, nhân viên / bình luận đầu mặc định, giờ vàng, bắt buộc duyệt bài, **tự trả lời bình luận theo từ khóa** |
 
+**Chiến dịch đăng bài** (menu *Chiến dịch đăng bài*): gom cả chuỗi bài cho một mục tiêu (nhận diện · bán hàng · tương tác · tuyển dụng · sự kiện).
+1. *Tạo chiến dịch* 3 bước: **Thông tin** (tên, mục tiêu, mô tả, thời gian, hashtag, nhân viên phụ trách bình luận, bình luận đầu tiên) → **Lịch đăng** (chọn thứ trong tuần, tối đa 3 khung giờ mỗi ngày, chủ đề xoay vòng — hệ thống xếp sẵn tối đa 100 bài) → **Soạn nội dung & xem lại** (sửa ngày giờ từng bài, bỏ bài, nhập nội dung hoặc bấm **✨ AI soạn nội dung** cho các bài còn trống).
+2. Bài được tạo dạng **nháp đã có giờ hẹn**; ảnh / video thêm ở từng bài (*Soạn / Sửa*). Bấm **Lên lịch các bài đã soạn** (hoặc tick ngay lúc tạo) để các bài đủ nội dung chuyển sang *Đã lên lịch* — CRM tự đăng đúng giờ. Nhân viên cần duyệt thì bài vào *Chờ duyệt*.
+3. Hashtag chiến dịch **tự gắn cuối mỗi bài** khi đăng (nếu bài chưa có). Trang chi tiết có tiến độ, tổng cảm xúc / bình luận / chia sẻ của cả chiến dịch (lấy từ Facebook), dòng thời gian các bài và nút *Thêm bài*, *Kết thúc* (có thể hủy hẹn các bài chưa đăng), *Xóa* (chỉ khi chưa đăng bài nào).
+
 Cách hoạt động: bài hẹn giờ do **CRM tự đăng** (service `channels` kiểm tra mỗi 20 giây), không phụ thuộc lịch của Facebook; ảnh / video được Facebook tải từ `PUBLIC_URL` nên phải là HTTPS truy cập được từ Internet. Tệp tải lên nằm ở `uploads/facebook/posts/`. Video giới hạn theo `UPLOAD_MAX_MB` (mặc định 25 MB — tăng trong `.env` nếu đăng video dài; Nginx cũng cần `client_max_body_size` tương ứng). Bài đã đăng lên Facebook không xóa / sửa từ CRM.
 
 Quyền mã Trang: **`pages_manage_posts`** (đăng bài), `pages_manage_engagement`, `pages_read_engagement`, `pages_read_user_content`, **`read_insights`** (Tổng quan đầy đủ). Thiếu quyền nào, mục *Cài đặt Fanpage* báo rõ.

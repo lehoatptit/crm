@@ -31,6 +31,10 @@ public partial class OmniCore
         try
         {
             var pid = (await PageId()).NullIfEmpty() ?? "me";
+            var msg = p.Message ?? "";
+            if (p.CampaignId is int cid0 && await db.FbPageCampaigns.AsNoTracking().Where(x => x.Id == cid0).Select(x => x.Hashtag).FirstOrDefaultAsync() is { Length: > 0 } tag
+                && !msg.Contains(tag, StringComparison.OrdinalIgnoreCase))
+                msg = (msg.TrimEnd() + "\n\n" + tag).Trim();
             var ids = MediaIds(p.Media);
             var ups = await db.Uploads.AsNoTracking().Where(u => ids.Contains(u.Id)).ToListAsync();
             ups = ids.Select(i => ups.FirstOrDefault(u => u.Id == i)).Where(u => u is not null).ToList()!;
@@ -40,7 +44,7 @@ public partial class OmniCore
             if (p.Kind == "video")
             {
                 var v = ups.FirstOrDefault(u => u.Kind == "video") ?? throw new ChannelError("Chưa chọn video");
-                var res = await Graph(HttpMethod.Post, $"{pid}/videos", json: new Dictionary<string, object?> { ["file_url"] = Url(v), ["description"] = p.Message ?? "" });
+                var res = await Graph(HttpMethod.Post, $"{pid}/videos", json: new Dictionary<string, object?> { ["file_url"] = Url(v), ["description"] = msg });
                 videoId = res.Str("id");
                 // Facebook xử lý video vài phút; id bài viết sẽ về qua webhook / đồng bộ (nối theo id video)
                 try { postId = (await Graph(HttpMethod.Get, videoId!, new() { ["fields"] = "post_id" })).Str("post_id"); } catch (ChannelError) { }
@@ -55,14 +59,14 @@ public partial class OmniCore
                 }
                 if (media.Count == 0) throw new ChannelError("Chưa chọn ảnh");
                 var body = new Dictionary<string, object?> { ["attached_media"] = media };
-                if (!string.IsNullOrWhiteSpace(p.Message)) body["message"] = p.Message;
+                if (!string.IsNullOrWhiteSpace(msg)) body["message"] = msg;
                 postId = (await Graph(HttpMethod.Post, $"{pid}/feed", json: body)).Str("id");
             }
             else
             {
-                var body = new Dictionary<string, object?> { ["message"] = p.Message ?? "" };
+                var body = new Dictionary<string, object?> { ["message"] = msg };
                 if (p.Kind == "link" && !string.IsNullOrWhiteSpace(p.Link)) body["link"] = p.Link;
-                if (string.IsNullOrWhiteSpace(p.Message) && body.Count == 1) throw new ChannelError("Bài viết chưa có nội dung");
+                if (string.IsNullOrWhiteSpace(msg) && body.Count == 1) throw new ChannelError("Bài viết chưa có nội dung");
                 postId = (await Graph(HttpMethod.Post, $"{pid}/feed", json: body)).Str("id");
             }
 

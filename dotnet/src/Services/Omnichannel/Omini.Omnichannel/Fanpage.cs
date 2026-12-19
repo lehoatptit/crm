@@ -28,6 +28,7 @@ public static class FanpageApi
             .Select(u => (JsonNode)J.Node(new { id = u!.Id, name = u.Name, kind = u.Kind, mime = u.Mime, size = u.Size, url = FileStoreUrl(u) })!).ToArray());
         d["created_by_name"] = names.Get(p.CreatedBy); d["approved_by_name"] = names.Get(p.ApprovedBy); d["assignee_name"] = names.Get(p.AssigneeId);
         d["permalink"] = p.FbPostId is null ? null : $"https://www.facebook.com/{p.FbPostId}";
+        if (p.CampaignId is int cid) d["campaign_name"] = await db.FbPageCampaigns.AsNoTracking().Where(x => x.Id == cid).Select(x => x.Name).FirstOrDefaultAsync();
         if (p.FbPostId is not null && await db.FbPosts.AsNoTracking().Where(x => x.FbId == p.FbPostId).Select(x => new { x.Id, comments = db.FbComments.Count(c => c.PostId == x.Id && !c.IsPage), pending = db.FbComments.Count(c => c.PostId == x.Id && !c.IsPage && c.Status == "new") }).FirstOrDefaultAsync() is { } fp)
         { d["post_id"] = fp.Id; d["comments"] = fp.comments; d["pending_comments"] = fp.pending; }
         return d;
@@ -41,6 +42,8 @@ public static class FanpageApi
         if (b.Has("link")) p.Link = b.Str("link")?.Trim().Trunc(1000).NullIfEmpty();
         if (b.Has("first_comment")) p.FirstComment = b.Str("first_comment")?.Trim().Trunc(2000).NullIfEmpty();
         if (b.Has("assignee_id")) p.AssigneeId = b.Int("assignee_id");
+        if (b.Has("campaign_id")) p.CampaignId = b.Int("campaign_id");
+        if (b.Has("theme")) p.Theme = b.Str("theme")?.Trim().Trunc(100).NullIfEmpty();
         if (b.Has("media"))
         {
             var ids = (b["media"] as JsonArray ?? []).Select(n => int.TryParse(n?.ToString(), out var i) ? i : 0).Where(i => i > 0).Distinct().Take(10).ToList();
@@ -232,6 +235,8 @@ public static class FanpageApi
             return Results.Json(await Out(db, p, await db.UserNames()), J.Opts);
         });
 
+        MapCampaigns(g);
+
         // ============================================================ mẫu bài viết
         g.MapGet("/templates", async (HttpContext ctx, AppDb db) =>
         {
@@ -355,5 +360,219 @@ public static class FanpageApi
         if (b.Has("name")) t.Name = V.Req(b.Str("name")?.Trim(), "name", 1, 200);
         if (b.Has("category")) t.Category = b.Str("category")?.Trim().Trunc(60).NullIfEmpty();
         if (b.Has("message")) t.Message = V.Req(b.Str("message")?.Trim(), "message", 1, 20000);
+    }
+
+    // ------------------------------------------------------------------ chiến dịch đăng bài
+    static readonly string[] Goals = ["awareness", "sales", "engage", "recruit", "event"];
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime At, JsonObject Data)> CampStats = new();
+
+    static string? NormTag(string? t)
+    {
+        t = new string((t ?? "").Where(ch => char.IsLetterOrDigit(ch) || ch == '_').ToArray());
+        return t.Length == 0 ? null : "#" + t.Trunc(50);
+    }
+
+    static async Task<JsonObject> CampOut(AppDb db, FbPageCampaign c, Dictionary<int, string> names)
+    {
+        var d = J.Obj(c);
+        try { d["plan"] = string.IsNullOrEmpty(c.Plan) ? null : JsonNode.Parse(c.Plan); } catch { d["plan"] = null; }
+        d["assignee_name"] = names.Get(c.AssigneeId); d["created_by_name"] = names.Get(c.CreatedBy);
+        var posts = await db.FbPagePosts.AsNoTracking().Where(x => x.CampaignId == c.Id).Select(x => new { x.Status, x.Message, x.ScheduledAt, x.PublishedAt }).ToListAsync();
+        int N(string st) => posts.Count(x => x.Status == st);
+        var need = posts.Count(x => x.Status is "draft" or "rejected" && string.IsNullOrWhiteSpace(x.Message));
+        var next = posts.Where(x => x.Status == "scheduled" && x.ScheduledAt > Clock.Now).OrderBy(x => x.ScheduledAt).FirstOrDefault();
+        var effective = c.Status;
+        if (c.Status == "running" && c.EndDate is { } ed && ed < Clock.VnToday && N("scheduled") + N("publishing") == 0) effective = "ended";
+        d["status"] = effective;
+        d["counts"] = J.Node(new { total = posts.Count, published = N("published"), scheduled = N("scheduled"), pending = N("pending"), draft = N("draft") + N("rejected"), failed = N("failed"), need_content = need });
+        d["next_at"] = next?.ScheduledAt is { } t ? J.Iso(t) : null;
+        return d;
+    }
+
+    static void ApplyCamp(FbPageCampaign c, JsonObject b)
+    {
+        if (b.Has("name")) c.Name = V.Req(b.Str("name")?.Trim(), "name", 1, 200);
+        if (b.Has("goal")) c.Goal = V.OneOf(b.Str("goal"), "goal", Goals);
+        if (b.Has("description")) c.Description = b.Str("description")?.Trim().Trunc(1000).NullIfEmpty();
+        if (b.Has("start_date")) c.StartDate = DateOnly.TryParse(b.Str("start_date"), CultureInfo.InvariantCulture, out var s) ? s : null;
+        if (b.Has("end_date")) c.EndDate = DateOnly.TryParse(b.Str("end_date"), CultureInfo.InvariantCulture, out var e) ? e : null;
+        if (c.StartDate is { } s1 && c.EndDate is { } e1 && e1 < s1) throw new ApiError(422, "end_date: Ngày kết thúc trước ngày bắt đầu");
+        if (b.Has("hashtag")) c.Hashtag = NormTag(b.Str("hashtag"));
+        if (b.Has("assignee_id")) c.AssigneeId = b.Int("assignee_id");
+        if (b.Has("first_comment")) c.FirstComment = b.Str("first_comment")?.Trim().Trunc(2000).NullIfEmpty();
+        if (b.Has("plan")) c.Plan = b["plan"] is JsonObject po ? po.ToJsonString().Trunc(4000) : null;
+        c.UpdatedAt = Clock.Now;
+    }
+
+    static async Task<FbPageCampaign> GetCamp(AppDb db, int id) => await db.FbPageCampaigns.FirstOrDefaultAsync(x => x.Id == id) ?? throw ApiError.NotFound("Không tìm thấy chiến dịch");
+
+    static void MapCampaigns(RouteGroupBuilder g)
+    {
+        g.MapGet("/campaigns", async (HttpContext ctx, AppDb db) =>
+        {
+            await ctx.CurrentUser(db);
+            var list = await db.FbPageCampaigns.AsNoTracking().OrderByDescending(x => x.Status == "running").ThenByDescending(x => x.Id).ToListAsync();
+            var names = await db.UserNames();
+            var arr = new JsonArray();
+            foreach (var c in list) arr.Add(await CampOut(db, c, names));
+            return Results.Json(arr, J.Opts);
+        });
+
+        g.MapGet("/campaigns/{id:int}", async (int id, HttpContext ctx, AppDb db) =>
+        {
+            await ctx.CurrentUser(db);
+            var c = await GetCamp(db, id);
+            var names = await db.UserNames();
+            var d = await CampOut(db, c, names);
+            var posts = await db.FbPagePosts.AsNoTracking().Where(x => x.CampaignId == id).OrderBy(x => x.ScheduledAt ?? x.PublishedAt ?? x.CreatedAt).ThenBy(x => x.Id).ToListAsync();
+            var arr = new JsonArray();
+            foreach (var p in posts) arr.Add(await Out(db, p, names));
+            d["posts"] = arr;
+            return Results.Json(d, J.Opts);
+        });
+
+        // dựng chiến dịch + các bài nháp đã xếp lịch (slots do giao diện sinh, người dùng chỉnh được)
+        g.MapPost("/campaigns", async (JsonObject b, HttpContext ctx, AppDb db) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            if (!b.Has("name")) throw new ApiError(422, "name: Nhập tên chiến dịch");
+            var slots = (b["slots"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            if (slots.Count > 100) throw ApiError.Bad("Tối đa 100 bài mỗi chiến dịch");
+            var c = new FbPageCampaign { CreatedBy = u.Id, CreatedAt = Clock.Now };
+            ApplyCamp(c, b);
+            await using var tx = await db.Database.BeginTransactionAsync();
+            db.FbPageCampaigns.Add(c);
+            await db.SaveChangesAsync();
+            var kind = V.OneOf(b.Str("kind") ?? "photo", "kind", Kinds);
+            foreach (var sl in slots)
+            {
+                var p = new FbPagePost { CreatedBy = u.Id, Kind = kind, CampaignId = c.Id, AssigneeId = c.AssigneeId, FirstComment = c.FirstComment };
+                Apply(p, sl, u);
+                p.CampaignId = c.Id;
+                db.FbPagePosts.Add(p);
+            }
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            OpsLog.Agent("fanpage.campaign.create", u, kv: new { campaign = c.Id, c.Name, posts = slots.Count });
+            return Results.Json(await CampOut(db, c, await db.UserNames()), J.Opts);
+        });
+
+        g.MapPut("/campaigns/{id:int}", async (int id, JsonObject b, HttpContext ctx, AppDb db) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được sửa chiến dịch");
+            var c = await GetCamp(db, id);
+            ApplyCamp(c, b);
+            await db.SaveChangesAsync();
+            return Results.Json(await CampOut(db, c, await db.UserNames()), J.Opts);
+        });
+
+        // chạy chiến dịch: lên lịch mọi bài đã có nội dung và giờ hẹn trong tương lai
+        g.MapPost("/campaigns/{id:int}/start", async (int id, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            var c = await GetCamp(db, id);
+            var needReview = (await core.Settings()).Get("fbp_require_approval") == "1" && !u.SeesAll();
+            var posts = await db.FbPagePosts.Where(x => x.CampaignId == id && (x.Status == "draft" || x.Status == "rejected")).ToListAsync();
+            int scheduled = 0, noContent = 0, past = 0;
+            foreach (var p in posts)
+            {
+                try { Validate(p, true); }
+                catch (ApiError e) { if (e.Detail.Contains("hẹn đã qua") || e.Detail.Contains("hẹn")) past++; else noContent++; continue; }
+                if (needReview) { p.Status = "pending"; }
+                else { p.Status = "scheduled"; p.ApprovedBy ??= u.Id; p.ApprovedAt ??= Clock.Now; }
+                p.UpdatedAt = Clock.Now; scheduled++;
+            }
+            if (scheduled > 0 || c.Status == "draft") c.Status = "running";
+            c.UpdatedAt = Clock.Now;
+            await db.SaveChangesAsync();
+            OpsLog.Agent("fanpage.campaign.start", u, kv: new { campaign = id, scheduled, noContent, past });
+            core.Poke.Send("fb");
+            return Results.Json(new { scheduled, need_content = noContent, past, review = needReview }, J.Opts);
+        });
+
+        g.MapPost("/campaigns/{id:int}/end", async (int id, JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được kết thúc chiến dịch");
+            var c = await GetCamp(db, id);
+            var n = 0;
+            if (b.Truthy("cancel_scheduled"))
+                n = await db.FbPagePosts.Where(x => x.CampaignId == id && (x.Status == "scheduled" || x.Status == "pending"))
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "draft").SetProperty(x => x.UpdatedAt, Clock.Now));
+            c.Status = "ended"; c.UpdatedAt = Clock.Now;
+            await db.SaveChangesAsync();
+            core.Poke.Send("fb");
+            return Results.Json(new { ok = true, cancelled = n }, J.Opts);
+        });
+
+        g.MapDelete("/campaigns/{id:int}", async (int id, HttpContext ctx, AppDb db) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được xóa chiến dịch");
+            var c = await GetCamp(db, id);
+            if (await db.FbPagePosts.AnyAsync(x => x.CampaignId == id && (x.Status == "published" || x.Status == "publishing")))
+                throw ApiError.Bad("Chiến dịch đã có bài đăng lên Facebook — chọn Kết thúc thay vì xóa");
+            await db.FbPagePosts.Where(x => x.CampaignId == id).ExecuteDeleteAsync();
+            db.FbPageCampaigns.Remove(c);
+            await db.SaveChangesAsync();
+            OpsLog.Agent("fanpage.campaign.delete", u, LogLevel.Warning, new { campaign = id, c.Name });
+            return Results.Json(new { ok = true }, J.Opts);
+        });
+
+        // hiệu quả các bài đã đăng của chiến dịch (số liệu Facebook, đệm 3 phút)
+        g.MapGet("/campaigns/{id:int}/stats", async (int id, HttpContext ctx, AppDb db, OmniCore core, int? refresh) =>
+        {
+            await ctx.CurrentUser(db);
+            if (refresh != 1 && CampStats.TryGetValue(id, out var hit) && Clock.Now - hit.At < TimeSpan.FromMinutes(3)) return Results.Json(hit.Data, J.Opts);
+            var posts = await db.FbPagePosts.AsNoTracking().Where(x => x.CampaignId == id && x.Status == "published" && x.FbPostId != null).Select(x => new { x.Id, x.FbPostId }).ToListAsync();
+            var o = new JsonObject { ["posts"] = new JsonArray() };
+            long rx = 0, cm = 0, sh = 0;
+            string? error = null;
+            foreach (var chunk in posts.Chunk(40))
+            {
+                try
+                {
+                    var res = await core.Graph(HttpMethod.Get, "", new() { ["ids"] = string.Join(",", chunk.Select(x => x.FbPostId)), ["fields"] = "reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0),shares,permalink_url" });
+                    foreach (var p in chunk)
+                    {
+                        var j = res[p.FbPostId!] as JsonObject; if (j is null) continue;
+                        var r = j["reactions"]?["summary"]?["total_count"]?.GetValue<int>() ?? 0;
+                        var c2 = j["comments"]?["summary"]?["total_count"]?.GetValue<int>() ?? 0;
+                        var s2 = j["shares"]?["count"]?.GetValue<int>() ?? 0;
+                        rx += r; cm += c2; sh += s2;
+                        ((JsonArray)o["posts"]!).Add(new JsonObject { ["id"] = p.Id, ["reactions"] = r, ["comments"] = c2, ["shares"] = s2, ["engagement"] = r + c2 + s2, ["permalink"] = j.Str("permalink_url") });
+                    }
+                }
+                catch (ChannelError e) { error = e.Message.Split(" — ")[0]; break; }
+            }
+            o["reactions"] = rx; o["comments"] = cm; o["shares"] = sh; o["engagement"] = rx + cm + sh; o["error"] = error;
+            if (error is null) CampStats[id] = (Clock.Now, o);
+            return Results.Json(o, J.Opts);
+        });
+
+        // AI soạn nội dung cho nhiều bài cùng lúc theo chủ đề từng bài
+        g.MapPost("/campaigns/ai-plan", async (JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            await ctx.CurrentUser(db);
+            var themes = (b["themes"] as JsonArray ?? []).Select(x => x?.ToString().Trim() ?? "").Take(20).ToList();
+            if (themes.Count == 0) throw ApiError.Bad("Chưa có bài nào để soạn");
+            var goal = b.Str("goal") ?? "engage";
+            var goalTxt = new Dictionary<string, string> { ["awareness"] = "tăng nhận diện thương hiệu", ["sales"] = "thúc đẩy bán hàng, kêu gọi mua / liên hệ", ["engage"] = "tăng tương tác (thích, bình luận, chia sẻ)", ["recruit"] = "tuyển dụng", ["event"] = "quảng bá sự kiện" }.GetValueOrDefault(goal, "tăng tương tác");
+            var sys = "Bạn là chuyên viên nội dung mạng xã hội cho doanh nghiệp Việt Nam. Viết các bài đăng Fanpage Facebook bằng tiếng Việt: tiêu đề thu hút, câu ngắn, emoji vừa phải, chia dòng dễ đọc, có lời kêu gọi hành động. " +
+                      "Các bài phải KHÁC NHAU về góc tiếp cận và cách mở đầu, không lặp lại cấu trúc. Không bịa số liệu, giá hay cam kết không có trong thông tin được cung cấp. Không tự thêm hashtag của chiến dịch (hệ thống tự gắn).";
+            var prompt = $"Chiến dịch: {b.Str("name")}\nMục tiêu: {goalTxt}\nMô tả / thông tin sản phẩm: {b.Str("brief")?.Trim().Trunc(1500)}\n\nViết đúng {themes.Count} bài đăng theo thứ tự, mỗi bài theo chủ đề tương ứng:\n" +
+                         string.Join("\n", themes.Select((t, i) => $"{i + 1}. {(t.Length > 0 ? t : "tự do")}")) + "\n\nTrả về JSON {\"posts\": [nội dung bài 1, bài 2, ...]}.";
+            var schema = JsonNode.Parse("""{"type":"object","properties":{"posts":{"type":"array","items":{"type":"string"}}},"required":["posts"],"additionalProperties":false}""")!.AsObject();
+            try
+            {
+                var raw = await core.Ai.Ask(sys, prompt, 6000, schema);
+                var posts = (JsonNode.Parse(raw)?["posts"] as JsonArray ?? []).Select(x => x?.ToString().Trim() ?? "").ToList();
+                while (posts.Count < themes.Count) posts.Add("");
+                return Results.Json(new { posts = posts.Take(themes.Count) }, J.Opts);
+            }
+            catch (AiError e) { throw ApiError.Bad(e.Message); }
+            catch (System.Text.Json.JsonException) { throw ApiError.Bad("AI trả về định dạng không đúng — thử lại"); }
+        });
     }
 }
