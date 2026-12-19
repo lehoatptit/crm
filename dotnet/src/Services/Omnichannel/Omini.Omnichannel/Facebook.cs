@@ -204,40 +204,66 @@ public static class FacebookApi
             if (!c.IsPage && !string.IsNullOrEmpty(c.FromId))
             {
                 var mine = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.FromId == c.FromId && x.Status != "removed");
-                // lịch sử: các cuộc hội thoại (chuỗi bình luận) trước đó của khách, kèm MỌI trả lời của Trang / nhân viên / người khác để tư vấn có đủ ngữ cảnh
-                var curRoot = root;
-                var prev = await mine.Where(x => x.Id != c.Id && x.FbId != curRoot && x.ParentFbId != curRoot).OrderByDescending(x => x.CreatedTime).Take(40)
-                    .Select(x => new { x.Id, x.PostId, x.FbId, x.ParentFbId, x.CreatedTime }).ToListAsync();
-                var threads = prev.GroupBy(x => x.ParentFbId ?? x.FbId).Take(6).ToList();
-                var roots = threads.Select(g => g.Key).ToList();
-                var msgsAll = roots.Count == 0 ? [] : await db.FbComments.AsNoTracking().Where(x => x.Status != "removed" && (roots.Contains(x.FbId) || (x.ParentFbId != null && roots.Contains(x.ParentFbId))))
-                    .OrderBy(x => x.CreatedTime).ThenBy(x => x.Id).ToListAsync();
-                var postIds = threads.SelectMany(g => g.Select(x => x.PostId)).Distinct().ToList();
-                var postText = await db.FbPosts.AsNoTracking().Where(p => postIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Message);
-                var recent = threads.Select(g =>
-                {
-                    var all = msgsAll.Where(x => x.FbId == g.Key || x.ParentFbId == g.Key).ToList();
-                    var mineLast = g.OrderByDescending(x => x.CreatedTime).First();
-                    return new
-                    {
-                        id = mineLast.Id, created_time = all.Count > 0 ? all[0].CreatedTime : mineLast.CreatedTime, post = (postText.GetValueOrDefault(mineLast.PostId) ?? "").Trunc(60),
-                        more = Math.Max(0, all.Count - 10),
-                        messages = all.TakeLast(10).Select(x => new
-                        {
-                            x.Id, from_name = x.IsPage ? "Trang" : x.FromName, is_page = x.IsPage, mine = !x.IsPage && x.FromId == c.FromId, message = (x.Message ?? "").Trunc(400), x.CreatedTime,
-                            by = nm.Get(x.RepliedBy), x.AttachmentType, x.Status,
-                        }).ToList(),
-                    };
-                }).ToList();
                 cust = J.Node(new
                 {
                     from_id = c.FromId, name = c.FromName, total = await mine.CountAsync(), pending = await mine.CountAsync(x => x.Status == "new"),
                     handled = await mine.CountAsync(x => x.Status == "replied" || x.Status == "done"),
                     first_seen = await mine.MinAsync(x => (DateTime?)x.CreatedTime), last_seen = await mine.MaxAsync(x => (DateTime?)x.CreatedTime),
-                    lead_id = c.LeadId, recent,
+                    lead_id = c.LeadId,
                 });
             }
             return Results.Json(new { comment_id = c.Id, post = postOut, thread = thread.Select(x => CommentDict(x, nm)), customer = cust }, J.Opts);
+        });
+
+        // các chuỗi bình luận liên quan để tư vấn: của khách này / mới nhất trong bài / nhiều tương tác nhất / cả bài
+        fb.MapGet("/comments/{cid:int}/related", async (int cid, HttpContext ctx, AppDb db, string? mode, int? skip, int? take) =>
+        {
+            var user = await ctx.CurrentUser(db);
+            var c = await Target(cid, user, db);
+            mode = mode is "customer" or "latest" or "top" or "post" ? mode : "customer";
+            var (sk, tk) = (Math.Max(0, skip ?? 0), Math.Clamp(take ?? 8, 1, 30));
+            var curRoot = c.ParentFbId ?? c.FbId;
+            List<FbComment> all;
+            if (mode == "customer")
+            {
+                if (c.IsPage || string.IsNullOrEmpty(c.FromId)) return Results.Json(new { mode, total = 0, more = false, items = Array.Empty<object>() }, J.Opts);
+                var roots = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.FromId == c.FromId && x.Status != "removed")
+                    .OrderByDescending(x => x.CreatedTime).Take(300).Select(x => x.ParentFbId ?? x.FbId).Distinct().ToListAsync();
+                roots.Remove(curRoot);
+                all = roots.Count == 0 ? [] : await db.FbComments.AsNoTracking().Where(x => x.Status != "removed" && (roots.Contains(x.FbId) || (x.ParentFbId != null && roots.Contains(x.ParentFbId)))).OrderBy(x => x.CreatedTime).ThenBy(x => x.Id).Take(4000).ToListAsync();
+            }
+            else
+                all = await db.FbComments.AsNoTracking().Where(x => x.PostId == c.PostId && x.Status != "removed" && x.FbId != curRoot && x.ParentFbId != curRoot).OrderBy(x => x.CreatedTime).ThenBy(x => x.Id).Take(4000).ToListAsync();
+            var nm = await db.UserNames();
+            var groups = all.GroupBy(x => x.ParentFbId ?? x.FbId).Select(g =>
+            {
+                var l = g.ToList();
+                return new { Key = g.Key, Items = l, First = l[0].CreatedTime, Last = l[^1].CreatedTime, Replies = Math.Max(0, l.Count - 1), React = l.Sum(x => x.ReactionTotal),
+                    Pending = l.Any(x => !x.IsPage && x.Status == "new"), Target = (l.LastOrDefault(x => !x.IsPage) ?? l[0]) };
+            });
+            var ordered = mode switch
+            {
+                "latest" => groups.OrderByDescending(g => g.Last),
+                "top" => groups.OrderByDescending(g => g.React * 2 + g.Replies * 3).ThenByDescending(g => g.Last),
+                "post" => groups.OrderBy(g => g.First),
+                _ => groups.OrderByDescending(g => g.Last),
+            };
+            var list = ordered.ToList();
+            if (mode == "top") list = list.Where(g => g.React + g.Replies > 0).ToList();
+            var page = list.Skip(sk).Take(tk).ToList();
+            var pids = page.Select(g => g.Target.PostId).Distinct().ToList();
+            var posts = await db.FbPosts.AsNoTracking().Where(p => pids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Message);
+            var items = page.Select(g => new
+            {
+                id = g.Target.Id, root = g.Key, post_id = g.Target.PostId, post = (posts.GetValueOrDefault(g.Target.PostId) ?? "").Trunc(90), first_time = g.First, last_time = g.Last,
+                replies = g.Replies, reactions = g.React, pending = g.Pending, more = Math.Max(0, g.Items.Count - 10),
+                messages = g.Items.TakeLast(10).Select(x => new
+                {
+                    x.Id, from_name = x.IsPage ? "Trang" : x.FromName, is_page = x.IsPage, mine = !x.IsPage && x.FromId == c.FromId, message = (x.Message ?? "").Trunc(400), x.CreatedTime,
+                    by = nm.Get(x.RepliedBy), x.AttachmentType, x.Status, x.ReactionTotal,
+                }).ToList(),
+            }).ToList();
+            return Results.Json(new { mode, total = list.Count, more = sk + tk < list.Count, items }, J.Opts);
         });
 
         fb.MapPost("/comments/assign", async (BulkAssignIn data, HttpContext ctx, AppDb db) =>

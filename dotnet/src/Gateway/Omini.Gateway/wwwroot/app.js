@@ -1057,9 +1057,12 @@ async function drawQueue() {
   /* ---- vùng xử lý bên phải */
   const side = (d) => {
     const p = d.post, cu = d.customer;
+    const lines = (p?.message || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    const ptitle = lines[0] ? (lines[0].length > 110 ? lines[0].slice(0, 110) + "…" : lines[0]) : "(Bài viết không có nội dung chữ)";
+    const prest = lines[0] && lines[0].length > 110 ? lines[0].slice(110) + (lines.length > 1 ? "\n" + lines.slice(1).join("\n") : "") : lines.slice(1).join("\n");
     const postCard = p ? `<div class="qs-card"><div class="qs-h">${icon("post", "sm")}Bài viết ${fbpChip(p.page_id)}</div>
         ${p.picture ? `<a class="qs-pic" href="${esc(p.permalink || "#")}" target="_blank" rel="noopener"><img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.parentNode.remove()">${p.media_type === "video" ? '<span class="pvid-badge">▶</span>' : ""}</a>` : ""}
-        <p class="qs-ptext">${esc(p.message || "(Bài viết không có nội dung chữ)")}</p>
+        <h3 class="qs-title">${esc(ptitle)}</h3>${prest ? `<p class="qs-ptext">${esc(prest)}</p>` : ""}
         <div class="qs-meta"><span>${icon("clock", "sm")}${fmtTime(p.created_time)}</span><span>${icon("inbox", "sm")}${p.comments} bình luận</span><span class="${p.pending ? "warn" : ""}">${p.pending} chờ trả lời</span>${p.owner_name ? `<span>${icon("users", "sm")}${esc(p.owner_name)}</span>` : ""}</div>
         <div class="qs-act">${p.permalink ? `<a class="btn sm" href="${esc(p.permalink)}" target="_blank" rel="noopener">Mở trên Facebook ↗</a>` : ""}<a class="btn sm" href="#/posts?p=${p.id}">Xem cả bài</a></div></div>` : "";
     const custCard = cu ? `<div class="qs-card"><div class="qs-h">${icon("user", "sm")}Khách hàng</div>
@@ -1067,12 +1070,45 @@ async function drawQueue() {
         <div class="qs-stats"><div><b>${cu.total}</b><span>bình luận</span></div><div><b>${cu.handled}</b><span>đã xử lý</span></div><div class="${cu.pending ? "warn" : ""}"><b>${cu.pending}</b><span>đang chờ</span></div></div>
         <div class="qs-meta"><span>Lần đầu: ${cu.first_seen ? fmtDate(cu.first_seen) : "—"}</span><span>Gần nhất: ${cu.last_seen ? ago(cu.last_seen) : "—"}</span></div>
         ${cu.lead_id ? `<div class="qs-act"><a class="btn sm" data-lead="${cu.lead_id}">★ Xem khách tiềm năng</a></div>` : '<p class="muted qs-note">Chưa là khách tiềm năng — bấm <b>Tạo khách tiềm năng</b> dưới bình luận để lưu vào CRM.</p>'}
-        ${cu.recent.length ? `<div class="qs-h2">Hội thoại trước đó (${cu.recent.length})</div>${cu.recent.map((r) => `<div class="qs-th" data-sel="${r.id}" title="Bấm để mở hội thoại này">
-          <div class="qs-th-h"><small class="muted">${fmtTime(r.created_time)}${r.post ? " · " + esc(r.post) : ""}</small></div>
-          ${r.messages.map((m) => `<div class="qs-m ${m.is_page ? "page" : m.mine ? "mine" : "other"}"><div class="qs-mh"><b>${m.is_page ? "Trang" + (m.by ? " · " + esc(m.by) : "") : esc(m.from_name || "Người dùng") + (m.mine ? "" : " (người khác)")}</b><small>${ago(m.created_time)}</small></div>
-            <div class="qs-mt">${esc(m.message || (m.attachment_type ? "[" + ({ photo: "Ảnh", sticker: "Sticker", animated_image: "Ảnh động", video: "Video" }[m.attachment_type] || "Đính kèm") + "]" : ""))}</div></div>`).join("")}
-          ${r.more ? `<small class="muted">… và ${r.more} bình luận trước đó trong chuỗi</small>` : ""}</div>`).join("")}` : ""}</div>` : "";
-    return postCard + custCard;
+      </div>` : "";
+    const relCard = p ? `<div class="qs-card qs-rel"><div class="qs-h">${icon("inbox", "sm")}Bối cảnh để tư vấn</div>
+        <div class="seg qs-tabs" id="qrelTabs">${[["customer", "Khách này"], ["latest", "Mới nhất"], ["top", "Nhiều tương tác"], ["post", "Cả bài"]].map(([k, l]) => `<button data-m="${k}" class="${k === (qs.relMode || "customer") ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="search qs-rq">${icon("search", "sm")}<input id="qrelq" placeholder="Lọc theo nội dung, tên…"></div>
+        <div class="qs-relsum muted" id="qrelsum"></div><div id="qrel" class="qs-rel-list"></div></div>` : "";
+    return postCard + custCard + relCard;
+  };
+  const RELDESC = { customer: "Các hội thoại trước đây của khách này (mọi bài viết), kèm trả lời của Trang và người khác", latest: "Các chuỗi bình luận có hoạt động mới nhất trong bài này", top: "Các chuỗi nhiều cảm xúc và nhiều trả lời nhất trong bài này", post: "Toàn bộ bình luận của bài viết, theo thứ tự thời gian" };
+  const threadHtml = (r) => `<div class="qs-th" data-sel="${r.id}" title="Bấm để mở hội thoại này và trả lời">
+      <div class="qs-th-p"><span class="qs-ptitle">${icon("post", "sm")}${esc(r.post || "Bài viết")}</span>${r.pending ? '<span class="qs-badge">Chờ trả lời</span>' : ""}</div>
+      <div class="qs-th-s"><span>${fmtTime(r.first_time)}</span><span>💬 ${r.replies} trả lời</span>${r.reactions ? `<span>👍 ${r.reactions}</span>` : ""}</div>
+      ${r.messages.map((m) => `<div class="qs-m ${m.is_page ? "page" : m.mine ? "mine" : "other"}"><div class="qs-mh"><b>${m.is_page ? "Trang" + (m.by ? " · " + esc(m.by) : "") : esc(m.from_name || "Người dùng") + (m.mine ? "" : " (người khác)")}</b><small>${ago(m.created_time)}${m.reaction_total ? " · 👍 " + m.reaction_total : ""}</small></div>
+        <div class="qs-mt">${esc(m.message || (m.attachment_type ? "[" + ({ photo: "Ảnh", sticker: "Sticker", animated_image: "Ảnh động", video: "Video" }[m.attachment_type] || "Đính kèm") + "]" : ""))}</div></div>`).join("")}
+      ${r.more ? `<small class="muted">… còn ${r.more} bình luận trước đó trong chuỗi</small>` : ""}</div>`;
+  const initRelated = (cid) => {
+    const box = $("#qrel"); if (!box) return;
+    const rel = { mode: qs.relMode || "customer", items: [], total: 0, more: false, busy: false, seq: 0 };
+    const draw = () => {
+      const q = ($("#qrelq")?.value || "").trim().toLowerCase();
+      const l = rel.items.filter((r) => !q || (r.post + " " + r.messages.map((m) => (m.from_name || "") + " " + m.message).join(" ")).toLowerCase().includes(q));
+      $("#qrelsum").textContent = `${RELDESC[rel.mode]}${rel.total ? " · " + rel.total + " chuỗi" : ""}`;
+      box.innerHTML = (l.length ? l.map(threadHtml).join("") : `<div class="muted qs-none">${rel.busy ? "" : rel.items.length ? "Không có kết quả phù hợp" : rel.mode === "customer" ? "Khách này chưa có hội thoại nào khác" : rel.mode === "top" ? "Chưa có bình luận nào được tương tác" : "Chưa có bình luận khác trong bài"}</div>`)
+        + (rel.busy ? '<div class="qs-none"><span class="spin"></span></div>' : rel.more ? '<button class="btn sm" id="qrelmore" style="width:100%">Xem thêm</button>' : "");
+      $$("[data-sel]", box).forEach((a) => (a.onclick = () => select(+a.dataset.sel, true)));
+      $("#qrelmore")?.addEventListener("click", () => load(false));
+    };
+    const load = async (reset) => {
+      if (rel.busy) return;
+      const my = ++rel.seq; rel.busy = true; if (reset) { rel.items = []; rel.total = 0; rel.more = false; } draw();
+      try {
+        const r = await api("GET", `/fb/comments/${cid}/related?mode=${rel.mode}&skip=${rel.items.length}&take=8`);
+        if (my !== rel.seq || !$("#qrel")) return;
+        rel.items.push(...r.items); rel.total = r.total; rel.more = r.more;
+      } catch (e) { fail(e); }
+      rel.busy = false; if ($("#qrel")) draw();
+    };
+    $$("#qrelTabs button").forEach((b) => (b.onclick = () => { rel.mode = qs.relMode = b.dataset.m; $$("#qrelTabs button").forEach((x) => x.classList.toggle("on", x === b)); rel.busy = false; load(true); }));
+    $("#qrelq")?.addEventListener("input", draw);
+    load(true);
   };
   let reqSeq = 0;
   const showDetail = async (id, auto, soft) => {
@@ -1102,7 +1138,7 @@ async function drawQueue() {
       if (nx) select(nx.id, true); else { qs.sel = null; $("#qmain").innerHTML = `<div class="qw-empty">${icon("check", "lg")}<b>Đã xử lý hết</b><span>Không còn bình luận nào trong mục này.</span></div>`; }
     });
     $$("[data-lead]", main).forEach((a) => (a.onclick = () => openDetail("lead", +a.dataset.lead, () => showDetail(id))));
-    $$("[data-sel]", main).forEach((a) => (a.onclick = () => select(+a.dataset.sel, true)));
+    initRelated(id);
     if (auto) $(`.cmt[data-id="${id}"] [data-a="reply"]`, tEl)?.click(); // chọn bình luận → mở sẵn ô trả lời công khai
   };
   const select = (id, auto) => {
