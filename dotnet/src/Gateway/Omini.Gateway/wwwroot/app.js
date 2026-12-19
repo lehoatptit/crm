@@ -2,6 +2,37 @@
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+/* Kéo thả tệp từ máy tính vào một vùng để tải lên. onFiles(mảng File); accept(file) lọc loại tệp; enabled() bật/tắt vùng. */
+function dropZone(el, onFiles, { label = "Thả tệp vào đây để tải lên", accept = null, enabled = () => true } = {}) {
+  if (!el) return;
+  el._dzo = { onFiles, label, accept, enabled }; // gọi lại để cập nhật hành vi (vùng được vẽ lại nhiều lần)
+  if (el._dz) return;
+  el._dz = true;
+  let n = 0;
+  const has = (e) => e.dataTransfer?.types?.includes("Files");
+  const o = () => el._dzo;
+  el.addEventListener("dragenter", (e) => { if (!has(e) || !o().enabled()) return; e.preventDefault(); if (++n === 1) { el.dataset.dz = o().label; el.classList.add("dz-on"); } });
+  el.addEventListener("dragover", (e) => { if (has(e) && o().enabled()) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  el.addEventListener("dragleave", (e) => { if (!has(e)) return; if (--n <= 0) { n = 0; el.classList.remove("dz-on"); } });
+  // Ctrl+V: ảnh / tệp vừa Ctrl+C ở ngoài máy tính (hoặc ảnh chụp màn hình) dán vào vùng này cũng tải lên luôn
+  el.addEventListener("paste", (e) => {
+    if (!o().enabled()) return;
+    let f = [...(e.clipboardData?.files || [])];
+    if (o().accept) f = f.filter(o().accept);
+    if (!f.length) return;
+    e.preventDefault(); e.stopPropagation(); o().onFiles(f);
+  });
+  el.addEventListener("drop", (e) => {
+    if (!has(e) || !o().enabled()) return;
+    e.preventDefault(); e.stopPropagation(); n = 0; el.classList.remove("dz-on");
+    let f = [...e.dataTransfer.files];
+    if (o().accept) { const ok = f.filter(o().accept); if (f.length && !ok.length) toast("Loại tệp này không được hỗ trợ ở đây", true); f = ok; }
+    if (f.length) o().onFiles(f);
+  });
+}
+// thả trượt ra ngoài vùng nhận thì không để trình duyệt mở tệp thay trang
+["dragover", "drop"].forEach((t) => window.addEventListener(t, (e) => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); }));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (v) => new Intl.NumberFormat("vi-VN").format(Math.round(v || 0)) + " ₫";
 const short = (v) => (v >= 1e9 ? (v / 1e9).toFixed(1).replace(".0", "") + " tỷ" : v >= 1e6 ? (v / 1e6).toFixed(1).replace(".0", "") + " tr" : new Intl.NumberFormat("vi-VN").format(v || 0));
@@ -516,11 +547,12 @@ async function viewList(type) {
   $("#add").onclick = () => formModal("Thêm " + E.title.toLowerCase(), E.fields(), {}, async (d) => { await api("POST", `/${E.plural}`, d); toast("Đã lưu"); load(); });
   if (E.csv) {
     $("#exp").onclick = () => download(`/export/${type}`, `${E.plural}.csv`);
-    $("#imp").onchange = async (e) => {
-      const fd = new FormData(); fd.append("file", e.target.files[0]);
+    const importCsv = async (file, e) => {
+      const fd = new FormData(); fd.append("file", file);
       try { const r = await api("POST", `/import/${type}`, fd, true); toast(`Đã nhập ${r.imported} dòng${r.errors.length ? ` · ${r.errors.length} lỗi` : ""}`); load(); } catch (err) { fail(err); }
-      e.target.value = "";
     };
+    $("#imp").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importCsv(f); };
+    dropZone($(".table-card", v), (fs) => importCsv(fs[0]), { label: `Thả tệp CSV để nhập ${E.title.toLowerCase()}`, accept: (f) => /\.csv$/i.test(f.name) });
   }
   async function load() {
     const p = new URLSearchParams({ q: st.q, page: st.page, size: 25, ...st.f });
@@ -903,7 +935,7 @@ function bindComments(root, comments, refresh) {
         <div class="rpanel hidden" data-panel="emoji">${FB_EMOJI.map((e) => `<button type="button" class="remo" data-emo="${e}">${e}</button>`).join("")}</div>
         <div class="rpanel stk hidden" data-panel="sticker">${FB_STICKERS.map((n) => `<button type="button" class="rstk" data-stk="${n}" title="Gửi sticker"><img src="/stickers/${n}.png" alt="${n}" loading="lazy"></button>`).join("")}</div>
         <div class="row">${priv ? "" : `<button type="button" class="ricon" data-p="emoji" title="Biểu tượng cảm xúc">😊</button><button type="button" class="ricon" data-p="sticker" title="Sticker — bấm để gửi ngay">${icon("star", "sm")}</button>
-          <button type="button" class="ricon" data-up title="Ảnh, ảnh động GIF hoặc video">${icon("clip", "sm")}</button><input type="file" accept="image/*,video/*" hidden data-file>
+          <button type="button" class="ricon" data-up title="Ảnh, GIF hoặc video — bấm chọn, kéo thả vào ô trả lời hoặc Ctrl+V để dán ảnh">${icon("clip", "sm")}</button><input type="file" accept="image/*,video/*" hidden data-file>
           <button type="button" class="btn sm ai" data-ai ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý</button>`}<span style="flex:1"></span>
         <button type="button" class="btn sm ghost" data-x>Hủy</button><button class="btn sm primary">${icon("send", "sm")}${priv ? "Gửi tin nhắn" : "Trả lời"}</button></div></form>`;
       const ta = $("textarea", rb); ta.focus();
@@ -923,14 +955,15 @@ function bindComments(root, comments, refresh) {
       $$("[data-emo]", rb).forEach((b) => (b.onclick = () => { const i = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, i) + b.dataset.emo + ta.value.slice(ta.selectionEnd ?? i); ta.focus(); ta.selectionStart = ta.selectionEnd = i + b.dataset.emo.length; }));
       $$("[data-stk]", rb).forEach((b) => (b.onclick = () => sendReply({ sticker: b.dataset.stk }, b)));
       $("[data-up]", rb)?.addEventListener("click", () => $("[data-file]", rb).click());
-      $("[data-file]", rb)?.addEventListener("change", async (e2) => {
-        const f = e2.target.files[0]; e2.target.value = "";
+      const takeFile = async (f) => {
         if (!f) return;
         upl = { name: f.name, kind: f.type.startsWith("video/") ? "video" : "image", mime: f.type, status: "up" }; drawUp();
         try { const fd = new FormData(); fd.append("file", f, f.name); const r = await api("POST", "/uploads?scope=facebook", fd, true); Object.assign(upl, { id: r.id, url: r.url, kind: r.kind, status: "ok" }); }
         catch (err) { upl.status = "err"; upl.error = err.message; }
         drawUp();
-      });
+      };
+      $("[data-file]", rb)?.addEventListener("change", (e2) => { const f = e2.target.files[0]; e2.target.value = ""; takeFile(f); });
+      dropZone(rb, (fs) => takeFile(fs[0]), { label: "Thả ảnh / GIF / video để trả lời bằng tệp này", accept: (f) => /^(image|video)\//.test(f.type), enabled: () => !priv && !!$("form", rb) });
       ta.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("form", rb).requestSubmit(); } };
       $("[data-x]", rb).onclick = () => (rb.innerHTML = "");
       $("[data-ai]", rb)?.addEventListener("click", (ev) => busy(ev.currentTarget, async () => { ta.value = (await api("POST", `/fb/comments/${c.id}/suggest`)).text; ta.focus(); }));

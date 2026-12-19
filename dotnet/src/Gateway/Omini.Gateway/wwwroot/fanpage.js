@@ -377,6 +377,20 @@ async function viewFbNew(params) {
     return out;
   };
 
+  /* kéo thả ảnh / video từ máy tính vào cả khung soạn bài; tự chuyển loại bài cho phù hợp */
+  const dropMedia = async (files) => {
+    if (st.readonly) return;
+    const imgs = files.filter((f) => f.type.startsWith("image/")), vids = files.filter((f) => f.type.startsWith("video/"));
+    if (vids.length && !imgs.length) {
+      if (st.kind !== "video") { if (st.media.length && !confirm("Chuyển sang bài video sẽ bỏ ảnh đã chọn. Tiếp tục?")) return; st.kind = "video"; st.media = []; }
+    } else if (imgs.length) {
+      if (st.kind !== "photo") { if (st.media.length && !confirm("Chuyển sang bài ảnh sẽ bỏ video đã chọn. Tiếp tục?")) return; st.kind = "photo"; st.media = []; }
+    }
+    st.dirty = true; drawForm(); drawPrev();
+    await uploadFiles(files);
+  };
+  dropZone($("#cpForm"), dropMedia, { label: "Thả ảnh hoặc video vào đây để thêm vào bài viết (hoặc Ctrl+V để dán ảnh)", accept: (f) => /^(image|video)\//.test(f.type), enabled: () => !st.readonly });
+
   /* ---------------- form */
   const drawForm = () => {
     const el = $("#cpForm");
@@ -394,7 +408,7 @@ async function viewFbNew(params) {
         <div class="rpanel hidden col" data-panel="tpl" id="cpTplList">Đang tải mẫu…</div></div>
       ${st.kind === "link" ? `<label class="ts-fld" style="margin-top:12px">Liên kết cần chia sẻ<input id="cpLink" ${dis} value="${esc(st.link)}" placeholder="https://..."></label>` : ""}
       ${st.kind === "photo" || st.kind === "video" ? `<div class="cp-media" id="cpMedia">${st.media.map((m, i) => `<div class="cp-m" draggable="true" data-i="${i}">${m.kind === "video" ? `<span class="cp-vid">${icon("play")}</span>` : `<img src="${esc(m.url)}" alt="">`}<span class="n">${i + 1}</span>${st.readonly ? "" : `<button type="button" class="x" data-rm="${i}" title="Bỏ">✕</button>`}</div>`).join("")}
-        ${!st.readonly && (st.kind === "photo" ? st.media.length < 10 : st.media.length < 1) ? `<label class="cp-add" id="cpDrop"><span>＋</span><small>${st.kind === "photo" ? "Thêm ảnh<br>(kéo thả, tối đa 10)" : "Chọn video<br>(MP4, MOV)"}</small><input type="file" id="cpFile" accept="${accept}" ${st.kind === "photo" ? "multiple" : ""} hidden></label>` : ""}</div>
+        ${Array.from({ length: st.pending || 0 }, () => `<div class="cp-m up"><span class="spin"></span><small>Đang tải…</small></div>`).join("")}${!st.readonly && (st.kind === "photo" ? st.media.length < 10 : st.media.length < 1) ? `<label class="cp-add" id="cpDrop"><span>＋</span><small>${st.kind === "photo" ? "Bấm chọn, kéo thả<br>hoặc Ctrl+V dán ảnh" : "Bấm chọn hoặc<br>kéo thả video (MP4, MOV)"}</small><input type="file" id="cpFile" accept="${accept}" ${st.kind === "photo" ? "multiple" : ""} hidden></label>` : ""}</div>
         <p class="muted ts-note" id="cpUp"></p>` : ""}
       <div class="cp-sec"><h3>Thời điểm đăng</h3><div class="cp-when">
         <button type="button" class="cp-w ${st.when === "now" ? "on" : ""}" data-w="now" ${dis}><b>⚡ Đăng ngay</b>Bài hiện trên Trang ngay khi bấm Đăng</button>
@@ -414,6 +428,9 @@ async function viewFbNew(params) {
   const upd = () => { $("#cpCnt").textContent = `${msgLen().toLocaleString("vi-VN")} / ${FBP_MAX.toLocaleString("vi-VN")} ký tự`; drawPrev(); st.dirty = true; };
   const uploadFiles = async (files) => {
     const info = $("#cpUp");
+    const okType = (f) => (st.kind === "photo" ? f.type.startsWith("image/") : st.kind === "video" ? f.type.startsWith("video/") : false);
+    st.pending = Math.min([...files].filter(okType).length, st.kind === "photo" ? 10 - st.media.length : 1 - st.media.length);
+    if (st.pending > 0) drawForm();
     for (const f of [...files]) {
       if (st.kind === "photo" && st.media.length >= 10) break;
       if (st.kind === "video" && st.media.length >= 1) break;
@@ -423,7 +440,7 @@ async function viewFbNew(params) {
       try { const fd = new FormData(); fd.append("file", f, f.name); const r = await api("POST", "/uploads?scope=facebook-post", fd, true); st.media.push({ id: r.id, name: r.name, kind: r.kind, mime: r.mime, size: r.size, url: r.url }); }
       catch (e) { fail(e); }
     }
-    st.dirty = true; drawForm(); drawPrev();
+    st.pending = 0; st.dirty = true; drawForm(); drawPrev();
   };
   const bind = () => {
     const ta = $("#cpTa");
@@ -667,6 +684,21 @@ async function fbcWizard() {
     if ($("#fwSlots")) { $$("[data-sm]").forEach((t) => (st.slots[+t.dataset.sm].message = t.value)); $$("[data-sl]").forEach((t) => (st.slots[+t.dataset.sl].link = t.value)); }
   };
   const redraw = () => { keep(); const sc = $("#fwSlots")?.scrollTop || 0; draw(); if ($("#fwSlots")) $("#fwSlots").scrollTop = sc; };
+  const slotUpload = async (i, fs, autoKind) => {
+    const sl = st.slots[i];
+    keep();
+    if (autoKind) {
+      const imgs = fs.filter((f) => f.type.startsWith("image/")), vids = fs.filter((f) => f.type.startsWith("video/"));
+      const want = vids.length && !imgs.length ? "video" : "photo";
+      if (sl.kind !== want) { if (sl.media.length && !confirm("Đổi loại bài sẽ bỏ ảnh / video đã chọn. Tiếp tục?")) return; sl.kind = want; sl.media = []; }
+    }
+    const ok = fs.filter((f) => (sl.kind === "photo" ? f.type.startsWith("image/") : f.type.startsWith("video/")));
+    sl.up = Math.min(ok.length, sl.kind === "photo" ? 10 - sl.media.length : 1 - sl.media.length);
+    if (sl.up <= 0) { sl.up = 0; return toast(sl.kind === "photo" ? "Bài ảnh chỉ nhận ảnh (tối đa 10)" : "Bài video chỉ nhận 1 video", true); }
+    redraw();
+    const add = await fbpUploadMany(ok, sl.kind, sl.media.length, null);
+    keep(); sl.up = 0; sl.media.push(...add); redraw();
+  };
   const SK = [["photo", "🖼️", "Ảnh"], ["video", "🎬", "Video"], ["text", "📝", "Chữ"], ["link", "🔗", "Liên kết"]];
   const ready = (x) => x.kind === "link" ? /^https?:\/\//i.test(x.link || "") : x.kind === "video" ? x.media.length > 0 : !!(x.message.trim() || x.media.length);
   const slotHtml = (x, i) => `<div class="fbs ${ready(x) ? "ok" : ""}" data-i="${i}">
@@ -678,7 +710,7 @@ async function fbcWizard() {
       <textarea data-sm="${i}" rows="${x.kind === "text" ? 4 : 3}" placeholder="Nội dung bài viết… (để trống để soạn sau)">${esc(x.message)}</textarea>
       ${x.kind === "link" ? `<input class="fbs-link" data-sl="${i}" value="${esc(x.link)}" placeholder="Liên kết cần chia sẻ — https://...">` : ""}
       ${x.kind === "photo" || x.kind === "video" ? `<div class="fbs-media">${x.media.map((m, k) => `<div class="cp-m">${m.kind === "video" ? `<span class="cp-vid">${icon("play")}</span>` : `<img src="${esc(m.url)}" alt="">`}<span class="n">${k + 1}</span><button type="button" class="x" data-rm="${i}|${k}" title="Bỏ">✕</button></div>`).join("")}
-        ${(x.kind === "photo" ? x.media.length < 10 : x.media.length < 1) ? `<label class="cp-add"><span>＋</span><small>${x.kind === "photo" ? "Thêm ảnh" : "Chọn video"}</small><input type="file" data-up="${i}" accept="${x.kind === "video" ? "video/*" : "image/*"}" ${x.kind === "photo" ? "multiple" : ""} hidden></label>` : ""}</div>` : ""}
+        ${x.up ? Array.from({ length: x.up }, () => '<div class="cp-m up"><span class="spin"></span><small>Đang tải…</small></div>').join("") : ""}${(x.kind === "photo" ? x.media.length < 10 : x.media.length < 1) ? `<label class="cp-add"><span>＋</span><small>${x.kind === "photo" ? "Thêm ảnh<br>kéo thả / Ctrl+V" : "Chọn / kéo thả<br>video"}</small><input type="file" data-up="${i}" accept="${x.kind === "video" ? "video/*" : "image/*"}" ${x.kind === "photo" ? "multiple" : ""} hidden></label>` : ""}</div>` : ""}
       <div class="fbs-tool"><button type="button" class="t" data-em="${i}">😊 Cảm xúc</button><button type="button" class="t" data-hs="${i}"># Hashtag</button><span class="cnt">${[...x.message].length.toLocaleString("vi-VN")} ký tự</span></div>
     </div>`;
   const canNext = () => (st.step === 0 ? st.name.trim().length > 0 && st.start && st.end && st.end >= st.start : st.step === 1 ? !!gen().length : st.slots.length > 0);
@@ -770,7 +802,8 @@ async function fbcWizard() {
       $$("[data-del]").forEach((x) => (x.onclick = () => { st.slots.splice(+x.dataset.del, 1); redraw(); }));
       $$("[data-sk]").forEach((x) => (x.onclick = () => { const [i, k] = x.dataset.sk.split("|"); const sl = st.slots[+i]; if (sl.kind === k) return; keep(); if (sl.media.length && !confirm("Đổi loại bài sẽ bỏ ảnh / video đã chọn. Tiếp tục?")) return; sl.kind = k; sl.media = []; redraw(); }));
       $$("[data-rm]").forEach((x) => (x.onclick = () => { const [i, k] = x.dataset.rm.split("|"); keep(); st.slots[+i].media.splice(+k, 1); redraw(); }));
-      $$("[data-up]").forEach((x) => (x.onchange = async () => { const sl = st.slots[+x.dataset.up], lab = x.closest("label").querySelector("small"); const add = await fbpUploadMany(x.files, sl.kind, sl.media.length, (t) => t && (lab.textContent = t)); keep(); sl.media.push(...add); redraw(); }));
+      $$("[data-up]").forEach((x) => (x.onchange = () => { const fs = [...x.files]; x.value = ""; slotUpload(+x.dataset.up, fs, false); }));
+      $$(".fbs").forEach((card) => dropZone(card, (fs) => slotUpload(+card.dataset.i, fs, true), { label: "Thả ảnh / video vào bài này (hoặc Ctrl+V để dán ảnh)", accept: (f) => /^(image|video)\//.test(f.type) }));
       $$("[data-em]").forEach((x) => (x.onclick = () => fbpPop(x, "emo", $(`[data-sm="${x.dataset.em}"]`))));
       $$("[data-hs]").forEach((x) => (x.onclick = () => fbpPop(x, "tag", $(`[data-sm="${x.dataset.hs}"]`), { campTag: fbpNormTag(st.hashtag) })));
       $$("[data-sm]").forEach((t) => (t.oninput = () => { const i = +t.dataset.sm; st.slots[i].message = t.value; const card = t.closest(".fbs"), ok = ready(st.slots[i]); card.classList.toggle("ok", ok); const stt = $(".fbs-state", card); stt.className = "fbs-state " + (ok ? "ok" : "need"); stt.textContent = ok ? "✓ Sẵn sàng" : "Cần nội dung"; $(".cnt", card).textContent = [...t.value].length.toLocaleString("vi-VN") + " ký tự"; }));

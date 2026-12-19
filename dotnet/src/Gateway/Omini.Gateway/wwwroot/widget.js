@@ -137,15 +137,25 @@
   };
   $("skip").onclick = infoDone;
   $("clip").onclick = function () { $("fin").click(); };
-  $("fin").onchange = function (e) {
-    var f = e.target.files[0]; e.target.value = "";
+  $("fin").onchange = function (e) { var f = e.target.files[0]; e.target.value = ""; sendFile(f); };
+  function sendFile(f) {
     if (!f || !st.token) return;
     if (f.size > 25 * 1024 * 1024) return alert("Tệp tối đa 25 MB");
     var fd = new FormData(); fd.append("channel", "web"); fd.append("visitor_id", st.vid); fd.append("token", st.token); fd.append("file", f);
     $("clip").disabled = true;
     fetch(BASE + "/api/livechat/upload", { method: "POST", body: fd }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "Không gửi được tệp"); }); })
       .then(poll).catch(function (err) { alert(err.message); }).then(function () { $("clip").disabled = false; });
-  };
+  }
+  // kéo thả ảnh / tệp từ máy tính vào khung chat
+  (function () {
+    var p = $("panel"), n = 0;
+    function has(e) { return e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0; }
+    p.addEventListener("dragenter", function (e) { if (!has(e)) return; e.preventDefault(); if (++n === 1) p.style.outline = "3px dashed #6366f1"; });
+    p.addEventListener("dragover", function (e) { if (has(e)) e.preventDefault(); });
+    p.addEventListener("dragleave", function (e) { if (has(e) && --n <= 0) { n = 0; p.style.outline = ""; } });
+    p.addEventListener("paste", function (e) { var fs = e.clipboardData && e.clipboardData.files; if (fs && fs.length) { e.preventDefault(); sendFile(fs[0]); } });
+    p.addEventListener("drop", function (e) { if (!has(e)) return; e.preventDefault(); n = 0; p.style.outline = ""; sendFile(e.dataTransfer.files[0]); });
+  })();
   $("ta").onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ft").requestSubmit ? $("ft").requestSubmit() : $("ft").onsubmit(e); } };
   $("ft").onsubmit = function (e) {
     e.preventDefault();

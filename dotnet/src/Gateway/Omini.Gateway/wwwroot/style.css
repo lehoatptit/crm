@@ -1678,3 +1678,10 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .rp-pager{display:flex;gap:12px;align-items:center;justify-content:center;padding:12px}
 .ag-cmt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:12px;color:var(--text-2);text-decoration:none}
 .ag-cmt .i{color:var(--primary)}.ag-cmt b{color:var(--text)}.ag-cmt.warn{border-color:var(--warn)}.ag-cmt.bad{border-color:var(--bad);background:rgba(239,68,68,.07)}.ag-cmt.bad b{color:var(--bad)}
+
+/* vùng kéo thả tệp */
+.dz-on{position:relative!important}
+.dz-on::after{content:attr(data-dz);position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;background:rgba(99,102,241,.16);backdrop-filter:blur(1px);border:2px dashed var(--primary);border-radius:inherit;color:var(--primary);font-weight:700;font-size:14px;z-index:30;pointer-events:none}
+
+.cp-m.up{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border:2px dashed var(--line-2);background:var(--surface-2);cursor:default}.cp-m.up small{font-size:11px;color:var(--muted)}
+.cp-add small{line-height:1.35}
