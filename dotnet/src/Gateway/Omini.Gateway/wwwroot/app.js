@@ -797,6 +797,7 @@ async function viewPosts(params) {
       openPost(); loadList(); pollUnread();
     });
     bindComments(box, p.comments, () => { openPost(); loadList(); });
+    if (openPost.rx !== p.id) { openPost.rx = p.id; api("POST", `/fb/posts/${p.id}/reactions`).then((r) => { if (r.changed && st.active === p.id) openPost(); }).catch(() => {}); }
   }
   let qt;
   $("#pq").oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; loadList(); }, 250); };
@@ -807,23 +808,44 @@ async function viewPosts(params) {
   S.timers.push(setInterval(loadList, 20000));
 }
 
+const FB_RX = { LIKE: "👍", LOVE: "❤️", CARE: "🥰", HAHA: "😆", WOW: "😮", SAD: "😢", ANGRY: "😡" };
+const FB_RX_LB = { LIKE: "Thích", LOVE: "Yêu thích", CARE: "Thương thương", HAHA: "Haha", WOW: "Wow", SAD: "Buồn", ANGRY: "Phẫn nộ" };
+const FB_STICKERS = ["like", "heart", "heart-eyes", "love", "smile", "joy", "rofl", "kiss", "thanks", "clap", "party", "celebrate", "fire", "hundred", "deal", "ok", "wow", "star-eyes", "cool", "sad", "hug", "strong", "done", "gift", "flowers", "star", "call", "cart"];
+const FB_EMOJI = ["😊", "😍", "🥰", "😂", "👍", "❤️", "🙏", "🎉", "🔥", "💯", "👏", "😘", "🤗", "😉", "😎", "🌹", "🎁", "✅", "📞", "💪"];
+function fbReactions(x) {
+  const r = x.reactions || {};
+  const types = Object.entries(r).sort((a, b) => b[1] - a[1]);
+  if (!x.reaction_total) return "";
+  const tip = types.map(([t, n]) => `${FB_RX_LB[t] || t}: ${n}`).join(" · ") + (x.page_reaction ? " · Trang đã thích" : "");
+  return `<span class="crx" title="${esc(tip)}">${types.slice(0, 3).map(([t]) => `<i>${FB_RX[t] || "👍"}</i>`).join("")}<b>${x.reaction_total}</b></span>`;
+}
+function fbAttachment(x) {
+  if (!x.attachment) return "";
+  const u = esc(x.attachment);
+  if (x.attachment_type === "video") return /^\/files\//.test(x.attachment) ? `<video class="catt-v" src="${u}" controls preload="metadata"></video>` : `<a class="catt-link" href="${u}" target="_blank" rel="noopener">${icon("play", "sm")}Xem video</a>`;
+  return `<a class="catt ${x.attachment_type === "sticker" ? "stk" : ""}" href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith('[Đính kèm]')"></a>`;
+}
 function commentHtml(c, replies = [], withPost) {
   const lead = isManager();
-  const mine = c.assignee_id === S.me.id;
-  const canAct = lead || mine || !c.assignee_id;
-  const one = (x, child) => `<div class="cmt ${x.is_page ? "page" : ""} ${child ? "child" : ""} ${x.status === "new" && !x.is_page ? "pending" : ""}" data-id="${x.id}">
+  const can = (x) => lead || x.assignee_id === S.me.id || !x.assignee_id;
+  const one = (x, child) => {
+    const msg = x.attachment_type === "video" ? (x.message || "").replace(/\s*https?:\/\/\S+\/files\/\S+\s*$/, "") : x.message;
+    const onlyAtt = !msg && x.attachment && ["sticker", "animated_image", "photo"].includes(x.attachment_type);
+    const likeable = x.status !== "removed" && !String(x.fb_id).startsWith("local-") && (x.is_page || can(x));
+    return `<div class="cmt ${x.is_page ? "page" : ""} ${child ? "child" : ""} ${x.status === "new" && !x.is_page ? "pending" : ""}" data-id="${x.id}">
     ${avatar(x.is_page ? "Fanpage" : x.from_name, null, "sm")}
-    <div class="grow"><div class="cbub"><b>${esc(x.is_page ? "Trang" + (x.replied_by_name ? " · " + x.replied_by_name : "") : x.from_name)}</b><div class="ctext">${esc(x.message || "")}</div>${x.attachment ? `<a href="${esc(x.attachment)}" target="_blank" rel="noopener"><img src="${esc(x.attachment)}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith('[Đính kèm]')"></a>` : ""}</div>
+    <div class="grow"><div class="cbub-wrap"><div class="cbub ${onlyAtt ? "bare" : ""}"><b>${esc(x.is_page ? "Trang" + (x.replied_by_name ? " · " + x.replied_by_name : "") : x.from_name)}</b>${msg ? `<div class="ctext">${esc(msg)}</div>` : ""}${fbAttachment(x)}</div>${fbReactions(x)}</div>
       <div class="cmeta"><span>${fmtTime(x.created_time)}</span>
+      ${likeable ? `<a data-a="like" class="clike ${x.page_reaction === "LIKE" ? "on" : ""}" title="${x.page_reaction === "LIKE" ? "Bỏ thích (dưới tên Trang)" : "Thích dưới tên Trang — Facebook chỉ cho Trang thả Thích qua API, không thả được tim / cảm xúc khác"}">${x.page_reaction === "LIKE" ? "👍 Đã thích" : "Thích"}</a>` : ""}
       ${x.is_page ? "" : `${pill(CSTAT_PILL[x.status] || "low", LABELS.cstatus[x.status] || x.status)}
         ${lead ? userSelect(x.assignee_id, `class="cassign" data-id="${x.id}"`) : x.assignee_name ? `<span>${icon("users", "sm")}${esc(x.assignee_name)}</span>` : ""}
-        ${x.status !== "removed" && (lead || x.assignee_id === S.me.id || !x.assignee_id) ? `<a data-a="reply">Trả lời</a><a data-a="private">Nhắn riêng</a>
+        ${x.status !== "removed" && can(x) ? `<a data-a="reply">Trả lời</a><a data-a="private">Nhắn riêng</a>
           ${x.lead_id ? `<a data-a="openlead">Xem khách tiềm năng</a>` : `<a data-a="lead">Tạo khách tiềm năng</a>`}
           ${x.status === "hidden" ? '<a data-a="unhide">Bỏ ẩn</a>' : '<a data-a="hide">Ẩn</a>'}
           ${x.status === "new" ? '<a data-a="done">Đánh dấu xong</a>' : x.status === "done" ? '<a data-a="reopen">Mở lại</a>' : ""}` : ""}`}
       ${fbLink(x.fb_id) ? `<a href="${fbLink(x.fb_id)}" target="_blank" rel="noopener" class="muted">Facebook</a>` : ""}</div>
       <div class="rbox"></div></div></div>`;
-  void canAct;
+  };
   return `<div class="cgroup">${withPost && c.post ? `<a class="cpost" href="#/posts?p=${c.post.id}">${icon("post", "sm")}<span>${esc(c.post.message || "(Bài viết)")}</span></a>` : ""}${one(c)}${replies.map((r) => one(r, true)).join("")}</div>`;
 }
 
@@ -840,13 +862,44 @@ function bindComments(root, comments, refresh) {
       const rb = $(".rbox", el);
       const priv = act === "private";
       rb.innerHTML = `<form class="rform"><textarea placeholder="${priv ? "Tin nhắn Messenger gửi riêng cho " + esc(c.from_name) + " (mỗi bình luận chỉ nhắn được 1 lần, trong 7 ngày)" : "Trả lời công khai " + esc(c.from_name) + "..."}"></textarea>
-        <div class="row">${priv ? "" : `<button type="button" class="btn sm ai" data-ai ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý</button>`}<span style="flex:1"></span>
+        <div class="rpend hidden"></div>
+        <div class="rpanel hidden" data-panel="emoji">${FB_EMOJI.map((e) => `<button type="button" class="remo" data-emo="${e}">${e}</button>`).join("")}</div>
+        <div class="rpanel stk hidden" data-panel="sticker">${FB_STICKERS.map((n) => `<button type="button" class="rstk" data-stk="${n}" title="Gửi sticker"><img src="/stickers/${n}.png" alt="${n}" loading="lazy"></button>`).join("")}</div>
+        <div class="row">${priv ? "" : `<button type="button" class="ricon" data-p="emoji" title="Biểu tượng cảm xúc">😊</button><button type="button" class="ricon" data-p="sticker" title="Sticker — bấm để gửi ngay">${icon("star", "sm")}</button>
+          <button type="button" class="ricon" data-up title="Ảnh, ảnh động GIF hoặc video">${icon("clip", "sm")}</button><input type="file" accept="image/*,video/*" hidden data-file>
+          <button type="button" class="btn sm ai" data-ai ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI"'}>${icon("sparkles", "sm")}Gợi ý</button>`}<span style="flex:1"></span>
         <button type="button" class="btn sm ghost" data-x>Hủy</button><button class="btn sm primary">${icon("send", "sm")}${priv ? "Gửi tin nhắn" : "Trả lời"}</button></div></form>`;
       const ta = $("textarea", rb); ta.focus();
+      let upl = null; // tệp đã tải lên chờ gửi
+      const pend = $(".rpend", rb);
+      const drawUp = () => {
+        pend.classList.toggle("hidden", !upl);
+        if (!upl) { pend.innerHTML = ""; return; }
+        pend.innerHTML = `<div class="rchip ${upl.status}">${upl.kind === "image" && upl.url ? `<img src="${esc(upl.url)}" alt="">` : upl.kind === "video" ? `<span class="fext">${icon("play", "sm")}</span>` : ""}<div><b>${esc(upl.name)}</b><small>${upl.status === "up" ? "Đang tải lên…" : upl.status === "err" ? esc(upl.error) : upl.kind === "video" ? "Video — Facebook không nhận video trong bình luận qua API, sẽ gửi dạng liên kết xem video" : upl.mime === "image/gif" ? "Ảnh động GIF" : "Ảnh"}</small></div><button type="button" data-rm title="Bỏ">${icon("x", "sm")}</button></div>`;
+        $("[data-rm]", pend).onclick = () => { upl = null; drawUp(); };
+      };
+      const sendReply = async (extra, btn) => busy(btn, async () => {
+        await api("POST", `/fb/comments/${c.id}/reply`, { text: ta.value.trim(), ...extra });
+        toast("Đã đăng trả lời lên Facebook"); refresh(); pollUnread();
+      });
+      $$("[data-p]", rb).forEach((b) => (b.onclick = () => { const name = b.dataset.p; $$(".rpanel", rb).forEach((x) => x.classList.toggle("hidden", x.dataset.panel !== name || !x.classList.contains("hidden"))); }));
+      $$("[data-emo]", rb).forEach((b) => (b.onclick = () => { const i = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, i) + b.dataset.emo + ta.value.slice(ta.selectionEnd ?? i); ta.focus(); ta.selectionStart = ta.selectionEnd = i + b.dataset.emo.length; }));
+      $$("[data-stk]", rb).forEach((b) => (b.onclick = () => sendReply({ sticker: b.dataset.stk }, b)));
+      $("[data-up]", rb)?.addEventListener("click", () => $("[data-file]", rb).click());
+      $("[data-file]", rb)?.addEventListener("change", async (e2) => {
+        const f = e2.target.files[0]; e2.target.value = "";
+        if (!f) return;
+        upl = { name: f.name, kind: f.type.startsWith("video/") ? "video" : "image", mime: f.type, status: "up" }; drawUp();
+        try { const fd = new FormData(); fd.append("file", f, f.name); const r = await api("POST", "/uploads", fd, true); Object.assign(upl, { id: r.id, url: r.url, kind: r.kind, status: "ok" }); }
+        catch (err) { upl.status = "err"; upl.error = err.message; }
+        drawUp();
+      });
       ta.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("form", rb).requestSubmit(); } };
       $("[data-x]", rb).onclick = () => (rb.innerHTML = "");
       $("[data-ai]", rb)?.addEventListener("click", (ev) => busy(ev.currentTarget, async () => { ta.value = (await api("POST", `/fb/comments/${c.id}/suggest`)).text; ta.focus(); }));
-      $("form", rb).onsubmit = (ev) => { ev.preventDefault(); const text = ta.value.trim(); if (!text) return;
+      $("form", rb).onsubmit = (ev) => { ev.preventDefault(); const text = ta.value.trim();
+        if (!priv && upl) { if (upl.status !== "ok") return toast(upl.status === "up" ? "Đợi tải tệp lên xong" : "Tệp lỗi — bỏ tệp rồi thử lại", true); return sendReply({ upload_id: upl.id }, ev.submitter || $("button.primary", rb)); }
+        if (!text) return;
         busy(ev.submitter || $("button.primary", rb), async () => {
           const r = await api("POST", `/fb/comments/${c.id}/${priv ? "private-reply" : "reply"}`, { text });
           toast(priv ? "Đã gửi tin nhắn riêng — hội thoại nằm trong Hộp thư" : "Đã đăng trả lời lên Facebook");
@@ -856,6 +909,7 @@ function bindComments(root, comments, refresh) {
       return;
     }
     try {
+      if (act === "like") { const on = c.page_reaction !== "LIKE"; await api("POST", `/fb/comments/${c.id}/like`, { like: on }); toast(on ? "Trang đã thích bình luận" : "Đã bỏ thích"); return refresh(); }
       if (act === "lead") { const r = await api("POST", `/fb/comments/${c.id}/lead`); toast("Đã tạo khách tiềm năng"); return openDetail("lead", r.lead_id, refresh); }
       if (act === "openlead") return openDetail("lead", c.lead_id, refresh);
       if (act === "hide" || act === "unhide") { await api("POST", `/fb/comments/${c.id}/hide?hidden=${act === "hide"}`); toast(act === "hide" ? "Đã ẩn bình luận trên Facebook" : "Đã bỏ ẩn"); }

@@ -207,6 +207,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.ParentFbId).HasMaxLength(100); e.Property(x => x.FromId).HasMaxLength(100);
             e.Property(x => x.FromName).HasMaxLength(200); e.Property(x => x.Attachment).HasMaxLength(1000); e.Property(x => x.Status).HasMaxLength(10);
             e.HasIndex(x => x.PostId); e.HasIndex(x => x.ParentFbId); e.HasIndex(x => x.CreatedTime); e.HasIndex(x => x.Status); e.HasIndex(x => x.AssigneeId);
+            e.Property(x => x.AttachmentType).HasMaxLength(30); e.Property(x => x.Reactions).HasMaxLength(400); e.Property(x => x.PageReaction).HasMaxLength(10);
         });
         b.Entity<Upload>(e =>
         {

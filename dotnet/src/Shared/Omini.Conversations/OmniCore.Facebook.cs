@@ -71,12 +71,13 @@ public partial class OmniCore
     }
 
     async Task<FbComment?> UpsertComment(FbPost post, string fbId, string? parentFbId, string? fromId, string? fromName, string? message,
-        JsonNode? created, string? attachment = null)
+        JsonNode? created, string? attachment = null, string? attachmentType = null)
     {
         var c = await db.FbComments.FirstOrDefaultAsync(x => x.FbId == fbId);
         if (c is not null)
         {   // sửa bình luận, hoặc trả lời đã lưu khi gửi từ CRM
             if (message is not null) c.Message = message;
+            if (attachment is not null) { c.Attachment = attachment.Trunc(1000); c.AttachmentType = attachmentType; }
             return c;
         }
         var pid = await PageId();
@@ -87,7 +88,7 @@ public partial class OmniCore
         c = new FbComment
         {
             FbId = fbId, PostId = post.Id, ParentFbId = parentFbId, FromId = fromId,
-            FromName = fromName.NullIfEmpty() ?? (isPage ? "Trang" : "Người dùng Facebook"), Message = message, Attachment = attachment,
+            FromName = fromName.NullIfEmpty() ?? (isPage ? "Trang" : "Người dùng Facebook"), Message = message, Attachment = attachment?.Trunc(1000), AttachmentType = attachmentType,
             CreatedTime = ParseTime(created), IsPage = isPage, Status = isPage ? "replied" : "new", CreatedAt = Clock.Now,
         };
         if (!isPage)
@@ -142,6 +143,11 @@ public partial class OmniCore
                     else
                         await UpsertPost(postId, S(v["message"]), item == "photo" ? S(v["link"]) : null, S(v["post"]?["permalink_url"]), v["created_time"]);
                 }
+                else if (item == "reaction" && S(v["comment_id"]) is { Length: > 0 } rcid)
+                {
+                    // khách / Trang thả cảm xúc vào bình luận → lấy lại số cảm xúc của bình luận đó
+                    if (await db.FbComments.FirstOrDefaultAsync(x => x.FbId == rcid) is { } rc) await RefreshReactions([rc]);
+                }
                 else if (item == "comment" && S(v["comment_id"]) is { Length: > 0 } cid)
                 {
                     if (verb == "remove")
@@ -156,7 +162,7 @@ public partial class OmniCore
                     {
                         var post = await EnsurePost(S(v["post_id"])!);
                         await UpsertComment(post, cid, S(v["parent_id"]), S(frm["id"]), S(frm["name"]), S(v["message"]), v["created_time"],
-                            S(v["photo"]).NullIfEmpty() ?? S(v["video"]));
+                            S(v["photo"]).NullIfEmpty() ?? S(v["video"]), S(v["photo"]).NullIfEmpty() is not null ? "photo" : S(v["video"]).NullIfEmpty() is not null ? "video" : null);
                     }
                 }
                 await db.SaveChangesAsync();
@@ -185,38 +191,96 @@ public partial class OmniCore
             {
                 var qs = new Dictionary<string, string?>
                 {
-                    ["fields"] = "id,message,from,created_time,parent{id},attachment{url,media}", ["filter"] = "stream",
+                    ["fields"] = "id,message,from,created_time,parent{id},attachment{type,url,media}", ["filter"] = "stream",
                     ["order"] = "chronological", ["limit"] = "100", ["after"] = after,
                 };
                 var res = await Graph(HttpMethod.Get, $"{S(p["id"])}/comments", qs);
                 foreach (var c in Arr(res["data"]).OfType<JsonObject>())
                 {
                     var frm = c["from"] as JsonObject ?? [];
-                    await UpsertComment(post, S(c["id"])!, S(c["parent"]?["id"]), S(frm["id"]), S(frm["name"]), S(c["message"]), c["created_time"], S(c["attachment"]?["url"]));
+                    var (au, at) = AttachmentOf(c["attachment"] as JsonObject);
+                    await UpsertComment(post, S(c["id"])!, S(c["parent"]?["id"]), S(frm["id"]), S(frm["name"]), S(c["message"]), c["created_time"], au, at);
                     nComments++;
                 }
                 after = S(res["paging"]?["cursors"]?["after"]);
                 if (res["paging"]?["next"] is null) break;
             }
             await db.SaveChangesAsync();
+            try { await RefreshReactions(await db.FbComments.Where(x => x.PostId == post.Id && !x.FbId.StartsWith("local-")).ToListAsync()); }
+            catch (ChannelError e) { log.LogWarning("reactions {Post}: {Err}", post.FbId, e.Message); }
         }
         await db.SaveChangesAsync();
         return new() { ["page"] = S(me["name"]), ["posts"] = nPosts, ["comments"] = nComments };
     }
 
     /// <summary>Thêm bản ghi bình luận trả lời của Trang (sau khi đăng lên Facebook).</summary>
-    public FbComment AddPageReply(FbComment c, string? newFbId, string text, User user, string? pageId)
+    public FbComment AddPageReply(FbComment c, string? newFbId, string text, User user, string? pageId, string? attachment = null, string? attachmentType = null)
     {
         var now = Clock.Now;
         var r = new FbComment
         {
             FbId = newFbId.NullIfEmpty() ?? $"local-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0}", PostId = c.PostId,
             ParentFbId = c.ParentFbId ?? c.FbId, FromId = pageId, FromName = "Trang", Message = text, CreatedTime = now, IsPage = true,
+            Attachment = attachment?.Trunc(1000), AttachmentType = attachmentType,
             Status = "replied", RepliedBy = user.Id, CreatedAt = now,
         };
         db.FbComments.Add(r);
         c.Status = "replied"; c.RepliedBy = user.Id; c.RepliedAt = now;
         c.AssigneeId ??= user.Id;
         return r;
+    }
+
+    /// <summary>Ảnh hiển thị được của đính kèm bình luận (ảnh, sticker, GIF) hoặc liên kết video.</summary>
+    public static (string? Url, string? Type) AttachmentOf(JsonObject? a)
+    {
+        if (a is null) return (null, null);
+        var type = S(a["type"]);
+        var img = S(a["media"]?["image"]?["src"]);
+        if (type is "video_inline" or "video" or "video_autoplay") return (S(a["media"]?["source"]).NullIfEmpty() ?? S(a["url"]), "video");
+        return (img.NullIfEmpty() ?? S(a["url"]), type switch { "sticker" => "sticker", "animated_image_share" or "animated_image_autoplay" or "animated_image_video" => "animated_image", null => null, _ => "photo" });
+    }
+
+    public static readonly string[] ReactionTypes = ["LIKE", "LOVE", "CARE", "HAHA", "WOW", "SAD", "ANGRY"];
+
+    /// <summary>Lấy số cảm xúc (theo loại) + cảm xúc của Trang cho các bình luận — 50 bình luận mỗi lệnh gọi Graph.</summary>
+    public async Task<int> RefreshReactions(IEnumerable<FbComment> comments)
+    {
+        var list = comments.Where(c => !c.FbId.StartsWith("local-") && c.Status != "removed").ToList();
+        var fields = "reactions.limit(0).summary(true).as(r_all)," + string.Join(",", ReactionTypes.Select(t => $"reactions.type({t}).limit(0).summary(total_count).as(r_{t.ToLowerInvariant()})"));
+        var changed = 0;
+        foreach (var chunk in list.Chunk(50))
+        {
+            var res = await Graph(HttpMethod.Get, "", new() { ["ids"] = string.Join(",", chunk.Select(c => c.FbId)), ["fields"] = fields });
+            foreach (var c in chunk)
+            {
+                if (res[c.FbId] is not JsonObject o) continue;
+                var counts = new Dictionary<string, int>();
+                foreach (var t in ReactionTypes)
+                    if (o[$"r_{t.ToLowerInvariant()}"]?["summary"]?["total_count"]?.GetValue<int>() is int n && n > 0) counts[t] = n;
+                var total = o["r_all"]?["summary"]?["total_count"]?.GetValue<int>() ?? counts.Values.Sum();
+                var mine = S(o["r_all"]?["summary"]?["viewer_reaction"]);
+                var json = counts.Count > 0 ? JsonSerializer.Serialize(counts) : null;
+                if (json != c.Reactions || total != c.ReactionTotal || mine != c.PageReaction) changed++;
+                c.Reactions = json; c.ReactionTotal = total; c.PageReaction = mine is null or "NONE" ? null : mine; c.ReactionsAt = Clock.Now;
+            }
+        }
+        await db.SaveChangesAsync();
+        if (changed > 0) poke.Send("fb");
+        return changed;
+    }
+
+    /// <summary>Trang thích / bỏ thích bình luận (Graph API chỉ cho Trang thả "Thích", không thả được các cảm xúc khác).</summary>
+    public async Task SetPageLike(FbComment c, bool like)
+    {
+        if (c.FbId.StartsWith("local-")) throw new ChannelError("Bình luận chưa có trên Facebook");
+        await Graph(like ? HttpMethod.Post : HttpMethod.Delete, $"{c.FbId}/likes");
+        var counts = string.IsNullOrEmpty(c.Reactions) ? [] : JsonSerializer.Deserialize<Dictionary<string, int>>(c.Reactions) ?? [];
+        var had = c.PageReaction == "LIKE";
+        if (like && !had) { counts["LIKE"] = counts.GetValueOrDefault("LIKE") + 1; c.ReactionTotal++; }
+        if (!like && had) { counts["LIKE"] = Math.Max(0, counts.GetValueOrDefault("LIKE") - 1); if (counts["LIKE"] == 0) counts.Remove("LIKE"); c.ReactionTotal = Math.Max(0, c.ReactionTotal - 1); }
+        c.Reactions = counts.Count > 0 ? JsonSerializer.Serialize(counts) : null;
+        c.PageReaction = like ? "LIKE" : null;
+        await db.SaveChangesAsync();
+        poke.Send("fb");
     }
 }

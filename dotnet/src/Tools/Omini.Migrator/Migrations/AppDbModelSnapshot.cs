@@ -729,6 +729,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("character varying(1000)")
                         .HasColumnName("attachment");
 
+                    b.Property<string>("AttachmentType")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("attachment_type");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at");
@@ -765,6 +770,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("text")
                         .HasColumnName("message");
 
+                    b.Property<string>("PageReaction")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("page_reaction");
+
                     b.Property<string>("ParentFbId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
@@ -773,6 +783,19 @@ namespace Omini.Migrator.Migrations
                     b.Property<int>("PostId")
                         .HasColumnType("integer")
                         .HasColumnName("post_id");
+
+                    b.Property<int>("ReactionTotal")
+                        .HasColumnType("integer")
+                        .HasColumnName("reaction_total");
+
+                    b.Property<string>("Reactions")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasColumnName("reactions");
+
+                    b.Property<DateTime?>("ReactionsAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("reactions_at");
 
                     b.Property<DateTime?>("RepliedAt")
                         .HasColumnType("timestamp without time zone")

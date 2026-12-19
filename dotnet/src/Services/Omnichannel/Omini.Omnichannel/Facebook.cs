@@ -4,13 +4,14 @@ using Microsoft.EntityFrameworkCore;
 using Omini.Conversations;
 using Omini.Shared.Data;
 using Omini.Shared.Domain;
+using Omini.Shared.Files;
 using Omini.Shared.Web;
 
 namespace Omini.Omnichannel;
 
 public record AssignIn(int? AssigneeId);
 public record BulkAssignIn(List<int>? Ids, int? AssigneeId);
-public record ReplyIn(string? Text);
+public record ReplyIn(string? Text, int? UploadId = null, string? Sticker = null);
 
 /// <summary>Bài viết & bình luận Fanpage (/api/fb/*) — fbposts.py.</summary>
 public static class FacebookApi
@@ -38,8 +39,15 @@ public static class FacebookApi
 
     static void Lead(User user) => user.RequireLead("Chỉ quản lý hoặc trưởng nhóm được phân bổ");
 
-    static JsonObject CommentDict(FbComment c, Dictionary<int, string> nm) =>
-        J.Merge(c, new { assignee_name = nm.Get(c.AssigneeId), replied_by_name = nm.Get(c.RepliedBy) });
+    static JsonObject CommentDict(FbComment c, Dictionary<int, string> nm)
+    {
+        var d = J.Merge(c, new { assignee_name = nm.Get(c.AssigneeId), replied_by_name = nm.Get(c.RepliedBy) });
+        try { d["reactions"] = string.IsNullOrEmpty(c.Reactions) ? null : JsonNode.Parse(c.Reactions); } catch { d["reactions"] = null; }
+        return d;
+    }
+
+    /// <summary>Bộ sticker kèm theo (wwwroot/stickers) — tên tệp không đuôi.</summary>
+    static readonly System.Text.RegularExpressions.Regex StickerName = new("^[a-z0-9-]{1,40}$");
 
     static async Task<Dictionary<int, Dictionary<string, int>>> PostStats(AppDb db, List<int> ids, User user)
     {
@@ -232,15 +240,66 @@ public static class FacebookApi
         fb.MapPost("/comments/{cid:int}/reply", async (int cid, ReplyIn data, HttpContext ctx, AppDb db, OmniCore core) =>
         {
             var user = await ctx.CurrentUser(db);
-            V.Req(data.Text, "text", 1, 8000);
+            var text = data.Text?.Trim() ?? "";
+            if (text.Length > 8000) throw new ApiError(422, "text: Tối đa 8000 ký tự");
             var c = await Target(cid, user, db);
+            string? attUrl = null, attType = null, shown = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(data.Sticker))
+                {
+                    if (!StickerName.IsMatch(data.Sticker)) throw ApiError.Bad("Sticker không hợp lệ");
+                    var b = FileStore.PublicBase;
+                    if (b == "") throw ApiError.Bad("Chưa cấu hình PUBLIC_URL nên Facebook không tải được sticker");
+                    attUrl = $"{b}/stickers/{data.Sticker}.png"; attType = "sticker"; shown = $"/stickers/{data.Sticker}.png";
+                }
+                else if (data.UploadId is int uid)
+                {
+                    var up = await db.Uploads.FindAsync(uid) ?? throw ApiError.NotFound("Không tìm thấy tệp đã tải lên");
+                    var url = FileStore.Url(up);
+                    if (up.Kind == "image") { attUrl = url; attType = up.Mime == "image/gif" ? "animated_image" : "photo"; shown = FileStore.RelUrl(up); }
+                    else if (up.Kind == "video")
+                    {
+                        // Graph API không cho Trang đính kèm video vào bình luận → gửi liên kết xem video (Facebook hiện thẻ xem trước)
+                        text = (text + "\n" + url).Trim(); attType = "video"; shown = FileStore.RelUrl(up);
+                    }
+                    else throw ApiError.Bad("Bình luận Facebook chỉ đính kèm được ảnh, ảnh động GIF hoặc video");
+                }
+            }
+            catch (FileError e) { throw ApiError.Bad(e.Message); }
+            if (text == "" && attUrl is null) throw new ApiError(422, "text: Nhập nội dung hoặc chọn ảnh / sticker");
+            var body = new Dictionary<string, object?>();
+            if (text != "") body["message"] = text;
+            if (attUrl is not null) body["attachment_url"] = attUrl;
             JsonObject res;
-            try { res = await core.Graph(HttpMethod.Post, $"{c.FbId}/comments", json: new { message = data.Text }); }
+            try { res = await core.Graph(HttpMethod.Post, $"{c.FbId}/comments", json: body); }
             catch (ChannelError e) { throw ApiError.Bad(e.Message); }
-            var r = core.AddPageReply(c, res.Str("id"), data.Text!, user, await core.PageId());
+            var r = core.AddPageReply(c, res.Str("id"), text, user, await core.PageId(), shown, attType);
             await db.SaveChangesAsync();
             core.Poke.Send("fb");
             return new { ok = true, reply = CommentDict(r, await db.UserNames()) };
+        });
+
+        // Trang thích / bỏ thích bình luận
+        fb.MapPost("/comments/{cid:int}/like", async (int cid, JsonObject data, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var user = await ctx.CurrentUser(db);
+            var c = await db.FbComments.FindAsync(cid) ?? throw ApiError.NotFound("Không tìm thấy bình luận");
+            if (!c.IsPage) await CanHandle(c, user, db);
+            try { await core.SetPageLike(c, data.Truthy("like")); }
+            catch (ChannelError e) { throw ApiError.Bad(e.Message); }
+            return CommentDict(c, await db.UserNames());
+        });
+
+        // lấy lại số cảm xúc các bình luận của bài (gọi khi mở bài; bỏ qua nếu vừa lấy trong 45 giây)
+        fb.MapPost("/posts/{pid:int}/reactions", async (int pid, HttpContext ctx, AppDb db, OmniCore core, int? force) =>
+        {
+            await ctx.CurrentUser(db);
+            var cut = Clock.Now - TimeSpan.FromSeconds(45);
+            var cs = await db.FbComments.Where(x => x.PostId == pid && !x.FbId.StartsWith("local-") && x.Status != "removed").ToListAsync();
+            if (force != 1 && cs.All(x => x.ReactionsAt > cut)) return Results.Json(new { changed = 0, skipped = true }, J.Opts);
+            try { return Results.Json(new { changed = await core.RefreshReactions(cs) }, J.Opts); }
+            catch (ChannelError e) { return Results.Json(new { changed = 0, error = e.Message }, J.Opts); }
         });
 
         fb.MapPost("/comments/{cid:int}/private-reply", async (int cid, ReplyIn data, HttpContext ctx, AppDb db, OmniCore core) =>

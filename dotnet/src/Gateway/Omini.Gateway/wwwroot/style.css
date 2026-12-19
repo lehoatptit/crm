@@ -1437,3 +1437,32 @@ body:has(#phoneDock) .toast{right:92px}
 @media (max-width:1200px){.ts-kgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.ts-rgrid{grid-template-columns:1fr 1fr}.ts-rgrid .span2{grid-column:1/-1}}
 @media (max-width:760px){.ts-rgrid{grid-template-columns:1fr}.ts-heat{grid-template-columns:28px repeat(14,minmax(18px,1fr));overflow-x:auto}}
 .ts-heat .hc.lt{color:var(--text)}.ts-heat .hc.few{opacity:.45}
+/* Bình luận Facebook: cảm xúc, sticker, ảnh / GIF / video */
+.cbub-wrap{position:relative;display:inline-block;max-width:100%}
+.cbub.bare{background:none!important;border:0!important;padding:2px 0!important;box-shadow:none!important}
+.cbub .catt{display:block;margin-top:6px;max-width:260px}
+.cbub .catt img{max-width:100%;max-height:240px;border-radius:12px;display:block}
+.cbub .catt.stk{max-width:96px}.cbub .catt.stk img{border-radius:0}
+.cbub .catt-v{display:block;margin-top:6px;max-width:320px;max-height:240px;border-radius:12px;background:#000}
+.cbub .catt-link{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:12.5px;font-weight:600}
+.crx{position:absolute;right:-6px;bottom:-10px;display:inline-flex;align-items:center;gap:1px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:1px 6px 1px 3px;box-shadow:var(--shadow-sm);font-size:11.5px;cursor:default;z-index:1}
+.crx i{font-style:normal;font-size:13px;line-height:1}.crx i+i{margin-left:-3px}
+.crx b{margin-left:3px;font-weight:600;color:var(--text-2)}
+.cbub.bare+.crx{right:auto;left:70px}
+.cmeta .clike{font-weight:600}.cmeta .clike.on{color:var(--primary)}
+.rform .ricon{font:inherit;width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--surface);display:inline-grid;place-items:center;cursor:pointer;font-size:16px;color:var(--text-2)}
+.rform .ricon:hover{background:var(--surface-2);color:var(--primary)}
+.rpanel{display:flex;flex-wrap:wrap;gap:4px;padding:8px;margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.rpanel.stk{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));max-height:220px;overflow:auto}
+.rpanel.hidden{display:none}
+.remo{font:inherit;font-size:20px;width:36px;height:36px;border:0;background:none;border-radius:8px;cursor:pointer}.remo:hover{background:var(--surface)}
+.rstk{border:0;background:none;padding:4px;border-radius:10px;cursor:pointer;transition:transform .12s}.rstk img{width:56px;height:56px;display:block;margin:auto}
+.rstk:hover{background:var(--surface);transform:scale(1.08)}
+.rpend{margin:6px 0}
+.rchip{display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);max-width:520px}
+.rchip img{width:44px;height:44px;object-fit:cover;border-radius:8px}.rchip .fext{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;background:var(--surface)}
+.rchip div{flex:1;min-width:0;display:flex;flex-direction:column}.rchip small{color:var(--muted);font-size:11.5px}
+.rchip.err small{color:var(--bad)}
+.rchip button{border:0;background:none;cursor:pointer;color:var(--muted)}
+.cmt .grow>.cmeta{margin-top:6px}
+.cbub-wrap{margin-bottom:4px}

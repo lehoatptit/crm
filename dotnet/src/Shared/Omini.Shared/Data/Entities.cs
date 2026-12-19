@@ -296,6 +296,11 @@ public class FbComment
     public int? RepliedBy { get; set; }
     public DateTime? RepliedAt { get; set; }
     public int? LeadId { get; set; }
+    public string? AttachmentType { get; set; }       // photo | sticker | animated_image | video | share...
+    public string? Reactions { get; set; }            // số cảm xúc theo loại (JSON {"LIKE":3,"LOVE":1})
+    public int ReactionTotal { get; set; }
+    public string? PageReaction { get; set; }         // cảm xúc của chính Trang trên bình luận (LIKE / NONE)
+    public DateTime? ReactionsAt { get; set; }        // lần cuối lấy cảm xúc từ Facebook
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 

@@ -125,6 +125,15 @@ Mỗi dòng có `svc=` cho biết service ghi. Nội dung tin nhắn trong log: 
 | `ORG_NAME`, `ORG_EMAIL`, `ORG_PHONE`, `ORG_ADDRESS` | Thông tin doanh nghiệp hiện trên trang công khai `/privacy` (chính sách quyền riêng tư) và `/data-deletion` (hướng dẫn xóa dữ liệu) — dán 2 link này vào Meta / Zalo khi đăng ký ứng dụng |
 | `TAG` | Nhãn phiên bản ảnh Docker (`omini-crm/<service>:TAG`) |
 
+## 6b. Bình luận Fanpage: cảm xúc, Thích, sticker, ảnh / GIF / video
+
+- **Cảm xúc** (👍 ❤️ 🥰 😆 😮 😢 😡) của khách trên từng bình luận hiện góc bong bóng, rê chuột xem số theo loại. Lấy từ Facebook khi mở bài viết (tối đa 45 giây/lần), khi đồng bộ, và khi webhook `feed` báo có cảm xúc mới.
+- **Thích dưới tên Trang**: nút *Thích / Đã thích* trên bình luận của khách và trả lời của Trang. Graph API của Meta **chỉ cho Trang thả Thích**, không thả được tim hay cảm xúc khác qua API.
+- **Trả lời** có thêm: biểu tượng cảm xúc, **sticker** (bấm là gửi ngay), **ảnh / ảnh động GIF** (tải lên từ máy). Ảnh được Facebook tải từ `PUBLIC_URL`, nên `PUBLIC_URL` phải là địa chỉ HTTPS truy cập được từ Internet.
+- **Video**: Graph API không cho Trang đính kèm video vào bình luận, nên video được gửi dạng **liên kết xem video** (Facebook hiện thẻ xem trước); trong CRM vẫn phát trực tiếp.
+- Sticker Facebook gốc không gửi được qua API — CRM dùng bộ sticker ảnh riêng (`wwwroot/stickers`, đồ họa [Twemoji](https://github.com/jdecked/twemoji), giấy phép CC-BY 4.0).
+- Quyền Page Access Token cần: `pages_read_engagement`, `pages_read_user_content`, `pages_manage_engagement`.
+
 ## 7. Kênh gọi điện (Asterisk / FreePBX)
 
 Tính năng: popup thông tin khách khi máy lẻ đổ chuông, click-to-call (bấm số ở mọi nơi), softphone trên trình duyệt (WebRTC), lịch sử + nghe/tải ghi âm, báo cáo cuộc gọi. Mỗi cuộc gọi kết thúc thành một tin trong **Hộp thư đa kênh** (kênh «Cuộc gọi») — gọi nhỡ vào hàng chờ để gọi lại như các kênh chat.
