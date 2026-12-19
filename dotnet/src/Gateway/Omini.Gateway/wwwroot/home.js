@@ -163,7 +163,7 @@ function hmCmtTrend(trend) {
 }
 function hmComments(d) {
   const c = d.comments; if (!c) return "";
-  const k = c.today, y = c.yday, sla = d.sla_sec, who = d.role === "lead" ? "Cả Trang" : "Của tôi";
+  const k = c.today, y = c.yday, sla = d.sla_sec, who = (fbpSel() && fbpPageOf(fbpSel())?.name) || (d.role === "lead" ? "Mọi Page" : "Của tôi");
   const frtTone = k.avg_first_response_sec == null ? "" : sla && k.avg_first_response_sec > sla ? "t-bad" : "t-ok";
   const tiles = `<div class="hm-tiles hm-tiles4">
     ${hmTile({ icon: "inbox", label: "Bình luận mới hôm nay", value: hmNum(k.received), foot: hmDelta(k.received, y.received, "up", hmNum), tone: "t-indigo" })}
@@ -173,7 +173,7 @@ function hmComments(d) {
   </div>`;
   const body = `<div class="hm-cmt">${tiles}<div class="hm-cmt-ch"><div class="hm-legend"><span><i class="c2"></i>Bình luận mới</span><span><i class="c1"></i>Đã xử lý</span></div>${hmCmtTrend(c.trend)}</div></div>`;
   return hmCard(`Bình luận Fanpage · ${who}`, "Hôm nay · số liệu chung với Giám sát và Báo cáo", body, "hm-cmtcard",
-    `<a class="sub" href="#/posts?tab=queue">Xử lý ngay →</a><a class="sub" href="#/reports?tab=comments">Báo cáo →</a>`);
+    `${fbpSelHtml("hmPg")}<a class="sub" href="#/posts?tab=queue">Xử lý ngay →</a><a class="sub" href="#/reports?tab=comments">Báo cáo →</a>`);
 }
 
 function hmHero(d) {
@@ -242,7 +242,7 @@ async function viewHome(params) {
   const v = $("#view");
   if (!v.querySelector(".hm")) v.innerHTML = '<div class="empty"><span class="spin"></span></div>';
   let d;
-  try { d = await api("GET", "/home"); } catch (e) { return fail(e); }
+  try { await fbpSettings(); d = await api("GET", "/home" + (fbpQ() ? "?" + fbpQ() : "")); } catch (e) { return fail(e); }
   if (!location.hash.startsWith("#/home") && location.hash !== "" && location.hash !== "#/") return;
   const lead = d.role === "lead";
   const total = d.by_channel.reduce((a, c) => a + c.cases, 0);
@@ -294,6 +294,7 @@ async function viewHome(params) {
   const scroll = v.scrollTop;
   v.innerHTML = `<div class="hm">${hmHero(d)}${body}<div class="hm-foot">${icon("refresh", "sm")}${S.rtLive ? '<span class="rt-dot on"></span>Cập nhật trực tiếp' : 'Tự cập nhật mỗi 30 giây'} · cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")}</div></div>`;
   v.scrollTop = scroll;
+  fbpBindSel("hmPg", () => viewHome());
   $("#hmPres")?.addEventListener("click", (e) => { e.stopPropagation(); $("#presBtn")?.click(); });
   if (params) { // gọi từ route (timers vừa được xóa) — đăng ký đồng hồ & tự làm mới
     S.onRt = () => rtThrottle(viewHome, 2000);

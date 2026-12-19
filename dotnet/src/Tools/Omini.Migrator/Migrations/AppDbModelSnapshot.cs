@@ -1054,6 +1054,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("first_comment");
 
+                    b.Property<string>("GroupId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("group_id");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(10)
@@ -1119,6 +1124,10 @@ namespace Omini.Migrator.Migrations
 
                     b.HasIndex("FbPostId")
                         .HasDatabaseName("ix_page_posts_fb_post_id");
+
+                    b.HasIndex("GroupId")
+                        .HasDatabaseName("ix_page_posts_group_id")
+                        .HasFilter("group_id IS NOT NULL");
 
                     b.HasIndex("PageId")
                         .HasDatabaseName("ix_page_posts_page_id");

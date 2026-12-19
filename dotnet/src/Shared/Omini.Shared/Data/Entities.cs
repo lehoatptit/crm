@@ -314,6 +314,7 @@ public class FbPagePost
 {
     public int Id { get; set; }
     public string? PageId { get; set; }               // Page Facebook sẽ đăng (null = Page mặc định)
+    public string? GroupId { get; set; }              // các bài tạo cùng lúc để đăng một nội dung lên nhiều Page dùng chung mã nhóm
     public string Status { get; set; } = "draft";     // draft | pending | scheduled | publishing | published | failed | rejected
     public string Kind { get; set; } = "photo";       // photo | video | link | text
     public string? Message { get; set; }

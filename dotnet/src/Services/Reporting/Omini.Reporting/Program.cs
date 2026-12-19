@@ -16,7 +16,7 @@ static Filters F(HttpRequest r)
 {
     string? Q(string k) => r.Query[k].ToString();
     return new Filters(Q("channel"), Q("agent_id"), Q("date_from"), Q("date_to"), Q("hour_from"), Q("hour_to"), Q("status"),
-        Q("result"), Q("category"), Q("csat"), Q("q"));
+        Q("result"), Q("category"), Q("csat"), Q("q"), Q("fbpage"));
 }
 
 api.MapGet("/reports/cases", async (HttpContext ctx, AppDb db, int? page, int? size) =>
@@ -92,6 +92,6 @@ api.MapGet("/reports/cases.csv", async (HttpContext ctx, AppDb db) =>
 
 CommentReports.Map(api);
 
-api.MapGet("/home", async (HttpContext ctx, AppDb db) => Results.Json(await Home.Build(await ctx.CurrentUser(db), db), J.Opts));
+api.MapGet("/home", async (HttpContext ctx, AppDb db, string? page) => Results.Json(await Home.Build(await ctx.CurrentUser(db), db, page == "all" ? null : page), J.Opts));
 
 app.Run();

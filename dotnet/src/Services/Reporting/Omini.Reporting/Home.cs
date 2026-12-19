@@ -35,7 +35,7 @@ public static class Home
         return t;
     }
 
-    public static async Task<Dictionary<string, object?>> Build(User user, AppDb db)
+    public static async Task<Dictionary<string, object?>> Build(User user, AppDb db, string? page = null)
     {
         var now = Clock.Now;
         var lead = user.SeesAll();
@@ -68,13 +68,16 @@ public static class Home
         // --- bình luận Fanpage (cùng bộ đếm với báo cáo và giám sát)
         var callsBy = await ChannelStats.Calls(db, day);
         var msgsBy = await ChannelStats.MsgOut(db, day);
-        var cm = await CommentStats.Compute(db, day, day.AddDays(1), sla, lead ? null : user.Id);
-        var cmY = await CommentStats.Compute(db, yday, sameTimeYday, sla, lead ? null : user.Id);
+        var cm = await CommentStats.Compute(db, day, day.AddDays(1), sla, lead ? null : user.Id, page);
+        var cmY = await CommentStats.Compute(db, yday, sameTimeYday, sla, lead ? null : user.Id, page);
+        var ofPage = string.IsNullOrEmpty(page) ? null : db.FbPosts.Where(p => p.PageId == page).Select(p => p.Id);
         var d7 = Clock.VnMidnightUtc(6);
         var rq = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.RepliedBy != null && x.RepliedAt >= d7);
+        if (ofPage is not null) rq = rq.Where(x => ofPage.Contains(x.PostId));
         if (!lead) rq = rq.Where(x => x.RepliedBy == user.Id);
         var handledAt = await rq.Select(x => x.RepliedAt!.Value).ToListAsync();
         var gq = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.Status != "removed" && x.CreatedTime >= d7);
+        if (ofPage is not null) gq = gq.Where(x => ofPage.Contains(x.PostId));
         if (!lead) gq = gq.Where(x => x.AssigneeId == user.Id || x.RepliedBy == user.Id);
         var gotAt = await gq.Select(x => x.CreatedTime).ToListAsync();
         string VD(DateTime t) => (t + Clock.Vn).ToString("yyyy-MM-dd");

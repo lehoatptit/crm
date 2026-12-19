@@ -163,22 +163,56 @@ public static class FanpageApi
             CanEdit(p, u);
             Apply(p, b, u);
             var mode = b.Str("mode") ?? "now";
-            var needReview = (await core.Settings()).Get("fbp_require_approval") == "1" && !u.SeesAll();
             Validate(p, mode == "schedule");
-            if (mode == "review" || (needReview && mode != "review"))
-            {
-                p.Status = "pending"; p.RejectReason = null;
-                await db.SaveChangesAsync();
-                core.Poke.Send("fb");
-                return Results.Json(await Out(db, p, await db.UserNames()), J.Opts);
-            }
-            if (mode == "schedule") { p.Status = "scheduled"; p.ApprovedBy ??= u.Id; p.ApprovedAt ??= Clock.Now; }
-            else { p.ScheduledAt = null; p.Status = "publishing"; p.ApprovedBy ??= u.Id; p.ApprovedAt ??= Clock.Now; }
-            await db.SaveChangesAsync();
-            if (mode != "schedule") await core.PublishPagePost(p);
-            OpsLog.Agent("fanpage.submit", u, kv: new { post = p.Id, mode, status = p.Status });
-            core.Poke.Send("fb");
+            await SubmitOne(p, mode, u, db, core);
             return Results.Json(await Out(db, p, await db.UserNames()), J.Opts);
+        });
+
+        // đăng MỘT nội dung lên NHIỀU Page: mỗi Page một bài riêng (cùng group_id) để trạng thái, giờ đăng, lỗi, bình luận của từng Page độc lập
+        g.MapPost("/posts/multi", async (JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            var ids = (b["page_ids"] as JsonArray ?? []).Select(x => x?.ToString()?.Trim()).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList()!;
+            if (ids.Count == 0) throw ApiError.Bad("Chưa chọn Page nào");
+            if (ids.Count > 10) throw ApiError.Bad("Tối đa 10 Page mỗi lần đăng");
+            var mode = b.Str("mode") ?? "now";
+            if (mode is not ("now" or "schedule" or "review")) throw ApiError.Bad("Chế độ đăng không hợp lệ");
+            var pages = await db.FbPages.AsNoTracking().Where(x => ids.Contains(x.PageId)).ToListAsync();
+            foreach (var pid in ids)
+            {
+                var pg = pages.FirstOrDefault(x => x.PageId == pid) ?? throw ApiError.Bad($"Page {pid} chưa được kết nối");
+                if (!pg.Active || pg.Token is null) throw ApiError.Bad($"Page \"{pg.Name}\" đang tắt hoặc chưa có mã truy cập");
+            }
+            var group = Guid.NewGuid().ToString("N");
+            var posts = new List<FbPagePost>();
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                for (var i = 0; i < ids.Count; i++)
+                {
+                    FbPagePost p;
+                    if (i == 0 && b.Int("id") is int eid) { p = await Get(db, eid); CanEdit(p, u); }   // bản nháp đang soạn trở thành bài của Page đầu tiên
+                    else { p = new FbPagePost { CreatedBy = u.Id, CreatedAt = Clock.Now }; db.FbPagePosts.Add(p); }
+                    Apply(p, b, u);
+                    p.PageId = ids[i]; p.GroupId = group; p.CampaignId = null;
+                    if (i == 0 && p.Id != 0 && p.Status is "published" or "publishing") throw ApiError.Bad("Bài này đã đăng, không đăng lại được");
+                    Validate(p, mode == "schedule");
+                    posts.Add(p);
+                }
+                await db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            var results = new List<object>();
+            foreach (var p in posts)
+            {
+                string? err = null;
+                try { await SubmitOne(p, mode, u, db, core); }
+                catch (ApiError e) { err = e.Detail; }
+                catch (Exception e) { err = e.Message; }
+                if (p.Status == "failed") err ??= p.Error;
+                results.Add(new { id = p.Id, page_id = p.PageId, page_name = pages.First(x => x.PageId == p.PageId).Name, status = p.Status, error = err, fb_post_id = p.FbPostId, scheduled_at = p.ScheduledAt });
+            }
+            OpsLog.Agent("fanpage.submit_multi", u, kv: new { group, pages = ids.Count, mode });
+            return Results.Json(new { group_id = group, results }, J.Opts);
         });
 
         // duyệt / từ chối (quản lý)
@@ -447,6 +481,25 @@ public static class FanpageApi
         if (b.Has("name")) t.Name = V.Req(b.Str("name")?.Trim(), "name", 1, 200);
         if (b.Has("category")) t.Category = b.Str("category")?.Trim().Trunc(60).NullIfEmpty();
         if (b.Has("message")) t.Message = V.Req(b.Str("message")?.Trim(), "message", 1, 20000);
+    }
+
+    /// <summary>Gửi duyệt / hẹn giờ / đăng ngay một bài đã hợp lệ (dùng chung cho một Page và nhiều Page).</summary>
+    static async Task SubmitOne(FbPagePost p, string mode, User u, AppDb db, OmniCore core)
+    {
+        var needReview = (await core.Settings()).Get("fbp_require_approval") == "1" && !u.SeesAll();
+        if (mode == "review" || needReview)
+        {
+            p.Status = "pending"; p.RejectReason = null;
+            await db.SaveChangesAsync();
+            core.Poke.Send("fb");
+            return;
+        }
+        if (mode == "schedule") { p.Status = "scheduled"; p.ApprovedBy ??= u.Id; p.ApprovedAt ??= Clock.Now; }
+        else { p.ScheduledAt = null; p.Status = "publishing"; p.ApprovedBy ??= u.Id; p.ApprovedAt ??= Clock.Now; }
+        await db.SaveChangesAsync();
+        if (mode != "schedule") await core.PublishPagePost(p);
+        OpsLog.Agent("fanpage.submit", u, kv: new { post = p.Id, mode, status = p.Status });
+        core.Poke.Send("fb");
     }
 
     // ------------------------------------------------------------------ chiến dịch đăng bài

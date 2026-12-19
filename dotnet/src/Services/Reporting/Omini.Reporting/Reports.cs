@@ -30,7 +30,7 @@ public sealed class Row
 }
 
 public record Filters(string? Channel = null, string? AgentId = null, string? DateFrom = null, string? DateTo = null, string? HourFrom = null,
-    string? HourTo = null, string? Status = null, string? Result = null, string? Category = null, string? Csat = null, string? Q = null);
+    string? HourTo = null, string? Status = null, string? Result = null, string? Category = null, string? Csat = null, string? Q = null, string? Page = null);
 
 /// <summary>Báo cáo case hỗ trợ + chỉ số KPI / chất lượng (reports.py).</summary>
 public static class Reports
@@ -86,6 +86,7 @@ public static class Reports
         if (!string.IsNullOrEmpty(agent) && agent.All(char.IsDigit)) { var a = int.Parse(agent); q = q.Where(r => r.s.AgentId == a); }
         else if (agent == "none") q = q.Where(r => r.s.AgentId == null);
         if (!string.IsNullOrEmpty(f.Channel)) q = q.Where(r => r.s.Channel == f.Channel);
+        if (!string.IsNullOrEmpty(f.Page) && f.Page != "all") { var pg = f.Page; q = q.Where(r => db.Conversations.Any(c => c.Id == r.ConvId && c.PageId == pg)); } // Page chỉ gắn với hội thoại Messenger
         if (Dt(f.DateFrom) is { } from) q = q.Where(r => r.s.OpenedAt >= from);
         if (Dt(f.DateTo, true) is { } to) q = q.Where(r => r.s.OpenedAt < to);
         if (f.Status == "open") q = q.Where(r => r.s.ClosedAt == null);

@@ -241,6 +241,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<FbPost>().HasIndex(x => x.PageId);
         b.Entity<FbPagePost>().Property(x => x.PageId).HasMaxLength(40);
         b.Entity<FbPagePost>().HasIndex(x => x.PageId);
+        b.Entity<FbPagePost>().Property(x => x.GroupId).HasMaxLength(40);
+        b.Entity<FbPagePost>().HasIndex(x => x.GroupId).HasFilter("group_id IS NOT NULL");
         b.Entity<FbPageCampaign>().Property(x => x.PageId).HasMaxLength(40);
         b.Entity<Conversation>().Property(x => x.PageId).HasMaxLength(40);
         b.Entity<FbPostTemplate>(e => { e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Category).HasMaxLength(60); });

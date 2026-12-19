@@ -1707,3 +1707,9 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .cp-pgsel{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 6px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2)}.cp-pgsel select{border:0;background:transparent;font-weight:600;min-width:140px}
 
 .fbpg-opt{flex-direction:row!important;align-items:center!important;text-align:left}.fbpg-opt input[type=checkbox]{width:18px!important;height:18px;flex:none;margin:0}
+
+.fbpg-sel{font:inherit;font-size:12.5px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);color:var(--text);max-width:200px}
+.cp-pgs{display:flex;gap:8px;flex-wrap:wrap}
+.cp-pgck{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;padding:5px 12px 5px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);cursor:pointer;font-size:13px}
+.cp-pgck input{width:16px!important;height:16px;margin:0}.cp-pgck.on{border-color:var(--primary);background:rgba(99,102,241,.12);font-weight:600}
+.cp-pages{display:flex;flex-direction:column;gap:6px}

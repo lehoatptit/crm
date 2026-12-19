@@ -83,7 +83,7 @@ public static class AdminApi
         });
 
         // ============================================================ supervisor monitor
-        api.MapGet("/monitor/agents", async (HttpContext ctx, AppDb db) =>
+        api.MapGet("/monitor/agents", async (HttpContext ctx, AppDb db, string? page) =>
         {
             var user = await ctx.CurrentUser(db);
             user.RequireLead();
@@ -96,7 +96,7 @@ public static class AdminApi
                 .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var outBy = await ChannelStats.MsgOut(db, day);
             var callBy = await ChannelStats.Calls(db, day);
-            var cm = await CommentStats.Compute(db, day, day.AddDays(1), RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
+            var cm = await CommentStats.Compute(db, day, day.AddDays(1), RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60, null, page == "all" ? null : page);
             var sessBy = await SessionStats.Today(db, day, RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
             var logs = await db.PresenceLogs.AsNoTracking().Where(p => p.EndedAt == null || p.EndedAt >= day).ToListAsync();
             var agents = new List<object>();

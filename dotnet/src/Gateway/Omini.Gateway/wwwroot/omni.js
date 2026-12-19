@@ -849,11 +849,12 @@ const MON_QUICK = {
   offline: [["", "Tất cả"], ["today", "Hôm nay có làm"], ["holding", "Còn giữ hội thoại"], ["long", "Vắng > 1 ngày"], ["never", "Chưa từng đăng nhập"]],
 };
 async function viewMonitor(params) {
+  await fbpSettings();
   const v = $("#view");
   const tab = ["online", "offline", "sessions"].includes(params.get("tab")) ? params.get("tab") : "online";
   const st = monSt();
   if (params.get("team") != null) st.teams = params.get("team") ? params.get("team").split(",") : [];
-  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Giám sát nhân viên</h1><p>Trạng thái làm việc theo thời gian thực, tải hội thoại, lý do bận và nhật ký phiên</p></div></div>
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Giám sát nhân viên</h1><p>Trạng thái làm việc theo thời gian thực, tải hội thoại, lý do bận và nhật ký phiên</p></div>${fbpMulti() ? `<div class="row" style="gap:8px"><span class="muted" style="font-size:12px">Bình luận Fanpage:</span>${fbpSelHtml("monPg")}</div>` : ""}</div>
     <div class="seg mon-tabs" style="margin-bottom:16px">${[["online", "Đang làm việc", "dot-on"], ["offline", "Ngoại tuyến", "dot-off"], ["sessions", "Nhật ký phiên hội thoại", ""]]
       .map(([k, l, d]) => `<button onclick="location.hash='#/monitor?tab=${k}'" class="${tab === k ? "on" : ""}">${d ? `<span class="pdot ${d === "dot-on" ? "online" : "offline"}"></span>` : icon("clock", "sm")}${l}${d ? `<span class="n" id="mt-${k}"></span>` : ""}</button>`).join("")}</div>
     <div id="mbody"></div>`;
@@ -1045,8 +1046,9 @@ async function viewMonitor(params) {
     $$("[data-set]", body).forEach((b) => (b.onclick = () => setPresence(d.agents.find((x) => x.id == b.dataset.set))));
     $$("[data-tl]", body).forEach((b) => (b.onclick = () => timeline(d.agents.find((x) => x.id == b.dataset.tl))));
   };
+  fbpBindSel("monPg", () => load());
   const load = async () => {
-    const r = await api("GET", "/monitor/agents").catch(() => null);
+    const r = await api("GET", "/monitor/agents" + (fbpQ() ? "?" + fbpQ() : "")).catch(() => null);
     if (!r || !$("#mbody")) return;
     if (["monQ", "monTeamQ"].includes(document.activeElement?.id) && d) { d = r; now = parseDt(r.now).getTime(); return; } // đang gõ tìm: không vẽ lại giữa chừng
     d = r; now = parseDt(r.now).getTime();
@@ -1110,6 +1112,7 @@ function rangeOf(st) {
 }
 async function viewReports(params) {
   if (params.get("tab") === "comments") return viewReportComments(params);
+  await fbpSettings();
   const today = ymd(new Date());
   const st = (viewReports.st ||= { preset: "today", mode: "day", day: today, dt_from: today + "T08:00", dt_to: today + "T17:30", monthv: today.slice(0, 7),
     hour_from: "", hour_to: "", channel: "", agent_id: "", result: "", category: "", csat: "", status: "", q: "", page: 1 });
@@ -1128,6 +1131,7 @@ async function viewReports(params) {
         <span data-m="monthpick"><input type="month" name="monthv" value="${st.monthv}"></span></div>
       <div class="rp-grid">
         <label>Khung giờ trong ngày<div class="hr2"><input type="time" name="hour_from" value="${st.hour_from}"><span>–</span><input type="time" name="hour_to" value="${st.hour_to}"></div></label>
+        ${fbpMulti() ? `<label>Page Facebook <span class="muted">(Messenger)</span>${fbpSelHtml("rpPg")}</label>` : ""}
         <label>Kênh<select name="channel"><option value="">Tất cả kênh</option>${Object.entries(CHN).map(([k, c]) => `<option value="${k}" ${st.channel === k ? "selected" : ""}>${c.label}</option>`).join("")}</select></label>
         <label>Nhân viên<select name="agent_id" id="rpAgent"><option value="">Tất cả nhân viên</option></select></label>
         <label>Kết quả<select name="result" id="rpResult"><option value="">Tất cả</option></select></label>
@@ -1144,8 +1148,9 @@ async function viewReports(params) {
   showMode(); f.mode.onchange = showMode;
   $$("#rpPreset button").forEach((b) => (b.onclick = () => { st.preset = b.dataset.p; $$("#rpPreset button").forEach((x) => x.classList.toggle("on", x === b)); $("#rpCustom").classList.toggle("hidden", st.preset !== "custom"); if (st.preset !== "custom") { st.page = 1; load(); } }));
   const read = () => { for (const k of ["mode", "day", "dt_from", "dt_to", "monthv", "hour_from", "hour_to", "channel", "agent_id", "result", "category", "csat", "status", "q"]) st[k] = f[k].value; };
-  const query = () => { const [a, b] = rangeOf(st); const q = { date_from: a || "", date_to: b || "" }; for (const k of ["hour_from", "hour_to", "channel", "agent_id", "result", "category", "csat", "status", "q"]) if (st[k]) q[k] = st[k]; return q; };
+  const query = () => { const [a, b] = rangeOf(st); const q = { date_from: a || "", date_to: b || "" }; for (const k of ["hour_from", "hour_to", "channel", "agent_id", "result", "category", "csat", "status", "q"]) if (st[k]) q[k] = st[k]; if (fbpSel()) q.fbpage = fbpSel(); return q; };
   f.onsubmit = (e) => { e.preventDefault(); read(); st.page = 1; load(); };
+  fbpBindSel("rpPg", () => { read(); st.page = 1; load(); });
   $("#rpReset").onclick = () => { viewReports.st = null; viewReports(new URLSearchParams()); };
   $("#rpCsv").onclick = (e) => busy(e.currentTarget, async () => {
     read();

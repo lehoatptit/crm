@@ -26,6 +26,9 @@ const fbpSel = (allowAll = true) => { if (!fbpMulti()) return ""; const id = FBP
 const fbpQ = (allowAll = true) => { const s = fbpSel(allowAll); return s ? `page=${encodeURIComponent(s)}` : ""; };
 const fbpAv = (p, cls = "") => (p.picture ? `<img class="fbpg-av ${cls}" src="${esc(p.picture)}" alt="">` : `<span class="fbpg-av ${cls}">${esc((p.name || "P").slice(0, 1).toUpperCase())}</span>`);
 const fbpChip = (id) => { const p = fbpPageOf(id); return p && fbpMulti() ? `<span class="fbpg-chip" title="Page ${esc(p.name)}">${fbpAv(p, "xs")}${esc(p.name)}</span>` : ""; };
+const fbpSelHtml = (id, allLabel = "Tất cả Page") => (fbpMulti()
+  ? `<select id="${id}" class="fbpg-sel" title="Lọc theo Page Facebook"><option value="">${allLabel}</option>${fbpPagesAll().filter((p) => p.active || p.page_id === fbpSel()).map((p) => `<option value="${esc(p.page_id)}" ${fbpSel() === p.page_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>` : "");
+const fbpBindSel = (id, onChange) => $("#" + id)?.addEventListener("change", (e) => { FBP.page = e.target.value || "all"; localStorage.setItem("fbp_page", FBP.page); onChange?.(); });
 async function fbpMountBar(onChange, allowAll = true) {
   await fbpSettings();
   const head = $("#view .page-head");
@@ -376,7 +379,7 @@ async function viewFbNew(params) {
   if (!S.users) S.users = await api("GET", "/users").catch(() => []);
   const lead = isManager();
   const tomorrow = vnLocal(new Date(Date.now() + 86400e3)).slice(0, 10);
-  const st = { id: +params.get("id") || null, kind: "photo", message: "", link: "", media: [], when: "now", date: params.get("d") || tomorrow, time: "19:30", first: cfg.default_first_comment || "", assignee: cfg.default_assignee_id || "", device: "pc", panel: "", saved: "", camp: +params.get("camp") || null, campName: "", page: "", dirty: false, busy: false, readonly: false };
+  const st = { id: +params.get("id") || null, kind: "photo", message: "", link: "", media: [], when: "now", date: params.get("d") || tomorrow, time: "19:30", first: cfg.default_first_comment || "", assignee: cfg.default_assignee_id || "", device: "pc", panel: "", saved: "", camp: +params.get("camp") || null, campName: "", page: "", pages: [], dirty: false, busy: false, readonly: false };
   let tpls = [];
   if (st.id) {
     try {
@@ -392,6 +395,9 @@ async function viewFbNew(params) {
   }
   if (st.camp && !st.campName) { try { const cc = await api("GET", `/fanpage/campaigns/${st.camp}`); st.campName = cc.name; st.campTag = cc.hashtag; st.page = cc.page_id || st.page; if (!st.id) { st.first = cc.first_comment || st.first; st.assignee = cc.assignee_id || st.assignee; } } catch { st.camp = null; } }
   if (!st.page) st.page = fbpSel(false) || fbpDefPage() || cfg.page_id || "";
+  st.pages = [st.page];
+  /* nhiều Page: chỉ với bài mới hoặc bản nháp, không thuộc chiến dịch */
+  const canMulti = () => fbpMulti() && !st.camp && !st.readonly && (!st.id || st.status === "draft");
   const pgName = () => fbpPageOf(st.page)?.name || cfg.page_name || "Fanpage";
   const golden = (cfg.golden_hours || "11:30,19:30,20:30").split(",").map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}$/.test(x));
 
@@ -432,7 +438,9 @@ async function viewFbNew(params) {
     const needReview = cfg.require_approval && !lead;
     const accept = st.kind === "video" ? "video/*" : "image/*";
     el.innerHTML = `<h3>Đăng lên Trang</h3>
-      <div class="cp-pages">${fbpMulti() ? `<label class="cp-pgsel">${fbpPageOf(st.page) ? fbpAv(fbpPageOf(st.page), "sm") : ""}<select id="cpPage" ${dis} ${st.camp ? 'disabled title="Bài thuộc chiến dịch nên đăng lên Page của chiến dịch"' : ""}>${fbpPagesOn().map((p) => `<option value="${esc(p.page_id)}" ${p.page_id === st.page ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`
+      <div class="cp-pages">${canMulti() ? `<div class="cp-pgs">${fbpPagesOn().map((p) => `<label class="cp-pgck ${st.pages.includes(p.page_id) ? "on" : ""}"><input type="checkbox" data-pgck="${esc(p.page_id)}" ${st.pages.includes(p.page_id) ? "checked" : ""}>${fbpAv(p, "sm")}<span>${esc(p.name)}</span></label>`).join("")}</div>
+        <small class="muted">${st.pages.length > 1 ? `Sẽ đăng lên <b>${st.pages.length} Page</b> — mỗi Page một bài riêng, theo dõi và trả lời bình luận riêng` : "Chọn thêm Page để đăng cùng một nội dung lên nhiều Page"}</small>`
+        : fbpMulti() ? `<label class="cp-pgsel">${fbpPageOf(st.page) ? fbpAv(fbpPageOf(st.page), "sm") : ""}<select id="cpPage" ${dis} ${st.camp ? 'disabled title="Bài thuộc chiến dịch nên đăng lên Page của chiến dịch"' : ""}>${fbpPagesOn().map((p) => `<option value="${esc(p.page_id)}" ${p.page_id === st.page ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`
         : `<span class="cp-page">${avatar(cfg.page_name || "Fanpage", null, "sm")}${esc(cfg.page_name || "Fanpage")} ✓</span>`}</div>
       <h3>Loại bài</h3><div class="cp-types">${kinds.map(([k, i, l]) => `<button type="button" class="cp-type ${st.kind === k ? "on" : ""}" data-kind="${k}" ${dis}><i>${i}</i>${l}</button>`).join("")}</div>
       <div class="cp-ed"><textarea id="cpTa" class="cp-ta" ${dis} placeholder="Bạn muốn chia sẻ điều gì?" maxlength="${FBP_MAX}">${esc(st.message)}</textarea>
@@ -455,7 +463,7 @@ async function viewFbNew(params) {
         <div class="form"><label>Nhân viên phụ trách bình luận của bài<select id="cpAsg" ${dis}><option value="">— Chưa phân bổ —</option>${(S.users || []).filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id == st.assignee ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
           <label class="full">Bình luận đầu tiên của Trang <span class="muted">(tuỳ chọn — vd số hotline, liên kết đặt hàng)</span><input id="cpFirst" ${dis} maxlength="2000" value="${esc(st.first)}" placeholder="Inbox ngay hoặc gọi 099 666 8888 để nhận ưu đãi 👇"></label></div></div>
       <div class="cp-foot"><span class="muted" id="cpSaved2"></span><a class="btn" href="#/fbposts">Hủy</a><button class="btn" id="cpDraft" ${dis}>Lưu nháp</button>
-        <button class="btn primary" id="cpGo" ${dis}>${st.when === "schedule" ? "🕒 Hẹn đăng" : st.when === "review" ? "✋ Gửi duyệt" : needReview ? "✋ Gửi duyệt" : "⚡ Đăng ngay"}</button></div>`;
+        <button class="btn primary" id="cpGo" ${dis}>${st.when === "schedule" ? "🕒 Hẹn đăng" : st.when === "review" ? "✋ Gửi duyệt" : needReview ? "✋ Gửi duyệt" : "⚡ Đăng ngay"}${canMulti() && st.pages.length > 1 ? ` · ${st.pages.length} Page` : ""}</button></div>`;
     bind();
   };
 
@@ -503,7 +511,13 @@ async function viewFbNew(params) {
     $("#cpRevT")?.addEventListener("change", (e) => (st.revTime = e.target.checked));
     $$("[data-slot]").forEach((b) => (b.onclick = () => { [st.date, st.time] = b.dataset.slot.split("|"); drawForm(); drawPrev(); }));
     $("#cpAsg")?.addEventListener("change", (e) => { st.assignee = e.target.value; st.dirty = true; });
-    $("#cpPage")?.addEventListener("change", (e) => { st.page = e.target.value; st.dirty = true; drawForm(); drawPrev(); });
+    $("#cpPage")?.addEventListener("change", (e) => { st.page = e.target.value; st.pages = [st.page]; st.dirty = true; drawForm(); drawPrev(); });
+    $$("[data-pgck]").forEach((c) => (c.onchange = () => {
+      const id = c.dataset.pgck, on = st.pages.includes(id);
+      if (on && st.pages.length === 1) { c.checked = true; return toast("Cần chọn ít nhất một Page", true); }
+      st.pages = on ? st.pages.filter((x) => x !== id) : fbpPagesOn().map((p) => p.page_id).filter((x) => x === id || st.pages.includes(x));
+      st.page = st.pages[0]; st.dirty = true; drawForm(); drawPrev();
+    }));
     $("#cpFirst")?.addEventListener("input", (e) => { st.first = e.target.value; st.dirty = true; });
     $("#cpDraft")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await save(); toast("Đã lưu nháp"); }));
     $("#cpGo")?.addEventListener("click", (e) => busy(e.currentTarget, go));
@@ -538,7 +552,18 @@ async function viewFbNew(params) {
     }
     const r0 = await save();
     const mode = st.when === "schedule" ? "schedule" : st.when === "review" ? "review" : "now";
-    if (mode === "now" && !confirm("Đăng bài này lên Fanpage ngay bây giờ?")) return;
+    const multi = canMulti() && st.pages.length > 1;
+    if (mode === "now" && !confirm(multi ? `Đăng bài này lên ${st.pages.length} Page ngay bây giờ?` : "Đăng bài này lên Fanpage ngay bây giờ?")) return;
+    if (multi) {
+      const m = await api("POST", "/fanpage/posts/multi", { ...body(), id: st.id, page_ids: st.pages, mode });
+      st.dirty = false;
+      const ok = m.results.filter((x) => x.status !== "failed" && !x.error), bad = m.results.filter((x) => x.status === "failed" || x.error);
+      const what = mode === "schedule" ? "đã hẹn giờ" : mode === "review" ? "đã gửi duyệt" : "đã đăng";
+      if (bad.length) toast(`${ok.length}/${m.results.length} Page ${what}. Lỗi: ` + bad.map((x) => `${x.page_name} — ${x.error || "lỗi không rõ"}`).join("; "), true);
+      else toast(`Đã xử lý ${m.results.length} Page: ${what} cho ${m.results.map((x) => x.page_name).join(", ")}`);
+      fbpBadge(); location.hash = bad.length ? "#/fbposts?s=failed" : "#/fbposts";
+      return;
+    }
     const r = await api("POST", `/fanpage/posts/${st.id}/submit`, { ...body(), mode });
     st.dirty = false;
     if (r.status === "failed") { toast("Facebook từ chối: " + (r.error || "lỗi không rõ"), true); location.hash = "#/fbposts?s=failed"; return; }
@@ -952,6 +977,7 @@ function rpTabs(active) {
   return `<div class="seg" style="margin-bottom:14px"><button onclick="location.hash='#/reports'" class="${active === "cases" ? "on" : ""}">${icon("inbox", "sm")}Case hỗ trợ</button><button onclick="location.hash='#/reports?tab=comments'" class="${active === "comments" ? "on" : ""}">${icon("post", "sm")}Bình luận Facebook</button></div>`;
 }
 async function viewReportComments(params) {
+  await fbpSettings();
   const today = ymd(new Date());
   const st = (viewReportComments.st ||= { preset: "7d", mode: "day", day: today, dt_from: today, dt_to: today, monthv: today.slice(0, 7), agent_id: "", status: "", q: "", page: 1 });
   if (params?.get("agent")) st.agent_id = params.get("agent");
@@ -963,16 +989,17 @@ async function viewReportComments(params) {
     <form class="card rp-filter" id="rcf"><div class="card-b">
       <div class="rp-row"><span class="lbl">Thời gian</span><div class="seg" id="rcPreset">${Object.entries(PRESETS).map(([k, l]) => `<button type="button" data-p="${k}" class="${st.preset === k ? "on" : ""}">${l}</button>`).join("")}</div>
         <span class="${st.preset === "custom" ? "" : "hidden"}" id="rcCustom">Từ <input type="date" name="dt_from" value="${st.dt_from}"> đến <input type="date" name="dt_to" value="${st.dt_to}"></span></div>
-      <div class="rp-grid"><label>Nhân viên<select name="agent_id" id="rcAgent"><option value="">Tất cả nhân viên</option></select></label>
+      <div class="rp-grid">${fbpMulti() ? `<label>Page Facebook${fbpSelHtml("rcPg")}</label>` : ""}<label>Nhân viên<select name="agent_id" id="rcAgent"><option value="">Tất cả nhân viên</option></select></label>
         <label>Trạng thái<select name="status">${opts({ "": "Tất cả", pending: "Chờ xử lý", replied: "Đã trả lời", done: "Đã xử lý (không trả lời)", auto: "Tự động / trực tiếp trên Facebook" }, st.status)}</select></label>
         <label>Tìm<input name="q" value="${esc(st.q)}" placeholder="Nội dung bình luận, tên khách…"></label></div>
       <div class="rp-row" style="justify-content:flex-end;margin:0"><button class="btn primary">${icon("search", "sm")}Xem báo cáo</button></div></div></form>
     <div id="rcOut"><div class="empty"><span class="spin"></span></div></div>`;
   const f = $("#rcf");
-  const query = () => { const [a, b] = rangeOf(st); const q = { date_from: a, date_to: b }; for (const k of ["agent_id", "status", "q"]) if (st[k]) q[k] = st[k]; return q; };
+  const query = () => { const [a, b] = rangeOf(st); const q = { date_from: a, date_to: b }; for (const k of ["agent_id", "status", "q"]) if (st[k]) q[k] = st[k]; if (fbpSel()) q.pg = fbpSel(); return q; };
   const read = () => { for (const k of ["agent_id", "status", "q"]) st[k] = f[k].value; if (st.preset === "custom") { st.mode = "range"; st.dt_from = f.dt_from.value; st.dt_to = f.dt_to.value; } };
   $$("#rcPreset button").forEach((b) => (b.onclick = () => { st.preset = b.dataset.p; $$("#rcPreset button").forEach((x) => x.classList.toggle("on", x === b)); $("#rcCustom").classList.toggle("hidden", st.preset !== "custom"); if (st.preset !== "custom") { read(); st.page = 1; load(); } }));
   f.onsubmit = (e) => { e.preventDefault(); read(); st.page = 1; load(); };
+  fbpBindSel("rcPg", () => { read(); st.page = 1; load(); });
   $("#rcCsv").onclick = (e) => busy(e.currentTarget, async () => {
     read();
     const r = await fetch("/api/reports/comments.csv?" + new URLSearchParams(query()), { headers: { Authorization: "Bearer " + S.token } });

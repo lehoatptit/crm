@@ -48,8 +48,10 @@ public static class CommentStats
 {
     /// <param name="slaSec">hạn phản hồi (giây); 0 → 15 phút</param>
     /// <param name="agentId">chỉ tính phần của một nhân viên (khi nhân viên xem số liệu của chính mình)</param>
-    public static async Task<CmtResult> Compute(AppDb db, DateTime from, DateTime to, int slaSec, int? agentId = null)
+    /// <param name="pageId">chỉ tính bình luận của bài thuộc Page Facebook này (null / rỗng = mọi Page)</param>
+    public static async Task<CmtResult> Compute(AppDb db, DateTime from, DateTime to, int slaSec, int? agentId = null, string? pageId = null)
     {
+        var ofPage = string.IsNullOrEmpty(pageId) ? null : db.FbPosts.Where(p => p.PageId == pageId).Select(p => p.Id);
         var sla = slaSec > 0 ? slaSec : 900;
         var now = Clock.Now;
         var r = new CmtResult { SlaSec = sla };
@@ -57,6 +59,7 @@ public static class CommentStats
         // 1) bình luận khách viết trong kỳ
         var rec = db.FbComments.AsNoTracking().Where(c => !c.IsPage && c.Status != "removed" && c.CreatedTime >= from && c.CreatedTime < to);
         if (agentId is int a0) rec = rec.Where(c => c.AssigneeId == a0 || c.RepliedBy == a0);
+        if (ofPage is not null) rec = rec.Where(c => ofPage.Contains(c.PostId));
         var recv = await rec.Select(c => new { c.Status, c.RepliedBy }).ToListAsync();
         r.Received = recv.Count;
         r.Auto = recv.Count(c => c.Status == "replied" && c.RepliedBy == null);
@@ -64,6 +67,7 @@ public static class CommentStats
         // 2) bình luận nhân viên xử lý trong kỳ (tính theo lúc xử lý, không phụ thuộc lúc khách viết)
         var hq = db.FbComments.AsNoTracking().Where(c => !c.IsPage && c.RepliedBy != null && c.RepliedAt >= from && c.RepliedAt < to);
         if (agentId is int a1) hq = hq.Where(c => c.RepliedBy == a1);
+        if (ofPage is not null) hq = hq.Where(c => ofPage.Contains(c.PostId));
         var frts = new List<int>();
         foreach (var c in await hq.Select(c => new { c.RepliedBy, c.Status, c.CreatedTime, c.RepliedAt }).ToListAsync())
         {
@@ -78,12 +82,14 @@ public static class CommentStats
         // 3) câu trả lời đã gửi
         var pq = db.FbComments.AsNoTracking().Where(c => c.IsPage && c.RepliedBy != null && c.CreatedTime >= from && c.CreatedTime < to);
         if (agentId is int a2) pq = pq.Where(c => c.RepliedBy == a2);
+        if (ofPage is not null) pq = pq.Where(c => ofPage.Contains(c.PostId));
         foreach (var g in await pq.GroupBy(c => c.RepliedBy!.Value).Select(g => new { g.Key, N = g.Count() }).ToListAsync())
         { r.Agent(g.Key).Replies = g.N; r.Replies += g.N; }
 
         // 4) đang chờ (hiện tại)
         var wq = db.FbComments.AsNoTracking().Where(c => !c.IsPage && c.Status == "new");
         if (agentId is int a3) wq = wq.Where(c => c.AssigneeId == a3);
+        if (ofPage is not null) wq = wq.Where(c => ofPage.Contains(c.PostId));
         foreach (var c in await wq.Select(c => new { c.AssigneeId, c.CreatedTime }).ToListAsync())
         {
             var w = (int)Math.Max(0, (now - c.CreatedTime).TotalSeconds);

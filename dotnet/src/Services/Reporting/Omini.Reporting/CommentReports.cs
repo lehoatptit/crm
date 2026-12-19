@@ -24,7 +24,7 @@ public static class CommentReports
 
     sealed record Item(FbComment C, string? PostText, string? Permalink, string? ReplyText, DateTime? ReplyAt);
 
-    static async Task<List<Item>> Items(AppDb db, DateTime lo, DateTime hi, int? agent, string? status, string? q, int take, int skip = 0)
+    static async Task<List<Item>> Items(AppDb db, DateTime lo, DateTime hi, int? agent, string? status, string? q, int take, int skip = 0, string? page = null)
     {
         var cq = from c in db.FbComments.AsNoTracking()
                  join p0 in db.FbPosts.AsNoTracking() on c.PostId equals p0.Id into pj
@@ -32,6 +32,7 @@ public static class CommentReports
                  where !c.IsPage && c.Status != "removed" && c.CreatedTime >= lo && c.CreatedTime < hi
                  select new { c, p };
         if (agent is int a) cq = cq.Where(x => x.c.AssigneeId == a || x.c.RepliedBy == a);
+        if (!string.IsNullOrEmpty(page) && page != "all") cq = cq.Where(x => x.p != null && x.p.PageId == page);
         if (status == "pending") cq = cq.Where(x => x.c.Status == "new");
         else if (status == "replied") cq = cq.Where(x => x.c.Status == "replied");
         else if (status == "done") cq = cq.Where(x => x.c.Status == "done");
@@ -50,12 +51,14 @@ public static class CommentReports
 
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/reports/comments", async (HttpContext ctx, AppDb db, int? page, string? status, string? q) =>
+        api.MapGet("/reports/comments", async (HttpContext ctx, AppDb db, int? page, string? status, string? q, string? pg) =>
         {
             var user = await ctx.CurrentUser(db);
             var (lo, hi, agent) = await Scope(ctx, user);
             var sla = RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60;
-            var r = await CommentStats.Compute(db, lo, hi, sla, agent);
+            var pgf = pg == "all" ? null : pg;
+            var r = await CommentStats.Compute(db, lo, hi, sla, agent, pgf);
+            var ofPage = string.IsNullOrEmpty(pgf) ? null : db.FbPosts.Where(p => p.PageId == pgf).Select(p => p.Id);
             var names = await db.UserNames();
             var byAgent = r.Agents.Values.OrderByDescending(a => a.Handled).ThenByDescending(a => a.Pending).Select(a => new Dictionary<string, object?>
             {
@@ -64,9 +67,12 @@ public static class CommentReports
             }).ToList();
 
             // theo ngày / giờ (giờ Việt Nam)
-            var recvAt = await db.FbComments.AsNoTracking().Where(c => !c.IsPage && c.Status != "removed" && c.CreatedTime >= lo && c.CreatedTime < hi
-                && (agent == null || c.AssigneeId == agent || c.RepliedBy == agent)).Select(c => c.CreatedTime).ToListAsync();
+            var rq = db.FbComments.AsNoTracking().Where(c => !c.IsPage && c.Status != "removed" && c.CreatedTime >= lo && c.CreatedTime < hi
+                && (agent == null || c.AssigneeId == agent || c.RepliedBy == agent));
+            if (ofPage is not null) rq = rq.Where(c => ofPage.Contains(c.PostId));
+            var recvAt = await rq.Select(c => c.CreatedTime).ToListAsync();
             var hq = db.FbComments.AsNoTracking().Where(c => !c.IsPage && c.RepliedBy != null && c.RepliedAt >= lo && c.RepliedAt < hi && (agent == null || c.RepliedBy == agent));
+            if (ofPage is not null) hq = hq.Where(c => ofPage.Contains(c.PostId));
             var handAt = await hq.Select(c => c.RepliedAt!.Value).ToListAsync();
             string Day(DateTime t) => (t + Clock.Vn).ToString("yyyy-MM-dd");
             var days = recvAt.Select(Day).Concat(handAt.Select(Day)).Distinct().OrderBy(x => x, StringComparer.Ordinal)
@@ -74,23 +80,25 @@ public static class CommentReports
             var byHour = Enumerable.Range(0, 24).Select(h => recvAt.Count(t => (t + Clock.Vn).Hour == h)).ToList();
 
             // theo bài viết
-            var pq = from c in db.FbComments.AsNoTracking() join p in db.FbPosts.AsNoTracking() on c.PostId equals p.Id
+            var postQ = db.FbPosts.AsNoTracking().AsQueryable();
+            if (!string.IsNullOrEmpty(pgf)) postQ = postQ.Where(p => p.PageId == pgf);
+            var pq = from c in db.FbComments.AsNoTracking() join p in postQ on c.PostId equals p.Id
                      where !c.IsPage && c.Status != "removed" && c.CreatedTime >= lo && c.CreatedTime < hi && (agent == null || c.AssigneeId == agent || c.RepliedBy == agent)
                      group c by new { p.Id, p.Message, p.Permalink } into g
                      select new { g.Key.Id, g.Key.Message, g.Key.Permalink, N = g.Count(), Pending = g.Count(x => x.Status == "new"), Handled = g.Count(x => x.Status == "replied" || x.Status == "done") };
             var byPost = (await pq.OrderByDescending(x => x.N).Take(15).ToListAsync()).Select(x => new { id = x.Id, text = (x.Message ?? "").Length > 90 ? x.Message![..90] + "…" : x.Message, permalink = x.Permalink, comments = x.N, handled = x.Handled, pending = x.Pending }).ToList();
 
-            var sz = 50; var pg = Math.Max(1, page ?? 1);
-            var items = await Items(db, lo, hi, agent, status, q, sz, (pg - 1) * sz);
+            var sz = 50; var pg0 = Math.Max(1, page ?? 1);
+            var items = await Items(db, lo, hi, agent, status, q, sz, (pg0 - 1) * sz, pgf);
             return Results.Json(new
             {
-                kpi = r.Dict(), by_agent = byAgent, by_day = days, by_hour = byHour, by_post = byPost, page = pg, size = sz, total = r.Received,
+                kpi = r.Dict(), by_agent = byAgent, by_day = days, by_hour = byHour, by_post = byPost, page = pg0, size = sz, total = r.Received,
                 items = items.Select(i => Dict(i, names, sla)).ToList(), all_agents = user.SeesAll(),
                 agents = user.SeesAll() ? await db.Users.AsNoTracking().OrderBy(u => u.Name).Select(u => new { id = u.Id, name = u.Name }).ToListAsync() : [new { id = user.Id, name = user.Name }],
             }, J.Opts);
         });
 
-        api.MapGet("/reports/comments.csv", async (HttpContext ctx, AppDb db, string? status, string? q) =>
+        api.MapGet("/reports/comments.csv", async (HttpContext ctx, AppDb db, string? status, string? q, string? pg) =>
         {
             var user = await ctx.CurrentUser(db);
             var (lo, hi, agent) = await Scope(ctx, user);
@@ -102,7 +110,7 @@ public static class CommentReports
                 sb.Append("\r\n");
             }
             Row(["Lúc khách bình luận", "Khách hàng", "Bài viết", "Nội dung bình luận", "Trạng thái", "Nhân viên phụ trách", "Người xử lý", "Xử lý lúc", "Phản hồi đầu (giây)", "Nội dung trả lời", "Có đính kèm"]);
-            foreach (var i in await Items(db, lo, hi, agent, status, q, 50000))
+            foreach (var i in await Items(db, lo, hi, agent, status, q, 50000, 0, pg))
             {
                 var c = i.C;
                 Row([Fmt(c.CreatedTime), c.FromName ?? "", (i.PostText ?? "").Replace("\n", " "), (c.Message ?? "").Replace("\n", " "), StatusLabel(c), names.Get(c.AssigneeId) ?? "", names.Get(c.RepliedBy) ?? "",
