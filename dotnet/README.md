@@ -154,7 +154,19 @@ Mở cổng TCP 5038 của tổng đài **chỉ cho IP máy chủ CRM**. Tổng 
 
 Tra lỗi: `tail -f data/logs/connection/ami.log` (kết nối / từng cuộc gọi), `docker compose logs -f telephony`.
 
-## 8. Dữ liệu mẫu (xem thử dashboard)
+## 8. Telesale (gọi ra theo chiến dịch)
+
+Menu **Telesale** hiện với quản lý / trưởng nhóm và nhân viên thuộc chiến dịch đang chạy. Cần kênh gọi điện (mục 7) để bấm gọi từ CRM.
+
+1. **Chiến dịch gọi** → *Tạo chiến dịch*: tên, thời gian, giờ được gọi, nhân viên tham gia, quy tắc gọi lại khi không nghe máy (sau N phút, tối đa N lần), tự thu hồi data chưa gọi sau N ngày, giới hạn data mới/người/ngày, kịch bản gọi (mỗi bước cách nhau một dòng trống). Đặt trạng thái **Đang chạy**.
+2. **Kho data & phân bổ**: *Nhập Excel / CSV* (hoặc dán từ Excel; tự nhận cột Họ tên / Số điện thoại / Email / Ghi chú / Nguồn), *Lấy từ CRM* (khách tiềm năng / khách hàng theo bộ lọc). Số trùng, số sai, số trong **Danh sách không gọi** tự bị loại; số đã có trong CRM được nối với hồ sơ. *Chia đều* cho nhân viên hoặc để kho chung (nhân viên tự nhận khi gọi), *Thu hồi* về kho chung.
+3. **Gọi tiếp** (nhân viên): hệ thống chọn số theo thứ tự *hẹn đã đến giờ → gọi lại tự động → data của tôi → kho chung*. Bấm **Gọi** (máy lẻ đổ chuông / softphone), đọc kịch bản, chọn **kết quả** (phím 1–8), hẹn giờ gọi lại, ghi chú, **Lưu & sang số kế tiếp** (Ctrl + Enter). Có thể bật *Tự gọi số kế tiếp* (đếm ngược 5 giây).
+4. Kết quả *Quan tâm / Hẹn gọi lại / Chốt đơn* tự tạo **khách tiềm năng** (nếu chưa có) và ghi hoạt động vào hồ sơ CRM; *Không gọi lại nữa* đưa số vào danh sách không gọi cho mọi chiến dịch.
+5. **Lịch gọi lại**: các cuộc hẹn quá giờ / hôm nay / sắp tới (quản lý xem được cả đội), *Gọi ngay* hoặc *Đổi giờ*. Số trên menu *Gọi tiếp* = cuộc gọi lại đã đến giờ của bạn.
+
+Dữ liệu nằm ở schema `sales` (campaigns, contacts, attempts, dnc), API `/api/telesale/*` thuộc service `telephony`.
+
+## 9. Dữ liệu mẫu (xem thử dashboard)
 
 ```bash
 ./deploy/demo.sh load     # sao lưu, xóa bộ mẫu cũ rồi tạo mới — thời gian tính lùi từ hôm nay
@@ -163,7 +175,7 @@ Tra lỗi: `tail -f data/logs/connection/ami.log` (kết nối / từng cuộc g
 
 Tạo 6 nhân viên mẫu (mật khẩu `Demo@123`), 45 khách hàng, 70 khách tiềm năng, 55 cơ hội trong 6 tháng, công việc, hoạt động, khoảng 130 hội thoại đa kênh 14 ngày (case, phiếu hỗ trợ, khảo sát CSAT, vài khách đang chờ) và khoảng 250 cuộc gọi 30 ngày. Dữ liệu mẫu được nhận diện bằng email `@demo.omini.vn`, mã hội thoại / cuộc gọi bắt đầu bằng `demo-` và nhóm có chữ `(mẫu)` — lệnh `clear` chỉ xóa đúng những dữ liệu này. Số liệu "hôm nay" chỉ đúng trong ngày nạp; chạy lại `load` để làm mới.
 
-## 9. Phát triển
+## 10. Phát triển
 
 ```bash
 dotnet build OminiCrm.sln

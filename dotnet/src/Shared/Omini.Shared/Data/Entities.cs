@@ -357,6 +357,83 @@ public class PbxExtension
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 
+// ======================================================= schema sales (telesale)
+/// <summary>Chiến dịch gọi ra: tập data, nhân viên tham gia, quy tắc gọi lại / thu hồi / giờ được gọi, kịch bản.</summary>
+public class TsCampaign
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string Status { get; set; } = "draft";     // draft | running | paused | ended
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public string? Members { get; set; }              // id nhân viên tham gia, "1,2,3"
+    public string? Script { get; set; }               // kịch bản gọi (mỗi đoạn cách nhau một dòng trống)
+    public int MaxAttempts { get; set; } = 3;         // số lần gọi tối đa khi không nghe máy / máy bận
+    public int RetryMinutes { get; set; } = 120;      // gọi lại tự động sau bao lâu
+    public int ReclaimDays { get; set; } = 3;         // data đã chia mà chưa gọi sau N ngày → trả về kho chung
+    public int DailyCap { get; set; }                 // tối đa data mới nhận/người/ngày (0 = không giới hạn)
+    public string CallFrom { get; set; } = "08:00";   // khung giờ được gọi (giờ Việt Nam)
+    public string CallTo { get; set; } = "20:00";
+    public bool SkipSunday { get; set; }
+    public int? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+    public DateTime UpdatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Một số điện thoại trong chiến dịch (data gọi).</summary>
+public class TsContact
+{
+    public int Id { get; set; }
+    public int CampaignId { get; set; }
+    public string Name { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string PhoneTail { get; set; } = "";
+    public string? Email { get; set; }
+    public string? Info { get; set; }                 // thông tin thêm khi nhập (sản phẩm cũ, khu vực...)
+    public string? Source { get; set; }
+    public int? LeadId { get; set; }
+    public int? CustomerId { get; set; }
+    public int? AgentId { get; set; }                 // nhân viên đang giữ data
+    public DateTime? AssignedAt { get; set; }
+    public string State { get; set; } = "new";        // new | retry | callback | done | dnc
+    public string? LastResult { get; set; }
+    public int Attempts { get; set; }
+    public DateTime? NextCallAt { get; set; }
+    public DateTime? LastCallAt { get; set; }
+    public int? LockedBy { get; set; }                // đang mở trên màn Gọi tiếp của nhân viên này
+    public DateTime? LockedAt { get; set; }
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+    public DateTime UpdatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Kết quả một lần gọi (nhân viên chọn sau cuộc gọi).</summary>
+public class TsAttempt
+{
+    public int Id { get; set; }
+    public int CampaignId { get; set; }
+    public int ContactId { get; set; }
+    public int? AgentId { get; set; }
+    public int? CallId { get; set; }
+    public string Result { get; set; } = "";
+    public string? Note { get; set; }
+    public DateTime? CallbackAt { get; set; }
+    public int TalkSec { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Danh sách không gọi (khách từ chối, sai số...).</summary>
+public class TsDnc
+{
+    public int Id { get; set; }
+    public string Phone { get; set; } = "";
+    public string PhoneTail { get; set; } = "";
+    public string? Reason { get; set; }
+    public int? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = Clock.Now;
+}
+
 // ======================================================= schema system
 public class Setting
 {

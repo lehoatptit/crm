@@ -44,6 +44,10 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<Setting> Settings => Set<Setting>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<PbxExtension> PbxExtensions => Set<PbxExtension>();
+    public DbSet<TsCampaign> TsCampaigns => Set<TsCampaign>();
+    public DbSet<TsContact> TsContacts => Set<TsContact>();
+    public DbSet<TsAttempt> TsAttempts => Set<TsAttempt>();
+    public DbSet<TsDnc> TsDnc => Set<TsDnc>();
 
     /// <summary>Bảng → (schema, tên bảng). Dùng chung cho Migrator khi chuyển dữ liệu từ bản Python.</summary>
     public static readonly (Type Type, string Schema, string Table)[] Map =
@@ -71,6 +75,10 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         (typeof(Setting), "system", "settings"),
         (typeof(Call), "voice", "calls"),
         (typeof(PbxExtension), "voice", "extensions"),
+        (typeof(TsCampaign), "sales", "campaigns"),
+        (typeof(TsContact), "sales", "contacts"),
+        (typeof(TsAttempt), "sales", "attempts"),
+        (typeof(TsDnc), "sales", "dnc"),
     ];
 
     public static string Snake(string name)
@@ -221,6 +229,30 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.HasKey(x => x.UserId); e.Property(x => x.UserId).ValueGeneratedNever();
             e.Property(x => x.Extension).HasMaxLength(20); e.HasIndex(x => x.Extension).IsUnique();
             e.Property(x => x.SipPassword).HasMaxLength(200);
+        });
+        b.Entity<TsCampaign>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Description).HasMaxLength(1000); e.Property(x => x.Status).HasMaxLength(10);
+            e.Property(x => x.Members).HasMaxLength(2000); e.Property(x => x.CallFrom).HasMaxLength(5); e.Property(x => x.CallTo).HasMaxLength(5);
+            e.HasIndex(x => x.Status);
+        });
+        b.Entity<TsContact>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Phone).HasMaxLength(40); e.Property(x => x.PhoneTail).HasMaxLength(12);
+            e.Property(x => x.Email).HasMaxLength(200); e.Property(x => x.Info).HasMaxLength(1000); e.Property(x => x.Source).HasMaxLength(100);
+            e.Property(x => x.State).HasMaxLength(10); e.Property(x => x.LastResult).HasMaxLength(20); e.Property(x => x.Note).HasMaxLength(1000);
+            e.HasIndex(x => new { x.CampaignId, x.PhoneTail }).IsUnique();
+            e.HasIndex(x => new { x.CampaignId, x.State }); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.NextCallAt); e.HasIndex(x => x.LockedBy);
+        });
+        b.Entity<TsAttempt>(e =>
+        {
+            e.Property(x => x.Result).HasMaxLength(20); e.Property(x => x.Note).HasMaxLength(1000);
+            e.HasIndex(x => x.ContactId); e.HasIndex(x => x.CampaignId); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.CreatedAt);
+        });
+        b.Entity<TsDnc>(e =>
+        {
+            e.Property(x => x.Phone).HasMaxLength(40); e.Property(x => x.PhoneTail).HasMaxLength(12); e.HasIndex(x => x.PhoneTail).IsUnique();
+            e.Property(x => x.Reason).HasMaxLength(200);
         });
 
         // snake_case cho mọi cột + thời gian không múi giờ (UTC naive như bản Python)

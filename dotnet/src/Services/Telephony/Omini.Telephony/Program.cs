@@ -14,4 +14,5 @@ if (Environment.GetEnvironmentVariable("RUN_TRACKER") != "0") builder.Services.A
 var app = builder.Build();
 app.UseOmini();
 CallsApi.Map(app.MapGroup("/api"));
+TelesaleApi.Map(app.MapGroup("/api"));
 app.Run();

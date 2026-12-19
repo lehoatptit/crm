@@ -43,7 +43,7 @@
 | **files** | `src/Services/Files/Omini.Files` | `/api/uploads`, `/files/{token}/{tên}` | Lưu tệp vào `./data/uploads`; tải có hỗ trợ Range, chặn chạy mã (CSP sandbox, nosniff). |
 | **reporting** | `src/Services/Reporting/Omini.Reporting` | `/api/reports/cases`, `/api/reports/cases.csv`, `/api/home` | Báo cáo CSKH theo case (KPI, SLA, CSAT, theo kênh / nhân viên / giờ), bảng điều khiển trang chủ. Chỉ đọc. |
 | **realtime** | `src/Services/Realtime/Omini.Realtime` | `/api/stream` | Server-Sent Events: tin mới, hàng chờ, phân công, trạng thái nhân viên, chat nội bộ, bình luận Fanpage, khảo sát. |
-| **telephony** | `src/Services/Telephony/Omini.Telephony` | `/api/calls/*` | Kênh gọi điện (Asterisk / FreePBX). **Worker nền** giữ 1 kết nối AMI (chỉ 1 bản chạy nhờ khóa PostgreSQL `pg_advisory_lock`), dựng trạng thái từng cuộc gọi theo `Linkedid` từ sự kiện Newchannel / DialBegin / DialEnd / BridgeEnter / Hangup / VarSet(MIXMONITOR_FILENAME); kết thúc cuộc gọi → ghi tin vào hội thoại kênh `call` (đi qua hàng chờ / case / SLA như các kênh khác), hoạt động của khách. API: popup (`/live`), click-to-call (`Originate`), lịch sử, ghi âm (đọc thư mục `/recordings` hoặc tải HTTP, hỗ trợ Range), báo cáo, cấu hình tổng đài & máy lẻ. Trạng thái kết nối: khóa `pbx_status`; log `connection/ami.log`. |
+| **telephony** | `src/Services/Telephony/Omini.Telephony` | `/api/calls/*`, `/api/telesale/*` | Kênh gọi điện (Asterisk / FreePBX). **Worker nền** giữ 1 kết nối AMI (chỉ 1 bản chạy nhờ khóa PostgreSQL `pg_advisory_lock`), dựng trạng thái từng cuộc gọi theo `Linkedid` từ sự kiện Newchannel / DialBegin / DialEnd / BridgeEnter / Hangup / VarSet(MIXMONITOR_FILENAME); kết thúc cuộc gọi → ghi tin vào hội thoại kênh `call` (đi qua hàng chờ / case / SLA như các kênh khác), hoạt động của khách. API: popup (`/live`), click-to-call (`Originate`), lịch sử, ghi âm (đọc thư mục `/recordings` hoặc tải HTTP, hỗ trợ Range), báo cáo, cấu hình tổng đài & máy lẻ. Trạng thái kết nối: khóa `pbx_status`; log `connection/ami.log`. |
 | **migrator** | `src/Tools/Omini.Migrator` | — | Chạy xong thì dừng; các service khác chỉ khởi động khi migrator thành công. |
 | postgres | `postgres:17-alpine` | — | Volume `pgdata`. |
 | redis | `redis:7-alpine` | — | Không lưu dữ liệu; nếu Redis dừng, realtime vẫn chạy (tự kiểm tra thay đổi mỗi giây). |
@@ -109,7 +109,16 @@ Một CSDL PostgreSQL, **mỗi nhóm nghiệp vụ một schema** (sau này tác
 | `settings` (`key`, `value`) | Cấu hình hệ thống dạng khóa–giá trị | **Kênh**: token / secret Zalo, Messenger, WhatsApp, SMS, SMTP/IMAP, khóa khung chat web · **Điều phối**: `routing_enabled`, `routing_mode` (claim/auto), `routing_strategy` (round_robin/least_active/longest_idle), `routing_require_online`, `routing_vip`, `routing_skills`, `sla_minutes`, `sla_vip_minutes`, `reassign_minutes`, `reassign_offline`, `presence_timeout`, `auto_close_hours` · **Giờ làm việc**: `bh_enabled`, `bh_days`, `bh_start`, `bh_end`, `bh_message`, `bh_offhours_route` · **Khảo sát & phiếu**: `survey_enabled`, `survey_hours`, `survey_on_auto_close`, `survey_text`, `survey_thanks`, `ticket_categories`, `ticket_note_required` · **AI**: khóa API, mô hình |
 | `__ef_migrations` | Lịch sử nâng cấp schema (EF Core) | — |
 
-**Tổng: 23 bảng nghiệp vụ** trong 7 schema (identity 3 · crm 5 · omni 9 · social 2 · files 1 · voice 2 · system 1).
+**Tổng: 27 bảng nghiệp vụ** trong 8 schema (identity 3 · crm 5 · omni 9 · social 2 · files 1 · voice 2 · sales 4 · system 1).
+
+### 3.6c `sales` — Telesale (service: telephony)
+
+| Bảng | Nội dung |
+|---|---|
+| `campaigns` | Chiến dịch gọi ra: trạng thái, thời gian, nhân viên (`members`), khung giờ gọi, quy tắc gọi lại (`max_attempts`, `retry_minutes`), tự thu hồi (`reclaim_days`), giới hạn nhận/ngày, kịch bản |
+| `contacts` | Data gọi của chiến dịch (duy nhất theo `campaign_id + phone_tail`): người giữ, trạng thái `new/retry/callback/done/dnc`, lần gọi, giờ gọi lại, khóa đang mở trên màn Gọi tiếp, nối `lead_id`/`customer_id` |
+| `attempts` | Kết quả từng lần gọi (nối `voice.calls` qua `call_id`, thời lượng đàm thoại) |
+| `dnc` | Danh sách không gọi (theo 9 số cuối) |
 
 ### 3.6b `voice` — Kênh gọi điện (service: telephony)
 

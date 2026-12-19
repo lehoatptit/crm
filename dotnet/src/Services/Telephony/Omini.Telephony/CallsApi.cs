@@ -77,6 +77,53 @@ public static class CallsApi
         return await AmiConnection.Open(cfg.Host, cfg.Port, cfg.User, cfg.Secret, events, AmiTimeout);
     }
 
+    /// <summary>Gọi ra qua AMI Originate: máy lẻ của nhân viên đổ chuông trước, nhấc máy thì tổng đài nối tới khách.</summary>
+    public static async Task<(Call Call, string Extension)> Dial(AppDb db, OmniCore core, Poke poke, User u, string? rawPhone, int? customerId = null, int? leadId = null, int? convId = null)
+    {
+        var cfg = await PbxCfg.Load(db);
+        if (!cfg.Configured) throw ApiError.Bad("Chưa kết nối tổng đài (Kênh kết nối → Tổng đài)");
+        var ext = await db.PbxExtensions.AsNoTracking().FirstOrDefaultAsync(e => e.UserId == u.Id)
+                  ?? throw ApiError.Bad("Bạn chưa được gán máy lẻ — nhờ quản trị viên gán trong Kênh kết nối → Tổng đài");
+        var raw = rawPhone;
+        var phone = cfg.NormPhone(raw);
+        if (phone is null || PbxCfg.Digits(phone).Length < 3) throw new ApiError(422, "phone: Số điện thoại không hợp lệ");
+        var call = new Call
+        {
+            Linkedid = $"omini-{Guid.NewGuid():N}", Direction = "out", State = "dialing", Phone = phone, Extension = ext.Extension,
+            AgentId = u.Id, CreatedBy = u.Id, StartedAt = Clock.Now,
+            CustomerId = customerId, LeadId = leadId, ConversationId = convId,
+        };
+        if (call.CustomerId is null && call.LeadId is null)
+        {
+            var (cu, ld, conv) = await core.FindByPhone(phone);
+            call.CustomerId = cu?.Id; call.LeadId = cu is null ? ld?.Id : null; call.ConversationId ??= conv?.Id;
+        }
+        db.Calls.Add(call);
+        await db.SaveChangesAsync();
+        var name = (call.CustomerId is int ci ? (await db.Customers.FindAsync(ci))?.Name : call.LeadId is int li ? (await db.Leads.FindAsync(li))?.Name : null) ?? phone;
+        try
+        {
+            await using var ami = await Connect(cfg);
+            var r = await ami.Send(new()
+            {
+                ["Action"] = "Originate", ["Channel"] = cfg.OriginateChannel(ext.Extension), ["Context"] = cfg.Get("pbx_context").NullIfEmpty() ?? "from-internal",
+                ["Exten"] = cfg.DialNumber(phone), ["Priority"] = "1", ["CallerID"] = $"\"{name.Replace("\"", "")}\" <{phone}>",
+                ["Timeout"] = "30000", ["Async"] = "true", ["ChannelId"] = call.Linkedid, ["Variable"] = $"OMINI_CALL={call.Id}",
+            }, AmiTimeout);
+            if (!r.Ok) throw new AmiException(r.Get("Message") ?? "Tổng đài từ chối lệnh gọi");
+            OpsLog.Agent("call.dial", u, kv: new { call = call.Id, phone, ext = ext.Extension });
+        }
+        catch (AmiException e)
+        {
+            call.State = "ended"; call.Result = "failed"; call.EndedAt = Clock.Now; call.Note = e.Message.Trunc(500); call.UpdatedAt = Clock.Now;
+            await db.SaveChangesAsync();
+            OpsLog.Agent("call.dial", u, LogLevel.Error, new { call = call.Id, phone, ext = ext.Extension, error = e.Message });
+            throw ApiError.Bad($"Không gọi được: {e.Message}");
+        }
+        poke.Send("call");
+        return (call, ext.Extension);
+    }
+
     public static void Map(RouteGroupBuilder api)
     {
         var g = api.MapGroup("/calls");
@@ -230,48 +277,8 @@ public static class CallsApi
         g.MapPost("/dial", async (JsonObject body, HttpContext ctx, AppDb db, OmniCore core, Poke poke) =>
         {
             var u = await ctx.CurrentUser(db);
-            var cfg = await PbxCfg.Load(db);
-            if (!cfg.Configured) throw ApiError.Bad("Chưa kết nối tổng đài (Kênh kết nối → Tổng đài)");
-            var ext = await db.PbxExtensions.AsNoTracking().FirstOrDefaultAsync(e => e.UserId == u.Id)
-                      ?? throw ApiError.Bad("Bạn chưa được gán máy lẻ — nhờ quản trị viên gán trong Kênh kết nối → Tổng đài");
-            var raw = body.Str("phone");
-            var phone = cfg.NormPhone(raw);
-            if (phone is null || PbxCfg.Digits(phone).Length < 3) throw new ApiError(422, "phone: Số điện thoại không hợp lệ");
-            var call = new Call
-            {
-                Linkedid = $"omini-{Guid.NewGuid():N}", Direction = "out", State = "dialing", Phone = phone, Extension = ext.Extension,
-                AgentId = u.Id, CreatedBy = u.Id, StartedAt = Clock.Now,
-                CustomerId = body.Int("customer_id"), LeadId = body.Int("lead_id"), ConversationId = body.Int("conversation_id"),
-            };
-            if (call.CustomerId is null && call.LeadId is null)
-            {
-                var (cu, ld, conv) = await core.FindByPhone(phone);
-                call.CustomerId = cu?.Id; call.LeadId = cu is null ? ld?.Id : null; call.ConversationId ??= conv?.Id;
-            }
-            db.Calls.Add(call);
-            await db.SaveChangesAsync();
-            var name = (call.CustomerId is int ci ? (await db.Customers.FindAsync(ci))?.Name : call.LeadId is int li ? (await db.Leads.FindAsync(li))?.Name : null) ?? phone;
-            try
-            {
-                await using var ami = await Connect(cfg);
-                var r = await ami.Send(new()
-                {
-                    ["Action"] = "Originate", ["Channel"] = cfg.OriginateChannel(ext.Extension), ["Context"] = cfg.Get("pbx_context").NullIfEmpty() ?? "from-internal",
-                    ["Exten"] = cfg.DialNumber(phone), ["Priority"] = "1", ["CallerID"] = $"\"{name.Replace("\"", "")}\" <{phone}>",
-                    ["Timeout"] = "30000", ["Async"] = "true", ["ChannelId"] = call.Linkedid, ["Variable"] = $"OMINI_CALL={call.Id}",
-                }, AmiTimeout);
-                if (!r.Ok) throw new AmiException(r.Get("Message") ?? "Tổng đài từ chối lệnh gọi");
-                OpsLog.Agent("call.dial", u, kv: new { call = call.Id, phone, ext = ext.Extension });
-            }
-            catch (AmiException e)
-            {
-                call.State = "ended"; call.Result = "failed"; call.EndedAt = Clock.Now; call.Note = e.Message.Trunc(500); call.UpdatedAt = Clock.Now;
-                await db.SaveChangesAsync();
-                OpsLog.Agent("call.dial", u, LogLevel.Error, new { call = call.Id, phone, ext = ext.Extension, error = e.Message });
-                throw ApiError.Bad($"Không gọi được: {e.Message}");
-            }
-            poke.Send("call");
-            return Results.Json(new { id = call.Id, extension = ext.Extension, phone }, J.Opts);
+            var (call, ext) = await Dial(db, core, poke, u, body.Str("phone"), body.Int("customer_id"), body.Int("lead_id"), body.Int("conversation_id"));
+            return Results.Json(new { id = call.Id, extension = ext, phone = call.Phone }, J.Opts);
         });
 
         // ============================================================ ghi chú cuộc gọi
