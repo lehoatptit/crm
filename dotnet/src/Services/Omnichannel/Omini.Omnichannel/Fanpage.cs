@@ -377,9 +377,9 @@ public static class FanpageApi
         var d = J.Obj(c);
         try { d["plan"] = string.IsNullOrEmpty(c.Plan) ? null : JsonNode.Parse(c.Plan); } catch { d["plan"] = null; }
         d["assignee_name"] = names.Get(c.AssigneeId); d["created_by_name"] = names.Get(c.CreatedBy);
-        var posts = await db.FbPagePosts.AsNoTracking().Where(x => x.CampaignId == c.Id).Select(x => new { x.Status, x.Message, x.ScheduledAt, x.PublishedAt }).ToListAsync();
+        var posts = await db.FbPagePosts.AsNoTracking().Where(x => x.CampaignId == c.Id).Select(x => new { x.Status, x.Message, x.Media, x.Link, x.ScheduledAt, x.PublishedAt }).ToListAsync();
         int N(string st) => posts.Count(x => x.Status == st);
-        var need = posts.Count(x => x.Status is "draft" or "rejected" && string.IsNullOrWhiteSpace(x.Message));
+        var need = posts.Count(x => x.Status is "draft" or "rejected" && string.IsNullOrWhiteSpace(x.Message) && OmniCore.MediaIds(x.Media).Count == 0 && string.IsNullOrWhiteSpace(x.Link));
         var next = posts.Where(x => x.Status == "scheduled" && x.ScheduledAt > Clock.Now).OrderBy(x => x.ScheduledAt).FirstOrDefault();
         var effective = c.Status;
         if (c.Status == "running" && c.EndDate is { } ed && ed < Clock.VnToday && N("scheduled") + N("publishing") == 0) effective = "ended";

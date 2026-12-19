@@ -14,6 +14,97 @@ const vnHm = (iso) => (iso ? new Date(parseDt(iso).getTime() + 7 * 3600e3).toISO
 const hashtagHtml = (t) => esc(t).replace(/(^|\s)(#[\p{L}\p{N}_]+)/gu, '$1<span class="ht">$2</span>');
 const fbpNum = (v) => (v == null ? "—" : Number(v).toLocaleString("vi-VN"));
 
+/* ---- bộ chọn dùng chung (trình soạn bài + soạn bài trong chiến dịch): biểu tượng · cảm xúc · hoạt động · hashtag */
+const FBP_EMO_GROUPS = [
+  ["Phổ biến", FBP_EMOJI],
+  ["Mặt cười", ["😀", "😃", "😄", "😁", "😆", "🥹", "😅", "🤣", "😇", "🙂", "😌", "😋", "🤩", "🥳", "😏", "🤔", "😴", "😢", "😭", "😱"]],
+  ["Cử chỉ", ["👍", "👏", "🙌", "🤝", "🙏", "💪", "👌", "✌️", "🤞", "👇", "👉", "👈", "☝️", "🫶", "🤙"]],
+  ["Trái tim", ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💖", "💝", "💘", "💕", "💞", "💓", "🌹"]],
+  ["Bán hàng", ["🛒", "🛍️", "🎁", "💰", "💳", "🏷️", "🔖", "📦", "🚚", "🆕", "🔥", "💥", "⚡", "🎯", "🏆", "🥇", "💎", "📣", "📢", "🔔"]],
+  ["Biểu tượng", ["✅", "❌", "⭐", "🌟", "✨", "💯", "⏰", "📅", "📍", "📞", "☎️", "💬", "✉️", "🌐", "➡️", "▶️", "⚠️", "ℹ️", "🆓", "🔝"]],
+];
+const FBP_FEEL = [["🥰", "hạnh phúc"], ["😊", "vui vẻ"], ["😍", "yêu thích"], ["🤩", "hào hứng"], ["🥳", "phấn khích"], ["🙏", "biết ơn"], ["💪", "tự hào"], ["😎", "tuyệt vời"], ["🤗", "được yêu thương"], ["😌", "thư thái"], ["🤔", "băn khoăn"], ["😴", "mệt mỏi"]];
+const FBP_ACT = [["🎉", "đang ăn mừng"], ["🛍️", "đang mua sắm"], ["🎁", "đang tặng quà"], ["📣", "đang thông báo"], ["🍽️", "đang thưởng thức"], ["✈️", "đang du lịch"], ["🎬", "đang xem phim"], ["🎶", "đang nghe nhạc"], ["📚", "đang học tập"], ["💼", "đang làm việc"], ["⚽", "đang chơi thể thao"], ["🎂", "đang tổ chức sinh nhật"]];
+const FBP_TAGS = ["#KhuyenMai", "#UuDai", "#GiamGia", "#SanPhamMoi", "#CamOnKhachHang", "#MuaSam", "#ChamSocKhachHang", "#Sale"];
+
+document.addEventListener("focusin", (e) => { if (e.target.tagName === "TEXTAREA") e.target._touched = true; });
+function fbpInsert(ta, text) {
+  const end = ta.value.length, i = ta._touched ? (ta.selectionStart ?? end) : end, j = ta._touched ? (ta.selectionEnd ?? i) : end;
+  ta.value = ta.value.slice(0, i) + text + ta.value.slice(j);
+  ta.focus(); ta.selectionStart = ta.selectionEnd = i + text.length;
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+}
+const fbpNormTag = (t) => { const s = String(t || "").replace(/[^\p{L}\p{N}_]/gu, ""); return s ? "#" + s : ""; };
+const fbpTagsIn = (s) => new Set((s.match(/#[\p{L}\p{N}_]+/gu) || []).map((x) => x.toLowerCase()));
+function fbpAddTags(ta, list) {
+  const have = fbpTagsIn(ta.value), add = list.map(fbpNormTag).filter((t) => t && !have.has(t.toLowerCase()));
+  if (!add.length) return 0;
+  const lines = ta.value.replace(/\s+$/, "").split("\n"), last = lines[lines.length - 1] || "";
+  ta.value = (/^\s*#/.test(last) ? ta.value.replace(/\s+$/, "") + " " + add.join(" ") : (ta.value.replace(/\s+$/, "") + "\n\n" + add.join(" ")).replace(/^\n+/, ""));
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  try { const rec = JSON.parse(localStorage.getItem("fbp_tags") || "[]"); localStorage.setItem("fbp_tags", JSON.stringify([...add, ...rec.filter((x) => !add.includes(x))].slice(0, 12))); } catch { /* bỏ qua */ }
+  return add.length;
+}
+/** Bảng nổi gắn vào nút bấm. kind: "emo" (biểu tượng/cảm xúc/hoạt động) | "tag" (hashtag). */
+function fbpPop(btn, kind, ta, opt = {}) {
+  const old = document.querySelector(".fbpop");
+  if (old) { const same = old._btn === btn; old.remove(); if (same) return; }
+  const pop = document.createElement("div"); pop.className = "fbpop"; pop._btn = btn;
+  const close = () => { pop.remove(); document.removeEventListener("mousedown", away, true); document.removeEventListener("keydown", esc2, true); };
+  const away = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target)) close(); };
+  const esc2 = (e) => { if (e.key === "Escape") close(); };
+  if (kind === "emo") {
+    let tab = "emo";
+    const draw = () => {
+      pop.innerHTML = `<div class="fbpop-tabs">${[["emo", "😊 Biểu tượng"], ["feel", "🥰 Cảm xúc"], ["act", "🎉 Hoạt động"]].map(([k, l]) => `<button type="button" data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="fbpop-body">${tab === "emo" ? FBP_EMO_GROUPS.map(([g, a]) => `<div class="fbpop-g">${g}</div><div class="fbpop-grid">${a.map((e) => `<button type="button" class="remo" data-e="${e}">${e}</button>`).join("")}</div>`).join("")
+          : tab === "feel" ? `<div class="fbpop-g">Bạn đang cảm thấy thế nào?</div><div class="fbpop-list">${FBP_FEEL.map(([e, l]) => `<button type="button" data-f="— đang cảm thấy ${e} ${l}">${e}<span>đang cảm thấy <b>${l}</b></span></button>`).join("")}</div>`
+          : `<div class="fbpop-g">Bạn đang làm gì?</div><div class="fbpop-list">${FBP_ACT.map(([e, l]) => `<button type="button" data-f="— ${l} ${e}">${e}<span><b>${l}</b></span></button>`).join("")}</div>`}</div>
+        ${tab === "emo" ? "" : `<div class="fbpop-note">Facebook không cho phép gắn nhãn cảm xúc / hoạt động cho bài đăng của Trang qua hệ thống ngoài, nên CRM chèn thành dòng chữ vào nội dung bài.</div>`}`;
+      $$("[data-tab]", pop).forEach((b) => (b.onclick = () => { tab = b.dataset.tab; draw(); }));
+      $$("[data-e]", pop).forEach((b) => (b.onclick = () => fbpInsert(ta, b.dataset.e)));
+      $$("[data-f]", pop).forEach((b) => (b.onclick = () => { fbpInsert(ta, (ta.value && !/\s$/.test(ta.value.slice(0, ta.selectionStart ?? 0)) ? " " : "") + b.dataset.f + " "); close(); }));
+    };
+    draw();
+  } else {
+    const draw = () => {
+      const have = fbpTagsIn(ta.value);
+      let rec = []; try { rec = JSON.parse(localStorage.getItem("fbp_tags") || "[]"); } catch { /* bỏ qua */ }
+      const chip = (t, cls = "") => `<button type="button" class="cp-chip ${have.has(t.toLowerCase()) ? "on" : ""} ${cls}" data-t="${esc(t)}">${esc(t)}</button>`;
+      pop.innerHTML = `<div class="fbpop-body"><div class="fbpop-g">Thêm hashtag</div>
+        <div class="fbpop-in"><input id="fbpopTag" placeholder="Gõ hashtag rồi nhấn Enter (vd: khuyenmai omini)"><button type="button" class="btn sm primary" id="fbpopAdd">Thêm</button></div>
+        ${opt.campTag ? `<div class="fbpop-g">Hashtag chiến dịch</div><div class="fbpop-chips">${chip(opt.campTag)}</div>` : ""}
+        ${rec.length ? `<div class="fbpop-g">Dùng gần đây</div><div class="fbpop-chips">${rec.map((t) => chip(t)).join("")}</div>` : ""}
+        <div class="fbpop-g">Gợi ý</div><div class="fbpop-chips">${FBP_TAGS.map((t) => chip(t)).join("")}</div></div>`;
+      const add = () => { const inp = $("#fbpopTag", pop); const n = fbpAddTags(ta, inp.value.split(/[\s,]+/).filter(Boolean)); inp.value = ""; if (n) draw(); $("#fbpopTag", pop)?.focus(); };
+      $("#fbpopAdd", pop).onclick = add;
+      $("#fbpopTag", pop).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+      $$("[data-t]", pop).forEach((b) => (b.onclick = () => { if (fbpAddTags(ta, [b.dataset.t])) draw(); }));
+    };
+    draw();
+  }
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 12)) + "px";
+  pop.style.top = (r.bottom + 6 + h > innerHeight && r.top - h - 6 > 8 ? r.top - h - 6 : r.bottom + 6) + "px";
+  setTimeout(() => { document.addEventListener("mousedown", away, true); document.addEventListener("keydown", esc2, true); $("#fbpopTag", pop)?.focus(); }, 0);
+}
+/** Tải ảnh/video lên kho bài Facebook; trả về danh sách media mới. */
+async function fbpUploadMany(files, kind, have, info) {
+  const out = [];
+  for (const f of [...files]) {
+    if (kind === "photo" && have + out.length >= 10) { toast("Tối đa 10 ảnh mỗi bài", true); break; }
+    if (kind === "video" && have + out.length >= 1) break;
+    if (kind === "photo" && !f.type.startsWith("image/")) { toast(`${f.name}: chỉ chọn ảnh`, true); continue; }
+    if (kind === "video" && !f.type.startsWith("video/")) { toast(`${f.name}: chỉ chọn video`, true); continue; }
+    info?.(`Đang tải ${f.name}…`);
+    try { const fd = new FormData(); fd.append("file", f, f.name); const r = await api("POST", "/uploads?scope=facebook-post", fd, true); out.push({ id: r.id, name: r.name, kind: r.kind, mime: r.mime, size: r.size, url: r.url }); }
+    catch (e) { fail(e); }
+  }
+  info?.("");
+  return out;
+}
+
 async function fbpSettings(force) {
   if (!FBP.settings || force) FBP.settings = await api("GET", "/fanpage/settings").catch(() => ({}));
   return FBP.settings;
@@ -297,11 +388,9 @@ async function viewFbNew(params) {
       <div class="cp-pages"><span class="cp-page">${avatar(cfg.page_name || "Fanpage", null, "sm")}${esc(cfg.page_name || "Fanpage")} ✓</span></div>
       <h3>Loại bài</h3><div class="cp-types">${kinds.map(([k, i, l]) => `<button type="button" class="cp-type ${st.kind === k ? "on" : ""}" data-kind="${k}" ${dis}><i>${i}</i>${l}</button>`).join("")}</div>
       <div class="cp-ed"><textarea id="cpTa" class="cp-ta" ${dis} placeholder="Bạn muốn chia sẻ điều gì?" maxlength="${FBP_MAX}">${esc(st.message)}</textarea>
-        <div class="cp-tool"><button type="button" class="t" data-p="emoji">😊 Cảm xúc</button><button type="button" class="t" data-p="hash"># Hashtag</button><button type="button" class="t" data-p="tpl">📋 Mẫu bài viết</button>
+        <div class="cp-tool"><button type="button" class="t" data-p="emoji">😊 Cảm xúc / Biểu tượng</button><button type="button" class="t" data-p="hash"># Hashtag</button><button type="button" class="t" data-p="tpl">📋 Mẫu bài viết</button>
           <button type="button" class="t ai" id="aiW" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI — Kênh kết nối → Trí tuệ nhân tạo"'}>✨ Viết bằng AI</button><button type="button" class="t ai" id="aiR" ${S.me.ai_enabled ? "" : "disabled"}>✨ Viết lại hấp dẫn hơn</button>
           <span class="cnt ${msgLen() > FBP_MAX * 0.95 ? "bad" : ""}" id="cpCnt">${msgLen().toLocaleString("vi-VN")} / ${FBP_MAX.toLocaleString("vi-VN")} ký tự</span></div>
-        <div class="rpanel hidden" data-panel="emoji">${FBP_EMOJI.map((e) => `<button type="button" class="remo" data-emo="${e}">${e}</button>`).join("")}</div>
-        <div class="rpanel hidden" data-panel="hash"><input id="cpHash" placeholder="Nhập hashtag, cách nhau bằng dấu cách (vd: khuyenmai omini) rồi Enter" style="flex:1"></div>
         <div class="rpanel hidden col" data-panel="tpl" id="cpTplList">Đang tải mẫu…</div></div>
       ${st.kind === "link" ? `<label class="ts-fld" style="margin-top:12px">Liên kết cần chia sẻ<input id="cpLink" ${dis} value="${esc(st.link)}" placeholder="https://..."></label>` : ""}
       ${st.kind === "photo" || st.kind === "video" ? `<div class="cp-media" id="cpMedia">${st.media.map((m, i) => `<div class="cp-m" draggable="true" data-i="${i}">${m.kind === "video" ? `<span class="cp-vid">${icon("play")}</span>` : `<img src="${esc(m.url)}" alt="">`}<span class="n">${i + 1}</span>${st.readonly ? "" : `<button type="button" class="x" data-rm="${i}" title="Bỏ">✕</button>`}</div>`).join("")}
@@ -342,13 +431,12 @@ async function viewFbNew(params) {
     $$("[data-kind]").forEach((b) => (b.onclick = () => { if (st.kind === b.dataset.kind) return; if (st.media.length && !confirm("Đổi loại bài sẽ bỏ ảnh / video đã chọn. Tiếp tục?")) return; st.kind = b.dataset.kind; st.media = []; st.dirty = true; drawForm(); drawPrev(); }));
     $$("[data-p]").forEach((b) => (b.onclick = async () => {
       const name = b.dataset.p;
+      if (name === "emoji" || name === "hash") return fbpPop(b, name === "emoji" ? "emo" : "tag", ta, { campTag: st.campTag });
       $$(".rpanel").forEach((x) => x.classList.toggle("hidden", x.dataset.panel !== name || !x.classList.contains("hidden")));
       if (name === "tpl" && !tpls.length) { tpls = await api("GET", "/fanpage/templates").catch(() => []); }
       if (name === "tpl") $("#cpTplList").innerHTML = tpls.length ? tpls.map((t) => `<button type="button" class="tplrow" data-t="${t.id}"><b>${esc(t.name)}</b><small>${esc((t.category || "") + " · " + t.message.slice(0, 80))}</small></button>`).join("") : '<span class="muted">Chưa có mẫu — tạo ở mục <a href="#/fbtpl">Mẫu bài viết</a>.</span>';
       $$("[data-t]", $("#cpTplList")).forEach((r) => (r.onclick = () => { const t = tpls.find((x) => x.id === +r.dataset.t); if (st.message && !confirm("Thay nội dung hiện tại bằng mẫu này?")) return; st.message = t.message; ta.value = t.message; upd(); $(".rpanel[data-panel=tpl]").classList.add("hidden"); }));
     }));
-    $$("[data-emo]").forEach((b) => (b.onclick = () => { const i = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, i) + b.dataset.emo + ta.value.slice(ta.selectionEnd ?? i); st.message = ta.value; ta.focus(); ta.selectionStart = ta.selectionEnd = i + b.dataset.emo.length; upd(); }));
-    $("#cpHash")?.addEventListener("keydown", (e) => { if (e.key !== "Enter") return; e.preventDefault(); const tags = e.target.value.split(/[\s,]+/).filter(Boolean).map((t) => "#" + t.replace(/^#+/, "")).join(" "); if (!tags) return; ta.value = (ta.value.trimEnd() + "\n" + tags).trim(); st.message = ta.value; e.target.value = ""; upd(); });
     $("#aiW")?.addEventListener("click", (e) => aiRun(e.currentTarget, "write"));
     $("#aiR")?.addEventListener("click", (e) => aiRun(e.currentTarget, "rewrite"));
     $("#cpLink")?.addEventListener("input", (e) => { st.link = e.target.value; upd(); });
@@ -566,7 +654,7 @@ async function fbcWizard() {
       const day = d.toISOString().slice(0, 10);
       for (const t of st.times.filter(Boolean).sort()) {
         if (new Date(`${day}T${t}:00+07:00`) < new Date(Date.now() + 120e3)) continue;
-        out.push({ date: day, time: t, theme: th.length ? th[n % th.length] : "", message: "" }); n++;
+        out.push({ date: day, time: t, theme: th.length ? th[n % th.length] : "", message: "", kind: st.kind, media: [], link: "" }); n++;
         if (out.length >= 100) break;
       }
     }
@@ -576,8 +664,23 @@ async function fbcWizard() {
     const g = (id) => $(id)?.value;
     if ($("#fwName")) { st.name = g("#fwName"); st.brief = g("#fwBrief"); st.hashtag = g("#fwTag"); st.assignee = g("#fwAsg"); st.first = g("#fwFirst"); st.start = g("#fwStart") || st.start; st.end = g("#fwEnd") || st.end; }
     if ($("#fwThemes")) { st.themes = g("#fwThemes"); st.kind = g("#fwKind"); st.times = $$(".fwTime").map((i) => i.value).filter(Boolean); st.days = $$(".fwDay.on").map((b) => b.dataset.d); }
-    if ($("#fwSlots")) $$("[data-sm]").forEach((t) => (st.slots[+t.dataset.sm].message = t.value));
+    if ($("#fwSlots")) { $$("[data-sm]").forEach((t) => (st.slots[+t.dataset.sm].message = t.value)); $$("[data-sl]").forEach((t) => (st.slots[+t.dataset.sl].link = t.value)); }
   };
+  const redraw = () => { keep(); const sc = $("#fwSlots")?.scrollTop || 0; draw(); if ($("#fwSlots")) $("#fwSlots").scrollTop = sc; };
+  const SK = [["photo", "🖼️", "Ảnh"], ["video", "🎬", "Video"], ["text", "📝", "Chữ"], ["link", "🔗", "Liên kết"]];
+  const ready = (x) => x.kind === "link" ? /^https?:\/\//i.test(x.link || "") : x.kind === "video" ? x.media.length > 0 : !!(x.message.trim() || x.media.length);
+  const slotHtml = (x, i) => `<div class="fbs ${ready(x) ? "ok" : ""}" data-i="${i}">
+      <div class="fbs-h"><span class="fbs-n">${i + 1}</span>${x.theme ? `<span class="cp-chip">${esc(x.theme)}</span>` : ""}
+        <span class="fbs-when"><input type="date" data-sd="${i}" value="${esc(x.date)}" min="${today}"><input type="time" data-st="${i}" value="${esc(x.time)}"></span>
+        <span class="fbs-state ${ready(x) ? "ok" : "need"}">${ready(x) ? "✓ Sẵn sàng" : "Cần nội dung"}</span>
+        <button type="button" class="btn sm ghost" data-del="${i}" title="Bỏ bài này">${icon("trash", "sm")}</button></div>
+      <div class="fbs-kinds">${SK.map(([k, e, l]) => `<button type="button" class="${x.kind === k ? "on" : ""}" data-sk="${i}|${k}">${e} ${l}</button>`).join("")}</div>
+      <textarea data-sm="${i}" rows="${x.kind === "text" ? 4 : 3}" placeholder="Nội dung bài viết… (để trống để soạn sau)">${esc(x.message)}</textarea>
+      ${x.kind === "link" ? `<input class="fbs-link" data-sl="${i}" value="${esc(x.link)}" placeholder="Liên kết cần chia sẻ — https://...">` : ""}
+      ${x.kind === "photo" || x.kind === "video" ? `<div class="fbs-media">${x.media.map((m, k) => `<div class="cp-m">${m.kind === "video" ? `<span class="cp-vid">${icon("play")}</span>` : `<img src="${esc(m.url)}" alt="">`}<span class="n">${k + 1}</span><button type="button" class="x" data-rm="${i}|${k}" title="Bỏ">✕</button></div>`).join("")}
+        ${(x.kind === "photo" ? x.media.length < 10 : x.media.length < 1) ? `<label class="cp-add"><span>＋</span><small>${x.kind === "photo" ? "Thêm ảnh" : "Chọn video"}</small><input type="file" data-up="${i}" accept="${x.kind === "video" ? "video/*" : "image/*"}" ${x.kind === "photo" ? "multiple" : ""} hidden></label>` : ""}</div>` : ""}
+      <div class="fbs-tool"><button type="button" class="t" data-em="${i}">😊 Cảm xúc</button><button type="button" class="t" data-hs="${i}"># Hashtag</button><span class="cnt">${[...x.message].length.toLocaleString("vi-VN")} ký tự</span></div>
+    </div>`;
   const canNext = () => (st.step === 0 ? st.name.trim().length > 0 && st.start && st.end && st.end >= st.start : st.step === 1 ? !!gen().length : st.slots.length > 0);
   const drawSteps = () => {
     $("#fwSteps").innerHTML = STEPS.map((l, i) => `<li class="${i === st.step ? "on" : i < st.step ? "done" : ""}" data-go="${i}"><b>${i < st.step ? "✓" : i + 1}</b><span>${l}</span></li>`).join("");
@@ -603,7 +706,7 @@ async function fbcWizard() {
     const body = {
       name: st.name, goal: st.goal, description: st.brief, start_date: st.start, end_date: st.end, hashtag: st.hashtag, assignee_id: st.assignee ? +st.assignee : null, first_comment: st.first || null,
       kind: st.kind, plan: { days: st.days, times: st.times, themes: themeList() },
-      slots: st.slots.map((s) => ({ scheduled_at: `${s.date}T${s.time}`, message: s.message || null, theme: s.theme || null })),
+      slots: st.slots.map((s) => ({ scheduled_at: `${s.date}T${s.time}`, message: s.message || null, theme: s.theme || null, kind: s.kind || st.kind, media: s.media.map((m) => m.id), link: s.kind === "link" ? s.link || null : null })),
     };
     const c = await api("POST", "/fanpage/campaigns", body);
     let msg = `Đã tạo chiến dịch với ${st.slots.length} bài`;
@@ -658,15 +761,20 @@ async function fbcWizard() {
       $$("[data-rt]").forEach((x) => (x.onclick = () => { keep(); st.times.splice(+x.dataset.rt, 1); st.dirtyPlan = true; draw(); }));
     } else {
       const empty = st.slots.filter((s) => !s.message.trim()).length;
-      b.innerHTML = `<div class="ts-wh"><h2>Soạn nội dung &amp; xem lại</h2><p class="muted">${st.slots.length} bài sẽ được tạo. Soạn nội dung ngay hoặc để trống, soạn sau trong chiến dịch (ảnh / video thêm ở từng bài).</p></div>
+      b.innerHTML = `<div class="ts-wh"><h2>Soạn nội dung &amp; xem lại</h2><p class="muted">${st.slots.length} bài sẽ được tạo. Với mỗi bài: chọn loại bài, soạn nội dung, đính kèm ảnh / video, chèn cảm xúc và hashtag. Bài để trống có thể soạn sau trong chiến dịch.</p></div>
         <div class="fbc-aibar"><button class="btn ai-btn" id="fwAi" ${S.me.ai_enabled ? "" : 'disabled title="Chưa bật AI — Kênh kết nối → Trí tuệ nhân tạo"'}>✨ AI soạn nội dung ${empty === st.slots.length ? "tất cả bài" : `${empty} bài còn trống`}</button><span class="muted">${st.hashtag ? `Hashtag <b>${esc(st.hashtag)}</b> tự gắn khi đăng.` : "Chưa đặt hashtag chiến dịch."}</span></div>
-        <div id="fwSlots" class="fbc-slots">${st.slots.map((s, i) => `<div class="fbc-slot"><div class="when"><input type="date" data-sd="${i}" value="${esc(s.date)}" min="${today}"><input type="time" data-st="${i}" value="${esc(s.time)}"></div>
-          <div class="body"><div class="th">${s.theme ? `<span class="cp-chip">${esc(s.theme)}</span>` : ""}<small class="muted">Bài ${i + 1}/${st.slots.length}</small></div><textarea data-sm="${i}" rows="3" placeholder="Nội dung bài viết… (để trống để soạn sau)">${esc(s.message)}</textarea></div>
-          <button type="button" class="btn sm ghost" data-del="${i}" title="Bỏ bài này">${icon("trash", "sm")}</button></div>`).join("")}</div>`;
+        <div id="fwSlots" class="fbc-slots">${st.slots.map(slotHtml).join("")}</div>`;
       $("#fwAi")?.addEventListener("click", (e) => busy(e.currentTarget, () => aiFill(e.currentTarget)).catch(fail));
       $$("[data-sd]").forEach((x) => (x.onchange = () => (st.slots[+x.dataset.sd].date = x.value)));
       $$("[data-st]").forEach((x) => (x.onchange = () => (st.slots[+x.dataset.st].time = x.value)));
-      $$("[data-del]").forEach((x) => (x.onclick = () => { keep(); st.slots.splice(+x.dataset.del, 1); draw(); }));
+      $$("[data-del]").forEach((x) => (x.onclick = () => { st.slots.splice(+x.dataset.del, 1); redraw(); }));
+      $$("[data-sk]").forEach((x) => (x.onclick = () => { const [i, k] = x.dataset.sk.split("|"); const sl = st.slots[+i]; if (sl.kind === k) return; keep(); if (sl.media.length && !confirm("Đổi loại bài sẽ bỏ ảnh / video đã chọn. Tiếp tục?")) return; sl.kind = k; sl.media = []; redraw(); }));
+      $$("[data-rm]").forEach((x) => (x.onclick = () => { const [i, k] = x.dataset.rm.split("|"); keep(); st.slots[+i].media.splice(+k, 1); redraw(); }));
+      $$("[data-up]").forEach((x) => (x.onchange = async () => { const sl = st.slots[+x.dataset.up], lab = x.closest("label").querySelector("small"); const add = await fbpUploadMany(x.files, sl.kind, sl.media.length, (t) => t && (lab.textContent = t)); keep(); sl.media.push(...add); redraw(); }));
+      $$("[data-em]").forEach((x) => (x.onclick = () => fbpPop(x, "emo", $(`[data-sm="${x.dataset.em}"]`))));
+      $$("[data-hs]").forEach((x) => (x.onclick = () => fbpPop(x, "tag", $(`[data-sm="${x.dataset.hs}"]`), { campTag: fbpNormTag(st.hashtag) })));
+      $$("[data-sm]").forEach((t) => (t.oninput = () => { const i = +t.dataset.sm; st.slots[i].message = t.value; const card = t.closest(".fbs"), ok = ready(st.slots[i]); card.classList.toggle("ok", ok); const stt = $(".fbs-state", card); stt.className = "fbs-state " + (ok ? "ok" : "need"); stt.textContent = ok ? "✓ Sẵn sàng" : "Cần nội dung"; $(".cnt", card).textContent = [...t.value].length.toLocaleString("vi-VN") + " ký tự"; }));
+      $$("[data-sl]").forEach((t) => (t.oninput = () => { const i = +t.dataset.sl; st.slots[i].link = t.value; const card = t.closest(".fbs"), ok = ready(st.slots[i]); card.classList.toggle("ok", ok); const stt = $(".fbs-state", card); stt.className = "fbs-state " + (ok ? "ok" : "need"); stt.textContent = ok ? "✓ Sẵn sàng" : "Cần nội dung"; }));
     }
     drawFoot();
   };
