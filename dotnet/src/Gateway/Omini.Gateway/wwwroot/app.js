@@ -238,10 +238,19 @@ async function pollUnread() {
     set("#navUnread", c.count); set("#navPosts", fb.badge); set("#navInternal", ic.count); set("#navQueue", isManager() ? c.queue : 0);
     if (c.presence && S.me && c.presence !== S.me.presence) { S.me.presence = c.presence; renderPresence(); }
     $("#bellDot").classList.toggle("hidden", !c.count && !fb.badge && !ic.count);
-    document.title = (c.count + ic.count ? `(${c.count + ic.count}) ` : "") + "OMINI-CRM";
+    TITLE.pre = c.count + ic.count ? `(${c.count + ic.count}) ` : ""; titleTick(true);
     notifyAlerts(c.alerts || []);
   } catch {}
 }
+/* ------------------------------------------------------------ tiêu đề tab chạy chữ từ phải sang trái (số tin chưa đọc giữ cố định ở đầu) */
+const TITLE = { text: "OMINI CRM - The All-in-One Platform for Smarter Customer Management", gap: "\u00a0\u00a0\u00a0\u00a0•\u00a0\u00a0\u00a0\u00a0", pre: "", i: 0 };
+function titleTick(now) {
+  const s = TITLE.text + TITLE.gap;
+  if (!now) TITLE.i = (TITLE.i + 1) % s.length;
+  document.title = TITLE.pre + s.slice(TITLE.i) + s.slice(0, TITLE.i);
+}
+titleTick(true);
+setInterval(titleTick, 300);
 const isManager = () => S.me && ["admin", "manager", "leader"].includes(S.me.role);
 
 /* ------------------------------------------------------------ router */
