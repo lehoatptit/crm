@@ -291,11 +291,33 @@ public static class FacebookApi
             return CommentDict(c, await db.UserNames());
         });
 
+        // đồng bộ tăng dần — màn Bình luận Facebook gọi mỗi 10 giây khi đang mở (máy chủ tự giãn cách ≥ 8 giây cho mọi người dùng)
+        fb.MapPost("/poll", async (HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            await ctx.CurrentUser(db);
+            var r = await core.PollFacebook(TimeSpan.FromSeconds(8));
+            return Results.Json(r is null ? new Dictionary<string, object?> { ["skipped"] = true } : r, J.Opts);
+        });
+
+        // link phát video của bài đăng video / reels
+        fb.MapGet("/posts/{pid:int}/video", async (int pid, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            await ctx.CurrentUser(db);
+            var post = await db.FbPosts.FindAsync(pid) ?? throw ApiError.NotFound("Không tìm thấy bài viết");
+            try
+            {
+                var (src, pic) = await core.PostVideo(post);
+                if (src is null) throw ApiError.Bad("Bài viết không có video hoặc Facebook không trả link phát");
+                return Results.Json(new { source = src, picture = pic }, J.Opts);
+            }
+            catch (ChannelError e) { throw ApiError.Bad(e.Message); }
+        });
+
         // lấy lại số cảm xúc các bình luận của bài (gọi khi mở bài; bỏ qua nếu vừa lấy trong 45 giây)
         fb.MapPost("/posts/{pid:int}/reactions", async (int pid, HttpContext ctx, AppDb db, OmniCore core, int? force) =>
         {
             await ctx.CurrentUser(db);
-            var cut = Clock.Now - TimeSpan.FromSeconds(45);
+            var cut = Clock.Now - TimeSpan.FromSeconds(25);
             var cs = await db.FbComments.Where(x => x.PostId == pid && !x.FbId.StartsWith("local-") && x.Status != "removed").ToListAsync();
             if (force != 1 && cs.All(x => x.ReactionsAt > cut)) return Results.Json(new { changed = 0, skipped = true }, J.Opts);
             try { return Results.Json(new { changed = await core.RefreshReactions(cs) }, J.Opts); }

@@ -767,7 +767,7 @@ async function viewPosts(params) {
   const loadList = async () => {
     posts = await api("GET", "/fb/posts?" + new URLSearchParams({ filter: st.filter, q: st.q })).catch((e) => (fail(e), posts));
     $("#plist").innerHTML = posts.length ? posts.map((p) => `<div class="pitem ${p.id === st.active ? "on" : ""}" data-id="${p.id}">
-        ${p.picture ? `<img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : `<div class="pthumb">${icon("post")}</div>`}
+        <div class="pthumb-w">${p.picture ? `<img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : `<div class="pthumb">${icon("post")}</div>`}${p.media_type === "video" ? '<span class="pvid-badge">▶</span>' : ""}</div>
         <div class="grow"><div class="ptext">${esc(p.message || "(Bài viết không có nội dung chữ)")}</div>
         <div class="pmeta"><span>${fmtTime(p.created_time)}</span><span>${icon("inbox", "sm")}${p.comments || 0}</span>
         ${p.pending ? `<span class="pend">${p.pending} chờ trả lời</span>` : ""}${p.owner_name ? `<span>${icon("users", "sm")}${esc(p.owner_name)}</span>` : lead ? '<span class="muted">Chưa phân bổ</span>' : ""}</div></div></div>`).join("")
@@ -776,36 +776,72 @@ async function viewPosts(params) {
     $$(".pitem").forEach((el) => (el.onclick = () => { st.active = +el.dataset.id; $$(".pitem").forEach((x) => x.classList.toggle("on", x === el)); openPost(); }));
     if (!st.active && posts.length && innerWidth > 1000) { st.active = posts[0].id; $(".pitem").classList.add("on"); openPost(); }
   };
-  async function openPost() {
+  async function openPost(soft) {
     const box = $("#pdetail");
     if (!st.active) { box.innerHTML = `<div class="empty">${icon("post", "lg")}<div>Chọn một bài viết để xem bình luận</div></div>`; return; }
     let p;
-    try { p = await api("GET", `/fb/posts/${st.active}`); } catch (e) { st.active = null; box.innerHTML = ""; return fail(e); }
+    try { p = await api("GET", `/fb/posts/${st.active}`); } catch (e) { if (soft) return; st.active = null; box.innerHTML = ""; return fail(e); }
+    if (p.id !== st.active) return;
     const tops = p.comments.filter((c) => !c.parent_fb_id);
     const kids = (c) => p.comments.filter((x) => x.parent_fb_id === c.fb_id);
     const orphans = p.comments.filter((c) => c.parent_fb_id && !p.comments.some((x) => x.fb_id === c.parent_fb_id));
+    const thread = [...tops, ...orphans].map((c) => commentHtml(c, kids(c))).join("") || '<div class="empty">Bài viết chưa có bình luận</div>';
+    const counts = `<b>${p.comments_count ?? p.comments.filter((c) => !c.is_page).length}</b> bình luận · <b style="color:var(--warn)">${p.pending || 0}</b> chờ trả lời${lead ? ` · <b>${p.unassigned || 0}</b> chưa giao` : ""}`;
+    // làm mới nhẹ: chỉ vẽ lại luồng bình luận (giữ video đang phát, vị trí cuộn); bỏ qua khi đang gõ trả lời
+    if (soft && +box.dataset.pid === p.id) {
+      if ($(".rbox form", box)) return;
+      const th = $(".cthread", box);
+      if ($("#pCounts", box)) $("#pCounts", box).innerHTML = counts;
+      if (th && th._html !== thread) { th.innerHTML = thread; th._html = thread; bindComments(th, p.comments, () => { openPost(true); loadList(); }); }
+      return;
+    }
+    box.dataset.pid = p.id;
+    const media = p.media_type === "video"
+      ? `<div class="post-video" id="pVid">${p.picture ? `<img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}<button type="button" class="pv-play" title="Phát video">▶</button><span class="pv-tag">${icon("play", "sm")}Video</span></div>`
+      : p.picture ? `<img class="post-img" src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
     box.innerHTML = `<div class="post-head">
         <div class="post-meta">${avatar("Fanpage", null, "sm")}<div style="flex:1"><b>Fanpage</b><div class="muted" style="font-size:12px">${fmtTime(p.created_time)}</div></div>
           ${p.permalink_url || p.permalink ? `<a class="btn sm ghost" href="${esc(p.permalink)}" target="_blank" rel="noopener">${icon("link", "sm")}Xem trên Facebook</a>` : ""}</div>
-        <div class="post-body">${esc(p.message || "")}</div>${p.picture ? `<img class="post-img" src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
-        <div class="post-assign"><div><b>${p.comments_count ?? p.comments.filter((c) => !c.is_page).length}</b> bình luận · <b style="color:var(--warn)">${p.pending || 0}</b> chờ trả lời${lead ? ` · <b>${p.unassigned || 0}</b> chưa giao` : ""}</div>
+        <div class="post-body">${esc(p.message || "")}</div>${media}
+        <div class="post-assign"><div id="pCounts">${counts}</div>
           ${lead ? `<label>Nhân viên phụ trách bài viết ${userSelect(p.owner_id, 'id="pOwner"', "— Chưa phân bổ —")}</label>` : p.owner_name ? `<span class="muted">Phụ trách: <b>${esc(p.owner_name)}</b></span>` : ""}</div></div>
-      <div class="cthread">${[...tops, ...orphans].map((c) => commentHtml(c, kids(c))).join("") || '<div class="empty">Bài viết chưa có bình luận</div>'}</div>`;
+      <div class="cthread">${thread}</div>`;
+    $(".cthread", box)._html = thread;
     $("#pOwner")?.addEventListener("change", async (e) => {
       const r = await api("PATCH", `/fb/posts/${p.id}`, { assignee_id: e.target.value ? +e.target.value : null }).catch(fail);
       if (r) toast(e.target.value ? `Đã phân bổ bài viết${r.assigned_comments ? ` và ${r.assigned_comments} bình luận chờ` : ""}` : "Đã bỏ phân bổ");
       openPost(); loadList(); pollUnread();
     });
-    bindComments(box, p.comments, () => { openPost(); loadList(); });
-    if (openPost.rx !== p.id) { openPost.rx = p.id; api("POST", `/fb/posts/${p.id}/reactions`).then((r) => { if (r.changed && st.active === p.id) openPost(); }).catch(() => {}); }
+    $("#pVid")?.addEventListener("click", async (e) => {
+      const w = e.currentTarget;
+      if (w.querySelector("video")) return;
+      w.classList.add("loading");
+      try {
+        const v = await api("GET", `/fb/posts/${p.id}/video`);
+        w.innerHTML = `<video src="${esc(v.source)}" ${v.picture ? `poster="${esc(v.picture)}"` : ""} controls autoplay playsinline preload="metadata"></video>`;
+      } catch (err) { w.classList.remove("loading"); fail(err); }
+    });
+    bindComments($(".cthread", box), p.comments, () => { openPost(true); loadList(); });
+    if (openPost.rx !== p.id) { openPost.rx = p.id; api("POST", `/fb/posts/${p.id}/reactions`).then((r) => { if (r.changed && st.active === p.id) openPost(true); }).catch(() => {}); }
   }
   let qt;
   $("#pq").oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; loadList(); }, 250); };
   $("#pf").onchange = (e) => { st.filter = e.target.value; loadList(); };
   await loadList();
   if (st.active) openPost(); else $("#pdetail").innerHTML = `<div class="empty">${icon("post", "lg")}<div>Chọn một bài viết để xem bình luận</div></div>`;
-  S.onRt = (k) => { if (k.has("fb")) { loadList(); if (st.active) openPost(); } };
-  S.timers.push(setInterval(loadList, 20000));
+  S.onRt = (k) => { if (k.has("fb")) { loadList(); if (st.active) openPost(true); } };
+  // mỗi 10 giây: lấy bài & bình luận mới từ Facebook, vẽ lại danh sách + luồng bình luận; ~30 giây lấy lại cảm xúc
+  let tick = 0;
+  S.timers.push(setInterval(async () => {
+    if (document.hidden || !$("#plist")) return;
+    tick++;
+    await api("POST", "/fb/poll").catch(() => null);
+    loadList();
+    if (st.active) {
+      if (tick % 3 === 0) await api("POST", `/fb/posts/${st.active}/reactions`).catch(() => null);
+      openPost(true);
+    }
+  }, 10000));
 }
 
 const FB_RX = { LIKE: "👍", LOVE: "❤️", CARE: "🥰", HAHA: "😆", WOW: "😮", SAD: "😢", ANGRY: "😡" };

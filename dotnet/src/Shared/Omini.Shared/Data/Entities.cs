@@ -276,6 +276,9 @@ public class FbPost
     public string? Permalink { get; set; }
     public DateTime CreatedTime { get; set; } = Clock.Now;
     public int? OwnerId { get; set; }
+    public string? MediaType { get; set; }            // photo | video | album | link ... (bài đăng video / reels → video)
+    public string? VideoId { get; set; }              // id video trên Facebook — lấy link phát mới mỗi lần xem (link CDN hết hạn)
+    public DateTime? FbUpdatedAt { get; set; }        // updated_time của Facebook (đổi khi có bình luận mới) — để đồng bộ tăng dần
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 

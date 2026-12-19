@@ -200,6 +200,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         {
             e.Property(x => x.FbId).HasMaxLength(100); e.HasIndex(x => x.FbId).IsUnique();
             e.Property(x => x.Picture).HasMaxLength(1000); e.Property(x => x.Permalink).HasMaxLength(500); e.HasIndex(x => x.CreatedTime);
+            e.Property(x => x.MediaType).HasMaxLength(30); e.Property(x => x.VideoId).HasMaxLength(100);
         });
         b.Entity<FbComment>(e =>
         {

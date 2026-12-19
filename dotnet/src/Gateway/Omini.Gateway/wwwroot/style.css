@@ -1466,3 +1466,14 @@ body:has(#phoneDock) .toast{right:92px}
 .rchip button{border:0;background:none;cursor:pointer;color:var(--muted)}
 .cmt .grow>.cmeta{margin-top:6px}
 .cbub-wrap{margin-bottom:4px}
+/* Bài viết Fanpage: video */
+.pthumb-w{position:relative;flex:none}
+.pvid-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:10px;display:grid;place-items:center;padding-left:2px;pointer-events:none}
+.post-video{position:relative;display:inline-block;margin-top:10px;max-width:min(100%,420px);min-width:200px;min-height:140px;border-radius:12px;overflow:hidden;background:#000;cursor:pointer}
+.post-video img{display:block;max-width:100%;max-height:520px;opacity:.85}
+.post-video video{display:block;max-width:100%;max-height:560px;background:#000}
+.pv-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:24px;padding-left:5px;cursor:pointer;backdrop-filter:blur(4px);transition:transform .15s,background .15s}
+.post-video:hover .pv-play{transform:translate(-50%,-50%) scale(1.08);background:var(--primary)}
+.pv-tag{position:absolute;left:10px;top:10px;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:#fff;background:rgba(0,0,0,.55);border-radius:999px;padding:2px 8px}
+.post-video.loading .pv-play{opacity:.55;cursor:wait}
+.post-video:has(video) .pv-tag{display:none}

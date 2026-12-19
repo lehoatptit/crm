@@ -46,7 +46,20 @@ public partial class OmniCore
         return data;
     }
 
-    async Task<FbPost> UpsertPost(string fbId, string? message = null, string? picture = null, string? permalink = null, JsonNode? created = null)
+    const string PostFields = "id,message,full_picture,permalink_url,created_time,updated_time,attachments{media_type,type,target{id},media}";
+
+    /// <summary>Bài video / reels → (video, id video). Các loại khác → (photo|album|link..., null).</summary>
+    static (string? Type, string? VideoId) PostMedia(JsonObject p)
+    {
+        var a = Arr(p["attachments"]?["data"]).OfType<JsonObject>().FirstOrDefault();
+        if (a is null) return (null, null);
+        var mt = S(a["media_type"]) ?? S(a["type"]);
+        var isVideo = mt is not null && (mt.Contains("video") || mt == "reel");
+        return (isVideo ? "video" : mt, isVideo ? S(a["target"]?["id"]) : null);
+    }
+
+    async Task<FbPost> UpsertPost(string fbId, string? message = null, string? picture = null, string? permalink = null, JsonNode? created = null,
+        string? mediaType = null, string? videoId = null, JsonNode? updated = null)
     {
         var post = await db.FbPosts.FirstOrDefaultAsync(p => p.FbId == fbId);
         if (post is null)
@@ -57,6 +70,9 @@ public partial class OmniCore
         if (message is not null) post.Message = message;
         if (!string.IsNullOrEmpty(picture)) post.Picture = picture;
         if (!string.IsNullOrEmpty(permalink)) post.Permalink = permalink;
+        if (mediaType is not null) post.MediaType = mediaType;
+        if (!string.IsNullOrEmpty(videoId)) post.VideoId = videoId;
+        if (updated is not null) post.FbUpdatedAt = ParseTime(updated);
         await db.SaveChangesAsync();
         return post;
     }
@@ -65,9 +81,10 @@ public partial class OmniCore
     {
         if (await db.FbPosts.FirstOrDefaultAsync(p => p.FbId == fbId) is { } post) return post;
         JsonObject data = [];
-        try { data = await Graph(HttpMethod.Get, fbId, new() { ["fields"] = "message,full_picture,permalink_url,created_time" }); }
+        try { data = await Graph(HttpMethod.Get, fbId, new() { ["fields"] = PostFields }); }
         catch (Exception e) { log.LogWarning("cannot fetch post {Id}: {Err}", fbId, e.Message); }
-        return await UpsertPost(fbId, S(data["message"]), S(data["full_picture"]), S(data["permalink_url"]), data["created_time"]);
+        var (mt, vid) = PostMedia(data);
+        return await UpsertPost(fbId, S(data["message"]), S(data["full_picture"]), S(data["permalink_url"]), data["created_time"], mt, vid, data["updated_time"]);
     }
 
     async Task<FbComment?> UpsertComment(FbPost post, string fbId, string? parentFbId, string? fromId, string? fromName, string? message,
@@ -143,7 +160,8 @@ public partial class OmniCore
                         }
                     }
                     else
-                        await UpsertPost(postId, S(v["message"]), item == "photo" ? S(v["link"]) : null, S(v["post"]?["permalink_url"]), v["created_time"]);
+                        await UpsertPost(postId, S(v["message"]), item == "photo" ? S(v["link"]) : null, S(v["post"]?["permalink_url"]), v["created_time"],
+                            item == "video" ? "video" : item, item == "video" ? S(v["video_id"]) : null);
                 }
                 else if (item == "reaction" && S(v["comment_id"]) is { Length: > 0 } rcid)
                 {
@@ -182,11 +200,12 @@ public partial class OmniCore
     {
         var me = await Graph(HttpMethod.Get, "me", new() { ["fields"] = "id,name" });
         await SetSetting("fb_page_id", S(me["id"]));
-        var posts = Arr((await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = "id,message,full_picture,permalink_url,created_time", ["limit"] = limitPosts.ToString() }))["data"]);
+        var posts = Arr((await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = PostFields, ["limit"] = limitPosts.ToString() }))["data"]);
         int nPosts = 0, nComments = 0;
         foreach (var p in posts.OfType<JsonObject>())
         {
-            var post = await UpsertPost(S(p["id"])!, S(p["message"]), S(p["full_picture"]), S(p["permalink_url"]), p["created_time"]);
+            var (pmt, pvid) = PostMedia(p);
+            var post = await UpsertPost(S(p["id"])!, S(p["message"]), S(p["full_picture"]), S(p["permalink_url"]), p["created_time"], pmt, pvid, p["updated_time"]);
             nPosts++;
             string? after = null;
             for (var i = 0; i < 10; i++) // tối đa 1000 bình luận mỗi bài
@@ -249,6 +268,91 @@ public partial class OmniCore
         if (!url.StartsWith("http") || type == "video") return url.Trunc(1000);
         var up = await Omini.Shared.Files.FileStore.FetchRemote(db, Http, log, url, null, null, null, type ?? "image", Omini.Shared.Files.FileStore.Folder("facebook-comment"));
         return up is null ? url.Trunc(1000) : Omini.Shared.Files.FileStore.RelUrl(up);
+    }
+
+    // ------------------------------------------------------------------ đồng bộ tăng dần (mỗi 10 giây khi có người xem, 1 phút chạy nền)
+    static readonly SemaphoreSlim PollLock = new(1, 1);
+    static DateTime _lastPoll = DateTime.MinValue, _backoffUntil = DateTime.MinValue;
+
+    /// <summary>
+    /// Lấy bài mới + bình luận mới: 1 lệnh gọi danh sách 10 bài gần nhất (kèm updated_time), chỉ gọi tiếp bình luận
+    /// của bài có updated_time đổi (Facebook đổi khi có bình luận mới) → ít lệnh gọi, không vượt giới hạn API.
+    /// Trả về null nếu bỏ qua (chưa kết nối / vừa đồng bộ / đang tạm nghỉ vì Facebook báo giới hạn).
+    /// </summary>
+    public async Task<Dictionary<string, object?>?> PollFacebook(TimeSpan minGap)
+    {
+        var now = Clock.Now;
+        if (now < _backoffUntil || now - _lastPoll < minGap) return null;
+        if (string.IsNullOrEmpty((await Settings(true)).Get("fb_page_token"))) return null;
+        if (!await PollLock.WaitAsync(0)) return null;
+        try
+        {
+            _lastPoll = now;
+            int newPosts = 0, newComments = 0;
+            var res = await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = PostFields, ["limit"] = "10" });
+            foreach (var p in Arr(res["data"]).OfType<JsonObject>())
+            {
+                var fbId = S(p["id"]);
+                if (fbId is null) continue;
+                var before = await db.FbPosts.AsNoTracking().Where(x => x.FbId == fbId).Select(x => new { x.FbUpdatedAt }).FirstOrDefaultAsync();
+                var updated = p["updated_time"] is null ? (DateTime?)null : ParseTime(p["updated_time"]);
+                if (before is not null && before.FbUpdatedAt == updated) continue; // không có gì mới
+                var (mt, vid) = PostMedia(p);
+                var post = await UpsertPost(fbId, S(p["message"]), S(p["full_picture"]), S(p["permalink_url"]), p["created_time"], mt, vid, p["updated_time"]);
+                if (before is null) newPosts++;
+                var cs = await Graph(HttpMethod.Get, $"{fbId}/comments", new()
+                {
+                    ["fields"] = "id,message,from,created_time,parent{id},attachment{type,url,media}", ["filter"] = "stream",
+                    ["order"] = "reverse_chronological", ["limit"] = "50",
+                });
+                foreach (var c in Arr(cs["data"]).OfType<JsonObject>().Reverse())
+                {
+                    var cid = S(c["id"])!;
+                    var exists = await db.FbComments.AnyAsync(x => x.FbId == cid);
+                    var frm = c["from"] as JsonObject ?? [];
+                    var (au, at) = AttachmentOf(c["attachment"] as JsonObject);
+                    await UpsertComment(post, cid, S(c["parent"]?["id"]), S(frm["id"]), S(frm["name"]), S(c["message"]), c["created_time"], au, at);
+                    if (!exists) newComments++;
+                }
+                await db.SaveChangesAsync();
+            }
+            if (newPosts + newComments > 0)
+            {
+                poke.Send("fb");
+                log.LogInformation("fb.poll new_posts={P} new_comments={C}", newPosts, newComments);
+            }
+            return new() { ["new_posts"] = newPosts, ["new_comments"] = newComments };
+        }
+        catch (ChannelError e)
+        {
+            // giới hạn gọi API (#4, #17, #32, #613) → nghỉ 5 phút
+            if (System.Text.RegularExpressions.Regex.IsMatch(e.Message, @"\(#(4|17|32|613)\)|limit", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                _backoffUntil = Clock.Now + TimeSpan.FromMinutes(5);
+            log.LogWarning("fb.poll failed: {Err}", e.Message);
+            return new() { ["error"] = e.Message };
+        }
+        finally { PollLock.Release(); }
+    }
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Src, DateTime At)> VideoSrc = new();
+
+    /// <summary>Link phát video của bài (link CDN Facebook có hạn → lấy mới, nhớ 20 phút).</summary>
+    public async Task<(string? Source, string? Picture)> PostVideo(FbPost post)
+    {
+        var vid = post.VideoId;
+        if (vid is null)
+        {
+            var d = await Graph(HttpMethod.Get, post.FbId, new() { ["fields"] = "attachments{media_type,type,target{id},media}" });
+            (_, vid) = PostMedia(d);
+            if (vid is null) return (null, null);
+            post.VideoId = vid; post.MediaType = "video";
+            await db.SaveChangesAsync();
+        }
+        if (VideoSrc.TryGetValue(vid, out var hit) && Clock.Now - hit.At < TimeSpan.FromMinutes(20)) return (hit.Src, post.Picture);
+        var v = await Graph(HttpMethod.Get, vid, new() { ["fields"] = "source,picture" });
+        var src = S(v["source"]);
+        if (src is not null) VideoSrc[vid] = (src, Clock.Now);
+        return (src, post.Picture ?? S(v["picture"]));
     }
 
     public static readonly string[] ReactionTypes = ["LIKE", "LOVE", "CARE", "HAHA", "WOW", "SAD", "ANGRY"];

@@ -164,6 +164,8 @@ Tên tệp là mã ngẫu nhiên (không đoán được đường dẫn); tên 
 - **Trả lời** có thêm: biểu tượng cảm xúc, **sticker** (bấm là gửi ngay), **ảnh / ảnh động GIF** (tải lên từ máy). Ảnh được Facebook tải từ `PUBLIC_URL`, nên `PUBLIC_URL` phải là địa chỉ HTTPS truy cập được từ Internet.
 - **Video**: Graph API không cho Trang đính kèm video vào bình luận, nên video được gửi dạng **liên kết xem video** (Facebook hiện thẻ xem trước); trong CRM vẫn phát trực tiếp.
 - Sticker Facebook gốc không gửi được qua API — CRM dùng bộ sticker ảnh riêng (`wwwroot/stickers`, đồ họa [Twemoji](https://github.com/jdecked/twemoji), giấy phép CC-BY 4.0).
+- **Tự cập nhật**: khi màn *Bình luận Facebook* đang mở, CRM lấy bài & bình luận mới mỗi **10 giây** (chỉ gọi lại bài có bình luận mới — dựa vào `updated_time` — để không vượt giới hạn gọi API của Facebook; bị Facebook báo giới hạn thì tự nghỉ 5 phút); chạy nền mỗi 1 phút kể cả khi không ai mở. Webhook `feed` vẫn là đường nhanh nhất (tức thì).
+- **Bài đăng video / reels** hiện nút ▶ và phát ngay trong CRM; link phát lấy mới từ Facebook mỗi lần xem (link video của Facebook có hạn).
 - Quyền Page Access Token cần: `pages_read_engagement`, `pages_read_user_content`, `pages_manage_engagement`.
 
 ## 7. Kênh gọi điện (Asterisk / FreePBX)

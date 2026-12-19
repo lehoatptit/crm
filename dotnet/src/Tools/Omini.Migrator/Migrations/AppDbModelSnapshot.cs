@@ -859,6 +859,15 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("fb_id");
 
+                    b.Property<DateTime?>("FbUpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("fb_updated_at");
+
+                    b.Property<string>("MediaType")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("media_type");
+
                     b.Property<string>("Message")
                         .HasColumnType("text")
                         .HasColumnName("message");
@@ -876,6 +885,11 @@ namespace Omini.Migrator.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)")
                         .HasColumnName("picture");
+
+                    b.Property<string>("VideoId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("video_id");
 
                     b.HasKey("Id")
                         .HasName("pk_fb_posts");
