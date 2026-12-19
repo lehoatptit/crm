@@ -1318,3 +1318,71 @@ body:has(#phoneDock) .toast{right:92px}
 .login-copy nav a{color:var(--muted)}.login-copy nav a:hover{color:var(--primary)}
 .login-copy nav::before{content:"·";margin-right:2px}
 @media (max-width:640px){.login-copy nav::before{display:none}.login-copy{bottom:12px}}
+/* Telesale — trình tạo chiến dịch & nhập danh sách */
+.ts-code{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.03em;color:var(--primary);background:var(--primary-50);border:1px solid var(--primary-100);border-radius:6px;padding:1px 6px;margin-right:6px;vertical-align:2px;font-variant-numeric:tabular-nums}
+.ts-code.lg{font-size:13px;padding:2px 8px;vertical-align:5px}
+.ts-wiz{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;align-items:start}
+.ts-steps{list-style:none;margin:0;padding:6px;display:flex;flex-direction:column;gap:2px;position:sticky;top:76px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-sm)}
+.ts-steps li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;font-size:13.5px;color:var(--muted);position:relative}
+.ts-steps li b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:var(--surface-2);border:1px solid var(--line);flex:none}
+.ts-steps li.on{background:color-mix(in srgb,var(--primary) 9%,transparent);color:var(--text);font-weight:600}
+.ts-steps li.on b{background:var(--primary);border-color:var(--primary);color:#fff}
+.ts-steps li.done{color:var(--text-2);cursor:pointer}.ts-steps li.done:hover{background:var(--surface-2)}
+.ts-steps li.done b{background:var(--ok-50);border-color:var(--ok);color:var(--ok)}
+.ts-wbody{padding:22px 24px 0}
+.ts-wh{margin-bottom:14px}.ts-wh h2{margin:0;font-size:18px}.ts-wh p{margin:4px 0 0;font-size:13px}
+.ts-wfoot{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);margin:22px -24px 0;padding:14px 24px;position:sticky;bottom:0;background:var(--surface);border-radius:0 0 14px 14px}
+.ts-wfoot .grow{flex:1}
+.ts-drop{display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:6px!important;padding:34px 20px;border:2px dashed var(--line-2);border-radius:14px;background:var(--surface-2);cursor:pointer;text-align:center;transition:.15s}
+.ts-drop svg{width:34px;height:34px;color:var(--primary)}
+.ts-drop b{font-size:15px;color:var(--text)}.ts-drop span{font-size:12.5px;color:var(--muted);font-weight:400}
+.ts-drop:hover,.ts-drop.over{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 6%,var(--surface-2))}
+.ts-drop.busy{opacity:.7;pointer-events:none}
+.ts-drop-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}.ts-drop-foot .muted{font-size:12px;flex:1;min-width:240px}
+#uPaste{width:100%;margin-top:8px;font-family:ui-monospace,monospace;font-size:12.5px}
+.ts-file{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);margin-bottom:12px;flex-wrap:wrap}
+.ts-file .grow{flex:1;min-width:160px;display:flex;flex-direction:column}
+.ts-fic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--ok-50);color:var(--ok)}
+.ts-chk2{flex-direction:row!important;align-items:center;gap:6px!important;font-size:13px;white-space:nowrap}.ts-chk2 input{width:16px!important;height:16px}
+.ts-map{border:1px solid var(--line);border-radius:12px;overflow:hidden;max-height:380px;overflow-y:auto}
+.ts-map-h,.ts-map-r{display:grid;grid-template-columns:minmax(120px,1fr) minmax(120px,1.3fr) minmax(220px,1fr);gap:12px;align-items:center;padding:8px 12px}
+.ts-map-h{background:var(--surface-2);font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);position:sticky;top:0;z-index:1}
+.ts-map-r{border-top:1px solid var(--line);font-size:13px}.ts-map-r select{width:100%}
+.ts-map-r.off b,.ts-map-r.off .muted{opacity:.5}
+.ts-alert{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;font-size:13px;margin-top:10px}
+.ts-alert.bad{background:var(--bad-50);color:var(--bad)}.ts-alert.ok{background:var(--ok-50);color:var(--ok)}
+.ts-check{margin-top:14px}.ts-checking{font-size:13px;padding:10px 0}
+.ts-vcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.ts-vc{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;background:var(--surface)}
+.ts-vc b{font-size:20px;font-variant-numeric:tabular-nums}.ts-vc span{font-size:12px;color:var(--muted)}
+.ts-vc.ok{border-color:color-mix(in srgb,var(--ok) 40%,var(--line));background:var(--ok-50)}.ts-vc.ok b{color:var(--ok)}
+.ts-vc.bad b{color:var(--bad)}.ts-vc.warn b{color:var(--warn)}.ts-vc.info b{color:var(--primary)}
+.ts-issues{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.ts-issues summary{cursor:pointer;font-size:13px;display:flex;align-items:center;gap:8px;color:var(--warn)}
+.ts-issues summary .btn{margin-left:auto}.ts-issues .table-wrap{margin-top:8px}
+.ts-modes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.ts-mode{display:flex!important;flex-direction:column;gap:4px!important;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;cursor:pointer;background:var(--surface);font-weight:400!important}
+.ts-mode input{display:none}.ts-mode b{font-size:14px;color:var(--text)}.ts-mode span{font-size:12px;color:var(--muted);line-height:1.45}
+.ts-mode.on{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 6%,var(--surface));box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 14%,transparent)}
+.ts-mode.dis{opacity:.5;cursor:not-allowed}
+.ts-agbox{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.ts-agbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:var(--surface-2);border-bottom:1px solid var(--line)}
+.ts-aglist{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px;padding:8px;max-height:330px;overflow:auto}
+.ts-agrow{display:flex!important;flex-direction:row!important;align-items:center;gap:9px!important;padding:7px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer;font-weight:400!important;color:var(--text)!important;min-width:0}
+.ts-agrow:hover{background:var(--surface-2)}.ts-agrow.on{border-color:color-mix(in srgb,var(--primary) 30%,var(--line));background:color-mix(in srgb,var(--primary) 5%,transparent)}
+.ts-agrow>input[type=checkbox]{width:16px!important;height:16px;flex:none;accent-color:var(--primary)}
+.ts-agrow .grow{flex:1;min-width:0;display:flex;flex-direction:column}.ts-agrow small{font-size:11.5px}
+.ts-agrow em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--primary);background:var(--primary-50);border-radius:6px;padding:1px 7px;white-space:nowrap}
+.ts-qin{width:78px!important;padding:5px 8px!important;text-align:right;flex:none}
+.ts-allocsum{display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--surface-2);font-size:13px;line-height:1.55}
+.ts-allocsum svg{flex:none;margin-top:3px;color:var(--primary)}
+.ts-fchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ts-fchips span{font-size:12px;border:1px solid var(--line);background:var(--surface-2);border-radius:999px;padding:3px 10px}
+.ts-review{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ts-rv{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.ts-rv h3{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px}.ts-rv h3 a{margin-left:auto;font-size:12.5px;font-weight:500}
+.ts-rv .kv{margin:0}
+.ts-msteps{margin-bottom:12px}
+.modal-card.xwide{max-width:1100px;width:calc(100vw - 32px)}
+@media (max-width:1100px){.ts-modes{grid-template-columns:1fr 1fr}}
+@media (max-width:900px){.ts-wiz,.ts-review{grid-template-columns:1fr}.ts-steps{position:static;flex-direction:row;overflow:auto}.ts-steps li span{display:none}.ts-steps li.on span{display:inline}.ts-map-h,.ts-map-r{grid-template-columns:1fr 1fr}.ts-map-r .muted,.ts-map-h span:nth-child(2){display:none}.ts-modes{grid-template-columns:1fr}}
+.ts-agtools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.ts-agtools select{width:auto}.ts-agtools .mon-search{width:200px}

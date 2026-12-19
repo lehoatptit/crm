@@ -34,7 +34,16 @@ public static class TelesaleApi
 
     static string Label(string? code) => Outcomes.FirstOrDefault(o => o.Code == code).Label ?? code ?? "";
     static string Kind(string code) => Outcomes.FirstOrDefault(o => o.Code == code).Kind ?? "";
-    public static string? Norm(string? s) => PhoneCfg.NormPhone(s);
+    public static string? Norm(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        s = s.Trim();
+        // Excel lưu số dạng 9.01234567E+8 hoặc mất số 0 đầu
+        if ((s.Contains('E') || s.Contains('e')) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var dv)) s = dv.ToString("0", CultureInfo.InvariantCulture);
+        var p = PhoneCfg.NormPhone(s);
+        if (p is not null && p.Length == 9 && !p.StartsWith('0') && "35789".Contains(p[0])) p = "0" + p;
+        return p;
+    }
     static List<int> Members(TsCampaign c) =>
         (c.Members ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => int.TryParse(x, out var i) ? i : 0).Where(i => i > 0).Distinct().ToList();
     static bool IsMember(User u, TsCampaign c) => Members(c).Contains(u.Id);
@@ -80,6 +89,7 @@ public static class TelesaleApi
     static async Task<JsonObject> CampaignOut(AppDb db, TsCampaign c, Dictionary<int, string> names)
     {
         var d = J.Obj(c);
+        d["fields"] = new JsonArray(FieldList(c.Fields).Select(x => (JsonNode)x).ToArray());
         var mem = Members(c);
         d["member_ids"] = new JsonArray(mem.Select(i => (JsonNode)i).ToArray());
         d["member_names"] = new JsonArray(mem.Select(i => (JsonNode?)names.Get(i)).Where(x => x is not null).ToArray());
@@ -108,12 +118,13 @@ public static class TelesaleApi
     {
         var d = J.Obj(c);
         d.Remove("phone_tail");
+        try { d["data"] = string.IsNullOrEmpty(c.Data) ? null : JsonNode.Parse(c.Data); } catch { d["data"] = null; }
         d["agent_name"] = names.Get(c.AgentId);
         d["state_label"] = c.State switch { "new" => "Chưa gọi", "retry" => "Gọi lại tự động", "callback" => "Hẹn gọi lại", "done" => "Đã xong", "dnc" => "Không gọi", _ => c.State };
         d["last_result_label"] = c.LastResult is null ? null : Label(c.LastResult);
         if (!full) return d;
         var camp = await db.TsCampaigns.AsNoTracking().FirstOrDefaultAsync(x => x.Id == c.CampaignId);
-        d["campaign"] = camp is null ? null : J.Node(new { camp.Id, camp.Name, camp.Script, camp.MaxAttempts });
+        d["campaign"] = camp is null ? null : J.Node(new { camp.Id, camp.Code, camp.Name, camp.Script, camp.MaxAttempts, fields = FieldList(camp.Fields) });
         var hist = await db.TsAttempts.AsNoTracking().Where(x => x.ContactId == c.Id).OrderByDescending(x => x.Id).Take(20).ToListAsync();
         d["history"] = new JsonArray(hist.Select(h => (JsonNode)J.Merge(h, new { result_label = Label(h.Result), agent_name = names.Get(h.AgentId) })).ToArray());
         if (c.CustomerId is int cid && await db.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == cid) is { } cu)
@@ -143,6 +154,11 @@ public static class TelesaleApi
         if (b.Has("member_ids"))
             c.Members = string.Join(",", (b["member_ids"] as JsonArray ?? []).Select(n => int.TryParse(n?.ToString(), out var i) ? i : 0).Where(i => i > 0).Distinct()).NullIfEmpty();
         if (b.Has("script")) c.Script = b.Str("script")?.Trim().Trunc(20000).NullIfEmpty();
+        if (b.Has("fields"))
+        {
+            var fl = (b["fields"] as JsonArray ?? []).Select(x => x?.ToString().Trim() ?? "").Where(x => x != "").Select(x => x.Trunc(60)).Distinct().Take(30).ToList();
+            c.Fields = fl.Count > 0 ? J.Dumps(fl) : null;
+        }
         if (b.Has("max_attempts")) c.MaxAttempts = V.Range(b.Int("max_attempts") ?? 3, "max_attempts", 1, 20);
         if (b.Has("retry_minutes")) c.RetryMinutes = V.Range(b.Int("retry_minutes") ?? 120, "retry_minutes", 5, 10080);
         if (b.Has("reclaim_days")) c.ReclaimDays = V.Range(b.Int("reclaim_days") ?? 3, "reclaim_days", 0, 365);
@@ -166,42 +182,156 @@ public static class TelesaleApi
         return (cust, leads);
     }
 
-    record ImportRow(string? Name, string? Phone, string? Email, string? Info, string? Source, int? LeadId, int? CustomerId);
-
-    static async Task<object> Import(AppDb db, User u, TsCampaign camp, List<ImportRow> rows, string? source, int? assignTo)
+    record ImportRow(string? Name, string? Phone, string? Email, string? Info, string? Source, int? LeadId, int? CustomerId)
     {
-        if (rows.Count > 50000) throw ApiError.Bad("Tối đa 50.000 dòng mỗi lần nhập");
-        var existing = (await db.TsContacts.AsNoTracking().Where(c => c.CampaignId == camp.Id).Select(c => c.PhoneTail).ToListAsync()).ToHashSet();
+        public int Line { get; init; }
+        public string? Phone2 { get; init; }
+        public string? ExternalId { get; init; }
+        public string? Agent { get; init; }
+        public Dictionary<string, string>? Data { get; init; }
+    }
+
+    /// <summary>Cách phân bổ khi nhập: pool = kho chung · even = chia đều · quota = theo số lượng từng người · column = theo cột "Nhân viên phụ trách" trong tệp · agent = giao hết cho một người.</summary>
+    record ImportOpts(string Mode, List<int> AgentIds, List<(int Agent, int Count)> Quotas, bool DryRun, List<string> Fields);
+
+    static ImportOpts Opts(JsonObject b)
+    {
+        static List<int> Ids(JsonNode? n) => (n as JsonArray ?? []).Select(x => int.TryParse(x?.ToString(), out var i) ? i : 0).Where(i => i > 0).Distinct().ToList();
+        var mode = b.Str("mode") ?? (b.Int("assign_to") is not null ? "agent" : "pool");
+        var agents = Ids(b["agent_ids"]);
+        if (b.Int("assign_to") is int one) agents = [one];
+        var quotas = (b["quotas"] as JsonObject ?? []).Select(kv => (int.TryParse(kv.Key, out var k) ? k : 0, int.TryParse(kv.Value?.ToString(), out var n) ? n : 0))
+            .Where(x => x.Item1 > 0 && x.Item2 > 0).ToList();
+        var fields = (b["fields"] as JsonArray ?? []).Select(x => x?.ToString().Trim() ?? "").Where(x => x.Length > 0).Select(x => x.Trunc(60)).Distinct().Take(30).ToList();
+        return new ImportOpts(mode, agents, quotas, b.Truthy("dry_run"), fields);
+    }
+
+    static ImportRow RowOf(JsonObject r, int i)
+    {
+        Dictionary<string, string>? data = null;
+        if (r["data"] is JsonObject d && d.Count > 0)
+            data = d.Where(kv => kv.Value is not null && kv.Value.ToString().Trim() != "").Take(30)
+                .ToDictionary(kv => kv.Key.Trim().Trunc(60), kv => kv.Value!.ToString().Trim().Trunc(500));
+        return new ImportRow(r.Str("name"), r.Str("phone"), r.Str("email"), r.Str("info"), r.Str("source"), null, null)
+        {
+            Line = r.Int("line") ?? i + 1, Phone2 = r.Str("phone2"), ExternalId = r.Str("external_id"), Agent = r.Str("agent"), Data = data,
+        };
+    }
+
+    static List<string> FieldList(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try { return (JsonNode.Parse(json) as JsonArray ?? []).Select(x => x?.ToString() ?? "").Where(x => x != "").ToList(); } catch { return []; }
+    }
+
+    static async Task<JsonObject> Import(AppDb db, User u, TsCampaign camp, List<ImportRow> rows, string? source, ImportOpts o)
+    {
+        if (rows.Count > 50000) throw ApiError.Bad("Tối đa 50.000 dòng mỗi lần nhập — chia tệp nhỏ hơn");
+        var existing = camp.Id == 0 ? [] : (await db.TsContacts.AsNoTracking().Where(c => c.CampaignId == camp.Id).Select(c => c.PhoneTail).ToListAsync()).ToHashSet();
         var dnc = (await db.TsDnc.AsNoTracking().Select(x => x.PhoneTail).ToListAsync()).ToHashSet();
+        var running = db.TsCampaigns.Where(c => c.Status == "running" && c.Id != camp.Id).Select(c => c.Id);
+        var other = (await db.TsContacts.AsNoTracking().Where(x => running.Contains(x.CampaignId) && (x.State == "new" || x.State == "retry" || x.State == "callback"))
+            .Select(x => x.PhoneTail).ToListAsync()).ToHashSet();
         var (cust, leads) = await CrmIndex(db);
-        int added = 0, dup = 0, invalid = 0, blocked = 0, linked = 0;
+        var users = await db.Users.AsNoTracking().Where(x => x.Active).Select(x => new { x.Id, x.Email, x.Name }).ToListAsync();
+        var byKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var x in users) { byKey.TryAdd(x.Email, x.Id); byKey.TryAdd(x.Name.Trim(), x.Id); byKey.TryAdd(x.Id.ToString(), x.Id); }
+        var names = users.ToDictionary(x => x.Id, x => x.Name);
+
+        int dupFile = 0, dupCamp = 0, invalid = 0, blocked = 0, linked = 0, inOther = 0, unmatched = 0;
+        var issues = new JsonArray();
+        void Issue(ImportRow r, string reason) { if (issues.Count < 300) issues.Add(J.Node(new { line = r.Line, name = r.Name, phone = r.Phone, reason })); }
+        var seen = new HashSet<string>();
         var now = Clock.Now;
-        var batch = new List<TsContact>();
+        var ok = new List<(TsContact C, string? Agent)>();
         foreach (var r in rows)
         {
             var phone = Norm(r.Phone);
             var tail = OmniCore.PhoneTail(phone);
-            if (phone is null || tail.Length < 8) { invalid++; continue; }
-            if (!existing.Add(tail)) { dup++; continue; }
-            if (dnc.Contains(tail)) { blocked++; continue; }
+            if (phone is null || tail.Length < 9) { invalid++; Issue(r, string.IsNullOrWhiteSpace(r.Phone) ? "Thiếu số điện thoại" : "Số điện thoại không hợp lệ"); continue; }
+            if (!seen.Add(tail)) { dupFile++; Issue(r, "Trùng số với dòng khác trong tệp"); continue; }
+            if (existing.Contains(tail)) { dupCamp++; Issue(r, "Đã có trong chiến dịch"); continue; }
+            if (dnc.Contains(tail)) { blocked++; Issue(r, "Thuộc danh sách không gọi"); continue; }
+            if (other.Contains(tail)) inOther++;
             var c = new TsContact
             {
                 CampaignId = camp.Id, Phone = phone, PhoneTail = tail, Name = (r.Name?.Trim()).NullIfEmpty()?.Trunc(200) ?? phone,
+                Phone2 = Norm(r.Phone2) is { } p2 && OmniCore.PhoneTail(p2) != tail ? p2 : null,
+                ExternalId = r.ExternalId?.Trim().Trunc(64).NullIfEmpty(),
                 Email = r.Email?.Trim().Trunc(200).NullIfEmpty(), Info = r.Info?.Trim().Trunc(1000).NullIfEmpty(),
-                Source = (r.Source ?? source)?.Trim().Trunc(100).NullIfEmpty(),
+                Source = (r.Source.NullIfEmpty() ?? source)?.Trim().Trunc(100).NullIfEmpty(),
+                Data = r.Data is { Count: > 0 } ? J.Dumps(r.Data) : null,
                 CustomerId = r.CustomerId ?? (cust.TryGetValue(tail, out var ci) ? ci : null),
                 CreatedAt = now, UpdatedAt = now,
             };
             if (c.CustomerId is null) c.LeadId = r.LeadId ?? (leads.TryGetValue(tail, out var li) ? li : null);
             if (c.CustomerId is not null || c.LeadId is not null) linked++;
-            if (assignTo is int a) { c.AgentId = a; c.AssignedAt = now; }
-            batch.Add(c);
-            added++;
-            if (batch.Count >= 1000) { db.TsContacts.AddRange(batch); await db.SaveChangesAsync(); db.ChangeTracker.Clear(); batch.Clear(); }
+            ok.Add((c, r.Agent?.Trim().NullIfEmpty()));
         }
-        if (batch.Count > 0) { db.TsContacts.AddRange(batch); await db.SaveChangesAsync(); db.ChangeTracker.Clear(); }
-        OpsLog.Agent("telesale.import", u, kv: new { campaign = camp.Id, added, dup, invalid, blocked, linked });
-        return new { added, duplicate = dup, invalid, dnc = blocked, linked };
+
+        // phân bổ
+        var mode = o.Mode;
+        switch (mode)
+        {
+            case "agent" when o.AgentIds.Count > 0:
+                foreach (var x in ok) x.C.AgentId = o.AgentIds[0];
+                break;
+            case "even" when o.AgentIds.Count > 0:
+            {
+                // người đang giữ ít data chưa gọi được chia trước
+                var held = camp.Id == 0 ? [] : await db.TsContacts.AsNoTracking().Where(x => x.CampaignId == camp.Id && x.State == "new" && x.AgentId != null)
+                    .GroupBy(x => x.AgentId!.Value).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+                var order = o.AgentIds.OrderBy(a => held.GetValueOrDefault(a)).ToList();
+                for (var i = 0; i < ok.Count; i++) ok[i].C.AgentId = order[i % order.Count];
+                break;
+            }
+            case "quota":
+            {
+                var i = 0;
+                foreach (var (agent, count) in o.Quotas)
+                    for (var k = 0; k < count && i < ok.Count; k++, i++) ok[i].C.AgentId = agent;
+                break;
+            }
+            case "column":
+                foreach (var x in ok)
+                {
+                    if (x.Agent is null) continue;
+                    if (byKey.TryGetValue(x.Agent, out var a)) x.C.AgentId = a; else unmatched++;
+                }
+                break;
+            default: mode = "pool"; break;
+        }
+        foreach (var x in ok.Where(x => x.C.AgentId is not null)) x.C.AssignedAt = now;
+        var alloc = ok.Where(x => x.C.AgentId is not null).GroupBy(x => x.C.AgentId!.Value)
+            .Select(g => new { agent_id = g.Key, agent_name = names.GetValueOrDefault(g.Key), count = g.Count() }).OrderByDescending(x => x.count).ToList();
+        var pool = ok.Count(x => x.C.AgentId is null);
+
+        if (!o.DryRun && camp.Id > 0 && ok.Count > 0)
+        {
+            // người được giao tự vào danh sách nhân viên của chiến dịch; ghi nhớ các trường thông tin thêm
+            var mem = Members(camp);
+            foreach (var a in alloc.Select(x => x.agent_id)) if (!mem.Contains(a)) mem.Add(a);
+            var tracked = await db.TsCampaigns.FirstAsync(x => x.Id == camp.Id);
+            tracked.Members = string.Join(",", mem).NullIfEmpty();
+            var fl = FieldList(tracked.Fields);
+            foreach (var f in o.Fields.Concat(ok.SelectMany(x => x.C.Data is null ? [] : (JsonNode.Parse(x.C.Data) as JsonObject ?? []).Select(kv => kv.Key)).Distinct()))
+                if (!fl.Contains(f) && fl.Count < 30) fl.Add(f);
+            tracked.Fields = fl.Count > 0 ? J.Dumps(fl) : null;
+            tracked.UpdatedAt = now;
+            await db.SaveChangesAsync();
+            foreach (var chunk in ok.Select(x => x.C).Chunk(1000))
+            {
+                db.TsContacts.AddRange(chunk);
+                await db.SaveChangesAsync();
+                db.ChangeTracker.Clear();
+            }
+            OpsLog.Agent("telesale.import", u, kv: new { campaign = camp.Id, added = ok.Count, mode, dupFile, dupCamp, invalid, blocked, linked });
+        }
+        return J.Node(new
+        {
+            dry_run = o.DryRun, total = rows.Count, added = ok.Count, valid = ok.Count, duplicate = dupFile + dupCamp, duplicate_in_file = dupFile, duplicate_in_campaign = dupCamp,
+            invalid, dnc = blocked, linked, in_other_campaigns = inOther, unmatched_agents = unmatched, mode, allocation = alloc, pool, issues,
+        })!.AsObject();
     }
 
     // ------------------------------------------------------------------ chọn data kế tiếp cho nhân viên
@@ -316,10 +446,24 @@ public static class TelesaleApi
             var c = new TsCampaign { CreatedBy = u.Id, CreatedAt = Clock.Now };
             if (!b.Has("name")) throw new ApiError(422, "name: Nhập tên chiến dịch");
             Apply(c, b);
+            await using var tx = await db.Database.BeginTransactionAsync();
             db.TsCampaigns.Add(c);
             await db.SaveChangesAsync();
-            OpsLog.Agent("telesale.campaign.create", u, kv: new { campaign = c.Id, c.Name });
-            return Results.Json(await CampaignOut(db, c, await db.UserNames()), J.Opts);
+            c.Code = $"CD{Clock.VnNow:yyMM}-{c.Id:D4}";
+            await db.SaveChangesAsync();
+            JsonObject? imported = null;
+            if (b["import"] is JsonObject imp && imp["rows"] is JsonArray arr && arr.Count > 0)
+            {
+                var rows = arr.OfType<JsonObject>().Select(RowOf).ToList();
+                var o = Opts(imp) with { DryRun = false };
+                imported = await Import(db, u, c, rows, imp.Str("source"), o);
+                c = await db.TsCampaigns.AsNoTracking().FirstAsync(x => x.Id == c.Id);
+            }
+            await tx.CommitAsync();
+            OpsLog.Agent("telesale.campaign.create", u, kv: new { campaign = c.Id, c.Name, c.Code, imported = imported?["added"]?.GetValue<int>() ?? 0 });
+            var res = await CampaignOut(db, c, await db.UserNames());
+            res["import"] = imported;
+            return Results.Json(res, J.Opts);
         });
 
         g.MapPut("/campaigns/{id:int}", async (int id, JsonObject b, HttpContext ctx, AppDb db) =>
@@ -346,15 +490,49 @@ public static class TelesaleApi
         });
 
         // ============================================================ kho data
+        // kiểm tra danh sách trước khi tạo chiến dịch / nhập (không ghi gì)
+        g.MapPost("/validate", async (JsonObject b, HttpContext ctx, AppDb db) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead();
+            var camp = b.Int("campaign_id") is int cid ? await Camp(db, cid) : new TsCampaign { Id = 0, Name = "" };
+            var rows = (b["rows"] as JsonArray ?? []).OfType<JsonObject>().Select(RowOf).ToList();
+            if (rows.Count == 0) throw ApiError.Bad("Không có dòng dữ liệu nào");
+            return Results.Json(await Import(db, u, camp, rows, b.Str("source"), Opts(b) with { DryRun = true }), J.Opts);
+        });
+
+        // đọc tệp Excel (.xlsx) → bảng ô (CSV được đọc ngay trên trình duyệt)
+        g.MapPost("/parse-file", async (HttpContext ctx, AppDb db) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead();
+            if (!ctx.Request.HasFormContentType) throw ApiError.Bad("Chưa chọn tệp");
+            var form = await ctx.Request.ReadFormAsync();
+            var f = form.Files.FirstOrDefault() ?? throw ApiError.Bad("Chưa chọn tệp");
+            if (f.Length > 25 * 1024 * 1024) throw ApiError.Bad("Tệp quá lớn (tối đa 25 MB)");
+            await using var st = f.OpenReadStream();
+            var ms = new MemoryStream();
+            await st.CopyToAsync(ms);
+            ms.Position = 0;
+            try
+            {
+                var (sheet, rows) = Xlsx.Read(ms, 50001, 60);
+                return Results.Json(new { sheet, rows }, J.Opts);
+            }
+            catch (Exception e) when (e is InvalidDataException or System.Xml.XmlException or KeyNotFoundException)
+            {
+                throw ApiError.Bad("Không đọc được tệp Excel — hãy lưu lại dạng .xlsx hoặc CSV UTF-8");
+            }
+        }).DisableAntiforgery();
+
         g.MapPost("/campaigns/{id:int}/import", async (int id, JsonObject b, HttpContext ctx, AppDb db) =>
         {
             var u = await ctx.CurrentUser(db);
             u.RequireLead();
             var c = await Camp(db, id);
-            var rows = (b["rows"] as JsonArray ?? []).OfType<JsonObject>()
-                .Select(r => new ImportRow(r.Str("name"), r.Str("phone"), r.Str("email"), r.Str("info"), r.Str("source"), null, null)).ToList();
+            var rows = (b["rows"] as JsonArray ?? []).OfType<JsonObject>().Select(RowOf).ToList();
             if (rows.Count == 0) throw ApiError.Bad("Không có dòng dữ liệu nào");
-            return Results.Json(await Import(db, u, c, rows, b.Str("source"), b.Int("assign_to")), J.Opts);
+            return Results.Json(await Import(db, u, c, rows, b.Str("source"), Opts(b)), J.Opts);
         });
 
         g.MapPost("/campaigns/{id:int}/import-crm", async (int id, JsonObject b, HttpContext ctx, AppDb db) =>
@@ -386,7 +564,7 @@ public static class TelesaleApi
                     .Select(x => new ImportRow(x.Name, x.Phone, x.Email, string.Join(" · ", new[] { x.Company, x.Need }.Where(s => !string.IsNullOrWhiteSpace(s))), x.Source ?? "Khách tiềm năng", x.Id, null)).ToList();
             }
             if (rows.Count == 0) throw ApiError.Bad("Không có bản ghi nào có số điện thoại khớp bộ lọc");
-            return Results.Json(await Import(db, u, c, rows, null, null), J.Opts);
+            return Results.Json(await Import(db, u, c, rows, null, Opts(b)), J.Opts);
         });
 
         g.MapGet("/campaigns/{id:int}/contacts", async (int id, HttpContext ctx, AppDb db, string? state, int? agent_id, string? q, string? result, int? page, int? size) =>
@@ -405,7 +583,8 @@ public static class TelesaleApi
             {
                 var tail = OmniCore.PhoneTail(q);
                 var like = $"%{q.Trim()}%";
-                query = tail.Length >= 3 ? query.Where(x => x.Phone.Contains(tail)) : query.Where(x => EF.Functions.ILike(x.Name, like) || (x.Source != null && EF.Functions.ILike(x.Source, like)));
+                query = query.Where(x => (tail.Length >= 3 && (x.Phone.Contains(tail) || (x.Phone2 != null && x.Phone2.Contains(tail)))) || EF.Functions.ILike(x.Name, like)
+                    || (x.ExternalId != null && EF.Functions.ILike(x.ExternalId, like)) || (x.Source != null && EF.Functions.ILike(x.Source, like)));
             }
             var total = await query.CountAsync();
             var sz = Math.Clamp(size ?? 50, 1, 500);
@@ -627,8 +806,10 @@ public static class TelesaleApi
 
             // nối với cuộc gọi vừa thực hiện trên tổng đài (cùng số, cùng nhân viên)
             var from = (c.LockedAt ?? now) - TimeSpan.FromMinutes(2);
+            var t2 = OmniCore.PhoneTail(c.Phone2);
+            if (t2.Length < 6) t2 = c.PhoneTail;
             var call = c.PhoneTail.Length >= 6
-                ? await db.Calls.AsNoTracking().Where(x => x.AgentId == u.Id && x.Phone != null && x.Phone.EndsWith(c.PhoneTail) && x.StartedAt >= from).OrderByDescending(x => x.StartedAt).FirstOrDefaultAsync()
+                ? await db.Calls.AsNoTracking().Where(x => x.AgentId == u.Id && x.Phone != null && (x.Phone.EndsWith(c.PhoneTail) || x.Phone.EndsWith(t2)) && x.StartedAt >= from).OrderByDescending(x => x.StartedAt).FirstOrDefaultAsync()
                 : null;
             db.TsAttempts.Add(new TsAttempt { CampaignId = c.CampaignId, ContactId = c.Id, AgentId = u.Id, CallId = call?.Id, Result = code, Note = note, CallbackAt = cb, TalkSec = call?.TalkSec ?? 0, CreatedAt = now });
 

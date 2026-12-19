@@ -158,8 +158,13 @@ Tra lỗi: `tail -f data/logs/connection/ami.log` (kết nối / từng cuộc g
 
 Menu **Telesale** hiện với quản lý / trưởng nhóm và nhân viên thuộc chiến dịch đang chạy. Cần kênh gọi điện (mục 7) để bấm gọi từ CRM.
 
-1. **Chiến dịch gọi** → *Tạo chiến dịch*: tên, thời gian, giờ được gọi, nhân viên tham gia, quy tắc gọi lại khi không nghe máy (sau N phút, tối đa N lần), tự thu hồi data chưa gọi sau N ngày, giới hạn data mới/người/ngày, kịch bản gọi (mỗi bước cách nhau một dòng trống). Đặt trạng thái **Đang chạy**.
-2. **Kho data & phân bổ**: *Nhập Excel / CSV* (hoặc dán từ Excel; tự nhận cột Họ tên / Số điện thoại / Email / Ghi chú / Nguồn), *Lấy từ CRM* (khách tiềm năng / khách hàng theo bộ lọc). Số trùng, số sai, số trong **Danh sách không gọi** tự bị loại; số đã có trong CRM được nối với hồ sơ. *Chia đều* cho nhân viên hoặc để kho chung (nhân viên tự nhận khi gọi), *Thu hồi* về kho chung.
+1. **Chiến dịch gọi** → *Tạo chiến dịch* mở trình tạo 5 bước:
+   - **Thông tin**: tên, mục tiêu, ngày bắt đầu/kết thúc, giờ được gọi, có gọi Chủ nhật không. Mã chiến dịch (vd. `CD2612-0001`) tự sinh.
+   - **Danh sách khách hàng**: kéo thả tệp **Excel (.xlsx)** hoặc **CSV** (hoặc dán từ Excel), có nút *Tải tệp mẫu CSV*. Hệ thống tự ghép cột (Mã KH/CIF, Họ tên, SĐT chính, SĐT phụ, Email, Nhân viên phụ trách, Ghi chú, Nguồn); mọi cột khác (sản phẩm, hạn mức, ngày đáo hạn...) giữ nguyên tên và hiện cho nhân viên khi gọi. Kiểm tra ngay: số sai/thiếu, trùng trong tệp, danh sách không gọi, đã có hồ sơ CRM, đang ở chiến dịch khác — tải được danh sách dòng lỗi.
+   - **Phân bổ**: *Chia đều* · *Theo số lượng từng người* · *Theo cột «Nhân viên phụ trách» trong tệp* (email hoặc tên) · *Kho chung* (nhân viên tự nhận). Xem trước số data mỗi người.
+   - **Quy tắc & kịch bản**: gọi lại khi không nghe máy (sau N phút, tối đa N lần), tự thu hồi data chưa gọi sau N ngày, giới hạn data mới/người/ngày, kịch bản (mỗi bước cách nhau một dòng trống).
+   - **Xem lại & kích hoạt**: *Kích hoạt chiến dịch* (nhân viên gọi được ngay) hoặc *Lưu bản nháp*.
+2. **Kho data & phân bổ**: nhập thêm danh sách vào chiến dịch có sẵn (cùng bước ghép cột / kiểm tra / phân bổ), *Lấy từ CRM*, *Chia đều*, *Thu hồi*, thao tác hàng loạt, **Danh sách không gọi**.
 3. **Gọi tiếp** (nhân viên): hệ thống chọn số theo thứ tự *hẹn đã đến giờ → gọi lại tự động → data của tôi → kho chung*. Bấm **Gọi** (máy lẻ đổ chuông / softphone), đọc kịch bản, chọn **kết quả** (phím 1–8), hẹn giờ gọi lại, ghi chú, **Lưu & sang số kế tiếp** (Ctrl + Enter). Có thể bật *Tự gọi số kế tiếp* (đếm ngược 5 giây).
 4. Kết quả *Quan tâm / Hẹn gọi lại / Chốt đơn* tự tạo **khách tiềm năng** (nếu chưa có) và ghi hoạt động vào hồ sơ CRM; *Không gọi lại nữa* đưa số vào danh sách không gọi cho mọi chiến dịch.
 5. **Lịch gọi lại**: các cuộc hẹn quá giờ / hôm nay / sắp tới (quản lý xem được cả đội), *Gọi ngay* hoặc *Đổi giờ*. Số trên menu *Gọi tiếp* = cuộc gọi lại đã đến giờ của bạn.

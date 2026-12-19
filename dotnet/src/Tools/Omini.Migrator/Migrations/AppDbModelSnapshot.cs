@@ -1555,6 +1555,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("character varying(5)")
                         .HasColumnName("call_to");
 
+                    b.Property<string>("Code")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("code");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at");
@@ -1575,6 +1580,11 @@ namespace Omini.Migrator.Migrations
                     b.Property<DateOnly?>("EndDate")
                         .HasColumnType("date")
                         .HasColumnName("end_date");
+
+                    b.Property<string>("Fields")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("fields");
 
                     b.Property<int>("MaxAttempts")
                         .HasColumnType("integer")
@@ -1663,10 +1673,19 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("customer_id");
 
+                    b.Property<string>("Data")
+                        .HasColumnType("text")
+                        .HasColumnName("data");
+
                     b.Property<string>("Email")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("email");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("external_id");
 
                     b.Property<string>("Info")
                         .HasMaxLength(1000)
@@ -1715,6 +1734,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("character varying(40)")
                         .HasColumnName("phone");
 
+                    b.Property<string>("Phone2")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("phone2");
+
                     b.Property<string>("PhoneTail")
                         .IsRequired()
                         .HasMaxLength(12)
@@ -1741,6 +1765,9 @@ namespace Omini.Migrator.Migrations
 
                     b.HasIndex("AgentId")
                         .HasDatabaseName("ix_contacts_agent_id");
+
+                    b.HasIndex("ExternalId")
+                        .HasDatabaseName("ix_contacts_external_id");
 
                     b.HasIndex("LockedBy")
                         .HasDatabaseName("ix_contacts_locked_by");

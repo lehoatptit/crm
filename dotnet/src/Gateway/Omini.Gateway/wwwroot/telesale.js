@@ -111,7 +111,12 @@ async function viewDial(params) {
     }
     const crm = c.crm;
     const steps = (c.campaign?.script || "").split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+    const fields = c.campaign?.fields || [];
+    const data = c.data || {};
+    const extra = [...fields.filter((f) => data[f] != null), ...Object.keys(data).filter((k) => !fields.includes(k))].map((k) => [k, /(hạn\s*mức|số\s*tiền|dư\s*nợ|tiền|vnđ|vnd|giá|limit|amount|balance)/i.test(k) && /^\d{4,}$/.test(String(data[k]).trim()) ? Number(data[k]).toLocaleString("vi-VN") + " ₫" : data[k]]);
     const info = [
+      ["Mã khách hàng", c.external_id],
+      ...extra,
       ["Nguồn data", c.source], ["Thông tin thêm", c.info], ["Số lần đã gọi", `${c.attempts} lần${c.campaign ? ` (tối đa ${c.campaign.max_attempts} lần nếu không nghe máy)` : ""}`],
       ["Kết quả gần nhất", c.last_result_label ? `${c.last_result_label}${c.last_call_at ? " · " + ago(c.last_call_at) : ""}` : null],
       ["Hẹn gọi lại", c.state === "callback" && c.next_call_at ? tsWhen(c.next_call_at) : null],
@@ -122,15 +127,17 @@ async function viewDial(params) {
       ...(c.calls || []).filter((x) => !(c.history || []).some((h) => h.call_id === x.id)).map((x) => ({ at: x.started_at, html: `<span class="muted">${x.direction === "in" ? "↙ Gọi vào" : "↗ Gọi ra"} · ${esc(x.result_label || "")}${x.result === "answered" ? " " + mmss(x.talk_sec) : ""}${x.agent_name ? " · " + esc(x.agent_name) : ""}</span>` }))]
       .sort((a, b) => parseDt(b.at) - parseDt(a.at)).slice(0, 12);
     m.innerHTML = `<div class="ts-callbar card">${avatar(c.name, null, "")}<div class="grow"><b class="ts-name">${esc(c.name)}</b>
-        <div class="ts-phone">${esc(c.phone)}${c.email ? ` · <span class="muted">${esc(c.email)}</span>` : ""}</div>
+        <div class="ts-phone">${esc(c.phone)}${c.phone2 ? ` <span class="muted">· phụ ${esc(c.phone2)}</span>` : ""}${c.email ? ` · <span class="muted">${esc(c.email)}</span>` : ""}</div>
         <small class="muted">${esc(TS_STATE[c.state] || c.state)}${c.agent_name ? " · đang giữ: " + esc(c.agent_name) : ""}</small></div>
-        <div class="ts-acts"><button class="btn primary ts-call" id="tsCall">${icon("phone", "sm")}Gọi</button>
+        <div class="ts-acts"><button class="btn primary ts-call" id="tsCall">${icon("phone", "sm")}Gọi</button>${c.phone2 ? `<button class="btn" id="tsCall2" title="Gọi số phụ ${esc(c.phone2)}">${icon("phone", "sm")}Số phụ</button>` : ""}
         ${crm ? `<button class="btn" id="tsCrm" title="Mở hồ sơ trong CRM">${icon("user", "sm")}Hồ sơ</button>` : ""}
         <button class="btn" id="tsSkip" title="Để sau 30 phút, lấy số khác">Bỏ qua</button></div></div>
       ${info.length ? `<div class="card ts-info"><dl>${info.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl></div>` : ""}
       ${steps.length ? `<div class="card ts-script"><h3>Kịch bản gọi <span class="muted">· bước ${Math.min(st.steps + 1, steps.length)}/${steps.length}</span></h3>${steps.map((s, i) => `<div class="ts-step ${i < st.steps ? "done" : i === st.steps ? "on" : ""}" data-step="${i}"><b class="n">${i + 1}</b><div>${esc(s).replace(/\n/g, "<br>")}</div></div>`).join("")}</div>` : ""}
       <div class="card ts-hist"><h3>Lịch sử liên hệ</h3>${hist.length ? hist.map((h) => `<div class="ts-hrow"><small class="muted">${fmtTime(h.at)}</small><div>${h.html}</div></div>`).join("") : '<p class="muted" style="margin:0">Chưa liên hệ lần nào.</p>'}</div>`;
-    $("#tsCall").onclick = () => dial(c.phone, { lead_id: crm?.type === "lead" ? crm.id : null, customer_id: crm?.type === "customer" ? crm.id : null });
+    const ctxIds = { lead_id: crm?.type === "lead" ? crm.id : null, customer_id: crm?.type === "customer" ? crm.id : null };
+    $("#tsCall").onclick = () => dial(c.phone, ctxIds);
+    $("#tsCall2")?.addEventListener("click", () => dial(c.phone2, ctxIds));
     $("#tsCrm")?.addEventListener("click", () => openDetail(crm.type, crm.id));
     $("#tsSkip").onclick = (e) => busy(e.currentTarget, async () => { await api("POST", `/telesale/contacts/${c.id}/skip`); st.contact = null; await next(); });
     $$("[data-step]", m).forEach((el) => (el.onclick = () => { st.steps = +el.dataset.step; drawMain(); }));
@@ -235,13 +242,14 @@ async function viewDial(params) {
 
 /* ================================================================== CHIẾN DỊCH GỌI */
 async function viewCampaigns(params) {
+  if (params.get("new")) return campaignWizard();
   if (params.get("id")) return campaignDetail(+params.get("id"));
   const v = $("#view");
   const st = { status: tsSt().cstatus || "" };
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Chiến dịch gọi</h1><p>Tạo chiến dịch, gắn data và nhân viên, đặt quy tắc gọi lại — theo dõi tiến độ và kết quả</p></div>
     <div class="row" style="gap:8px">${isManager() ? `<a class="btn" href="#/tsdata">${icon("upload", "sm")}Kho data</a><button class="btn primary" id="cNew">${icon("plus", "sm")}Tạo chiến dịch</button>` : ""}</div></div>
     <div id="cBody"><div class="card"><div class="empty">Đang tải...</div></div></div>`;
-  $("#cNew")?.addEventListener("click", () => campaignForm(null, () => viewCampaigns(params)));
+  $("#cNew")?.addEventListener("click", () => { location.hash = "#/campaigns?new=1"; });
   const load = async () => {
     const r = await api("GET", "/telesale/campaigns").catch(fail);
     if (!r || !$("#cBody")) return;
@@ -256,7 +264,7 @@ async function viewCampaigns(params) {
         ${k("c-amber", "star", "Quan tâm · Chốt đơn", `${tsNum(sum("interested"))} · ${tsNum(sum("won"))}`, `${tsNum(sum("callback"))} đang hẹn gọi lại`)}</div>
       <div class="card table-card"><div class="card-h ts-th"><div class="seg">${tabs.map(([s, l, n]) => `<button class="${st.status === s ? "on" : ""}" data-st="${s}">${l} <span class="n">${n}</span></button>`).join("")}</div></div>
       ${list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Chiến dịch</th><th>Trạng thái</th><th>Thời gian</th><th>Nhân viên</th><th>Data</th><th>Đã gọi</th><th>Kết nối</th><th>Quan tâm / Chốt</th><th></th></tr></thead><tbody>
-        ${list.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.name)}</b><div class="muted ts-sub">${esc(c.description || `Giờ gọi ${c.call_from}–${c.call_to} · gọi lại sau ${c.retry_minutes} phút, tối đa ${c.max_attempts} lần`)}</div></td>
+        ${list.map((c) => `<tr class="click" data-id="${c.id}"><td>${c.code ? `<span class="ts-code">${esc(c.code)}</span>` : ""}<b>${esc(c.name)}</b><div class="muted ts-sub">${esc(c.description || `Giờ gọi ${c.call_from}–${c.call_to} · gọi lại sau ${c.retry_minutes} phút, tối đa ${c.max_attempts} lần`)}</div></td>
           <td>${pill(TS_STATUS_PILL[c.status], TS_STATUS[c.status])}${c.status === "running" && c.window_error ? `<div class="muted ts-sub">${esc(c.window_error)}</div>` : ""}</td>
           <td class="t2">${c.start_date || c.end_date ? `${c.start_date ? fmtDate(c.start_date) : "…"} – ${c.end_date ? fmtDate(c.end_date) : "…"}` : "Liên tục"}</td>
           <td class="t2">${c.member_ids.length ? `${c.member_ids.length} người<div class="muted ts-sub ell" style="max-width:180px">${esc(c.member_names.join(", "))}</div>` : '<span style="color:var(--warn)">Chưa có</span>'}</td>
@@ -332,7 +340,7 @@ async function campaignDetail(id) {
   TS.outcomes = res;
   const maxR = Math.max(1, ...Object.values(s.results || {}));
   const states = [["fresh", "Chưa giao", "unassigned"], ["assigned", "Đã giao, chưa gọi", "assigned"], ["retry", "Gọi lại tự động", "retry"], ["callback", "Hẹn gọi lại", "callback"], ["done", "Đã xong", "done"], ["dnc", "Không gọi", "dnc"]];
-  v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/campaigns" class="muted ts-back">${icon("left", "sm")}Chiến dịch gọi</a><h1>${esc(c.name)} ${pill(TS_STATUS_PILL[c.status], TS_STATUS[c.status])}</h1><p>${esc(c.description || "")}${c.window_error && c.status === "running" ? ` <span style="color:var(--bad)">· ${esc(c.window_error)}</span>` : ""}</p></div>
+  v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/campaigns" class="muted ts-back">${icon("left", "sm")}Chiến dịch gọi</a><h1>${c.code ? `<span class="ts-code lg">${esc(c.code)}</span>` : ""}${esc(c.name)} ${pill(TS_STATUS_PILL[c.status], TS_STATUS[c.status])}</h1><p>${esc(c.description || "")}${c.window_error && c.status === "running" ? ` <span style="color:var(--bad)">· ${esc(c.window_error)}</span>` : ""}</p></div>
     <div class="row" style="gap:8px;flex-wrap:wrap">${c.status === "running" ? `<a class="btn primary" href="#/dial?c=${c.id}">${icon("phone", "sm")}Gọi tiếp</a>` : ""}
     ${isManager() ? `<a class="btn" href="#/tsdata?c=${c.id}">${icon("upload", "sm")}Data &amp; phân bổ</a>${c.status === "running" ? '<button class="btn" data-st="paused">Tạm dừng</button>' : c.status !== "ended" ? '<button class="btn" data-st="running">Chạy chiến dịch</button>' : ""}<button class="btn" id="cEdit">${icon("edit", "sm")}Sửa</button>` : ""}</div></div>
     <div class="grid kpis" style="margin-bottom:14px">
@@ -377,18 +385,361 @@ function tsParseTable(text) {
   row.push(cur); rows.push(row);
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-const TS_COLS = { name: /^(họ\s*tên|tên|ten|ho\s*ten|name|khách|khach|full\s*name)/i, phone: /(sđt|sdt|điện\s*thoại|dien\s*thoai|phone|mobile|số|so\s*dt|tel)/i, email: /mail/i, info: /(ghi\s*chú|ghi\s*chu|note|thông\s*tin|thong\s*tin|info|địa\s*chỉ|dia\s*chi|sản\s*phẩm|san\s*pham|khu\s*vực)/i, source: /(nguồn|nguon|source)/i };
-function tsMapCols(header, sample) {
-  const map = {};
-  header.forEach((h, i) => { for (const [k, re] of Object.entries(TS_COLS)) if (map[k] == null && re.test(h.trim())) { map[k] = i; break; } });
-  const hasHeader = Object.keys(map).length > 0;
-  if (map.phone == null) { // không có tiêu đề: cột nào toàn số điện thoại
-    const rows = hasHeader ? sample.slice(1) : sample;
-    const idx = (rows[0] || []).findIndex((_, i) => rows.slice(0, 20).filter((r) => /^\+?[\d\s.\-()]{8,}$/.test((r[i] || "").trim())).length >= Math.min(3, rows.length));
-    if (idx >= 0) map.phone = idx;
-    if (!hasHeader && map.name == null) map.name = (rows[0] || []).findIndex((_, i) => i !== idx);
+/* ------------------------------------------------------------ nhập danh sách khách: đọc tệp → ghép cột → kiểm tra → phân bổ */
+const TS_TARGETS = { "": "— Bỏ qua cột này —", external_id: "Mã khách hàng (CIF / mã HĐ)", name: "Họ tên khách hàng", phone: "Số điện thoại chính *", phone2: "Số điện thoại phụ", email: "Email", agent: "Nhân viên phụ trách (email / tên)", info: "Ghi chú", source: "Nguồn data", data: "Trường thông tin thêm (giữ tên cột)" };
+const TS_DETECT = [
+  ["phone2", /(sđt|sdt|số|so|điện\s*thoại|dien\s*thoai|phone|mobile|di\s*động)\s*(2|phụ|phu|khác|khac|thứ\s*2)|số\s*phụ|phone\s*2/i],
+  ["agent", /(nhân\s*viên|nhan\s*vien|phụ\s*trách|phu\s*trach|agent|telesale|người\s*gọi|nguoi\s*goi|^rm$|cán\s*bộ|can\s*bo|sale\s*owner|owner)/i],
+  ["external_id", /(mã\s*(kh|khách|khach|hợp\s*đồng|hd|hđ)|ma\s*(kh|khach)|cif|customer\s*(id|code|no)|id\s*khách|contract|số\s*hợp\s*đồng|so\s*hop\s*dong|^id$|^mã$)/i],
+  ["phone", /(sđt|sdt|điện\s*thoại|dien\s*thoai|phone|mobile|di\s*động|di\s*dong|^số\s*đt|^tel)/i],
+  ["email", /e-?mail/i],
+  ["name", /(họ\s*(và\s*)?tên|ho\s*(va\s*)?ten|^tên|^ten|full\s*name|^name|khách\s*hàng$|khach\s*hang$|tên\s*khách|ten\s*khach)/i],
+  ["source", /(nguồn|nguon|source|kênh\s*data)/i],
+  ["info", /(ghi\s*chú|ghi\s*chu|^note|mô\s*tả|mo\s*ta|lưu\s*ý)/i],
+];
+const tsPhoneLike = (v) => String(v || "").replace(/\D/g, "").length >= 9 && /^\+?[\d\s.\-()]+(e\+?\d+)?$/i.test(String(v || "").trim());
+
+/** Đọc tệp CSV/TSV (trên trình duyệt) hoặc Excel .xlsx (máy chủ đọc) → mảng dòng. */
+async function tsReadFile(f) {
+  if (/\.xlsx$/i.test(f.name)) {
+    const fd = new FormData(); fd.append("file", f);
+    const r = await api("POST", "/telesale/parse-file", fd, true);
+    return r.rows;
   }
-  return { map, hasHeader };
+  if (/\.xls$/i.test(f.name)) throw new Error("Tệp .xls (Excel 97-2003) chưa hỗ trợ — mở bằng Excel và lưu lại dạng .xlsx hoặc CSV UTF-8");
+  const buf = await f.arrayBuffer();
+  let txt = new TextDecoder("utf-8").decode(buf);
+  if (txt.includes("\uFFFD")) txt = new TextDecoder("windows-1258").decode(buf);
+  return tsParseTable(txt);
+}
+
+/** Từ bảng thô → cấu hình ghép cột tự động. */
+function tsAutoMap(table) {
+  const head = table[0] || [];
+  const hasHeader = !head.some(tsPhoneLike) && table.length > 1;
+  const used = new Set();
+  const map = head.map((h, i) => {
+    if (hasHeader) {
+      for (const [k, re] of TS_DETECT) if (!used.has(k) && re.test(String(h).trim())) { used.add(k); return k; }
+      return String(h).trim() ? "data" : "";
+    }
+    return "";
+  });
+  if (!map.includes("phone")) { // không có tiêu đề: tìm cột toàn số điện thoại
+    const body = hasHeader ? table.slice(1, 30) : table.slice(0, 30);
+    const idx = head.findIndex((_, i) => map[i] !== "phone2" && body.filter((r) => tsPhoneLike(r[i])).length >= Math.max(1, Math.ceil(body.length * 0.6)));
+    if (idx >= 0) map[idx] = "phone";
+  }
+  if (!hasHeader && !map.includes("name")) { const i = head.findIndex((v, k) => map[k] === "" && /[a-zà-ỹ]/i.test(v)); if (i >= 0) map[i] = "name"; }
+  return { hasHeader, map };
+}
+
+function tsBuildRows(table, cfg) {
+  const head = table[0] || [];
+  const label = (i) => (cfg.hasHeader ? String(head[i]).trim() : `Cột ${i + 1}`) || `Cột ${i + 1}`;
+  const body = cfg.hasHeader ? table.slice(1) : table;
+  return body.map((r, n) => {
+    const o = { line: n + (cfg.hasHeader ? 2 : 1), data: {} };
+    cfg.map.forEach((t, i) => {
+      const v = String(r[i] ?? "").trim();
+      if (!t || !v) return;
+      if (t === "data") o.data[label(i)] = v; else if (!o[t]) o[t] = v;
+    });
+    return o;
+  });
+}
+const tsFieldsOf = (table, cfg) => cfg.map.map((t, i) => (t === "data" ? (cfg.hasHeader ? String(table[0][i]).trim() : `Cột ${i + 1}`) : null)).filter(Boolean);
+
+function tsTemplate() {
+  const rows = [
+    ["Mã KH", "Họ tên", "Số điện thoại", "Số điện thoại 2", "Email", "Nhân viên phụ trách", "Ghi chú", "Sản phẩm hiện có", "Hạn mức đề xuất (VNĐ)", "Ngày đáo hạn"],
+    ["KH000123", "Nguyễn Văn An", "0901234567", "0281234567", "an.nguyen@email.com", "nhanvien1@congty.vn", "Khách VIP, ưu tiên gọi sáng", "Thẻ tín dụng Classic", "50000000", "31/12/2026"],
+    ["KH000124", "Trần Thị Bình", "0912345678", "", "", "nhanvien2@congty.vn", "", "Tiết kiệm 12 tháng", "120000000", "15/01/2027"],
+  ];
+  const csv = "\uFEFF" + rows.map((r) => r.map((x) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x)).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = "mau-danh-sach-khach-hang.csv"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function tsIssuesCsv(issues) {
+  const csv = "\uFEFF" + [["Dòng", "Họ tên", "Số điện thoại", "Lý do"], ...issues.map((x) => [x.line, x.name || "", x.phone || "", x.reason])]
+    .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = "dong-loi-khi-nhap.csv"; a.click();
+}
+
+/** Khối "chọn tệp + ghép cột + kết quả kiểm tra". st: { table, cfg, fname, check, source } — onChange() khi dữ liệu đổi. */
+function tsUploader(el, st, onChange, uo = {}) {
+  const draw = () => {
+    if (!st.table) {
+      el.innerHTML = `<label class="ts-drop" id="uDrop">${icon("upload")}<b>Kéo thả tệp vào đây hoặc bấm để chọn</b><span>Excel (.xlsx) hoặc CSV / TSV · tối đa 50.000 dòng · 25 MB</span><input type="file" id="uFile" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden></label>
+        <div class="ts-drop-foot"><button type="button" class="btn sm" id="uTpl">${icon("download", "sm")}Tải tệp mẫu CSV</button><button type="button" class="btn sm" id="uPasteBtn">Dán từ Excel / Google Sheets</button><span class="muted">Mỗi dòng một khách; cột bắt buộc: số điện thoại. Các cột khác (CIF, sản phẩm, hạn mức...) hiển thị cho nhân viên khi gọi.</span></div>
+        <textarea id="uPaste" class="hidden" rows="6" placeholder="Dán bảng (gồm dòng tiêu đề) rồi bấm ra ngoài"></textarea>`;
+      const inp = $("#uFile", el), drop = $("#uDrop", el);
+      const take = async (f) => {
+        if (!f) return;
+        drop.classList.add("busy"); drop.querySelector("b").textContent = `Đang đọc ${f.name}…`;
+        try { const t = await tsReadFile(f); if (!t.length) throw new Error("Tệp không có dữ liệu"); st.table = t; st.fname = f.name; st.cfg = tsAutoMap(t); st.check = null; draw(); onChange(); }
+        catch (e) { fail(e); draw(); }
+      };
+      inp.onchange = () => take(inp.files[0]);
+      drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+      drop.ondragleave = () => drop.classList.remove("over");
+      drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); take(e.dataTransfer.files[0]); };
+      $("#uTpl", el).onclick = tsTemplate;
+      $("#uPasteBtn", el).onclick = () => { const t = $("#uPaste", el); t.classList.toggle("hidden"); t.focus(); };
+      $("#uPaste", el).onchange = (e) => { const t = tsParseTable(e.target.value); if (!t.length) return; st.table = t; st.fname = "Dữ liệu dán"; st.cfg = tsAutoMap(t); st.check = null; draw(); onChange(); };
+      return;
+    }
+    const { table, cfg } = st;
+    const head = table[0];
+    const body = cfg.hasHeader ? table.slice(1) : table;
+    const sample = (i) => body.slice(0, 3).map((r) => r[i]).filter((x) => x != null && String(x).trim() !== "").slice(0, 2).map((x) => esc(String(x).slice(0, 40))).join(" · ");
+    const ch = st.check;
+    const card = (n, l, cls = "", hint = "") => `<div class="ts-vc ${cls}" title="${esc(hint)}"><b>${tsNum(n)}</b><span>${l}</span></div>`;
+    el.innerHTML = `<div class="ts-file"><span class="ts-fic">${icon("note", "sm")}</span><div class="grow"><b>${esc(st.fname || "")}</b><small class="muted">${tsNum(body.length)} dòng dữ liệu · ${head.length} cột</small></div>
+        <label class="ts-chk2"><input type="checkbox" id="uHdr" ${cfg.hasHeader ? "checked" : ""}> Dòng đầu là tiêu đề</label><button type="button" class="btn sm" id="uReset">Chọn tệp khác</button></div>
+      <div class="ts-map"><div class="ts-map-h"><span>Cột trong tệp</span><span>Dữ liệu mẫu</span><span>Ghép vào trường</span></div>
+        ${head.map((h, i) => `<div class="ts-map-r ${cfg.map[i] ? "" : "off"}"><b class="ell">${esc(cfg.hasHeader ? h : `Cột ${i + 1}`)}</b><span class="muted ell">${sample(i) || "—"}</span><select data-map="${i}">${opts(TS_TARGETS, cfg.map[i])}</select></div>`).join("")}</div>
+      ${!cfg.map.includes("phone") ? `<div class="ts-alert bad">${icon("info", "sm")}Chưa có cột <b>Số điện thoại chính</b> — chọn ở cột "Ghép vào trường".</div>` : ""}
+      <div class="ts-check">${!ch ? '<div class="muted ts-checking">Đang kiểm tra dữ liệu…</div>' : `
+        <div class="ts-vcs">${card(ch.total, "dòng trong tệp")}${card(ch.valid, "hợp lệ, sẽ nhập", "ok")}${card(ch.invalid, "số sai / thiếu", ch.invalid ? "bad" : "")}${card(ch.duplicate_in_file, "trùng trong tệp", ch.duplicate_in_file ? "warn" : "")}${uo.campaign ? card(ch.duplicate_in_campaign, "đã có trong chiến dịch", ch.duplicate_in_campaign ? "warn" : "") : ""}${card(ch.dnc, "danh sách không gọi", ch.dnc ? "bad" : "")}${card(ch.linked, "đã có hồ sơ CRM", "info", "Sẽ nối với hồ sơ khách hàng / khách tiềm năng có cùng số")}${card(ch.in_other_campaigns, "đang ở chiến dịch khác", ch.in_other_campaigns ? "warn" : "", "Số này đang chờ gọi trong một chiến dịch đang chạy khác — vẫn được nhập")}</div>
+        ${ch.issues.length ? `<details class="ts-issues"><summary>${icon("info", "sm")}${tsNum(ch.total - ch.valid)} dòng bị bỏ qua — xem chi tiết <button type="button" class="btn sm" id="uIss">${icon("download", "sm")}Tải danh sách lỗi</button></summary>
+          <div class="table-wrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Dòng</th><th>Họ tên</th><th>Số điện thoại</th><th>Lý do</th></tr></thead><tbody>${ch.issues.slice(0, 100).map((x) => `<tr><td>${x.line}</td><td>${esc(x.name || "")}</td><td>${esc(x.phone || "")}</td><td style="color:var(--bad)">${esc(x.reason)}</td></tr>`).join("")}</tbody></table></div></details>` : '<div class="ts-alert ok">' + icon("check", "sm") + "Dữ liệu hợp lệ, không có dòng lỗi.</div>"}`}</div>`;
+    $$("[data-map]", el).forEach((s) => (s.onchange = () => {
+      const t = s.value, i = +s.dataset.map;
+      if (t && t !== "data") cfg.map = cfg.map.map((x, k) => (x === t && k !== i ? (cfg.hasHeader ? "data" : "") : x)); // mỗi trường một cột
+      cfg.map[i] = t; st.check = null; draw(); onChange();
+    }));
+    $("#uHdr", el).onchange = (e) => {
+      cfg.hasHeader = e.target.checked;
+      cfg.map = cfg.map.map((t, i) => (e.target.checked ? (t || (String(head[i]).trim() ? "data" : "")) : t === "data" ? "" : t));
+      st.check = null; draw(); onChange();
+    };
+    $("#uReset", el).onclick = () => { st.table = st.cfg = st.check = null; draw(); onChange(); };
+    $("#uIss", el)?.addEventListener("click", (e) => { e.preventDefault(); tsIssuesCsv(ch.issues); });
+  };
+  draw();
+  return draw;
+}
+
+/** Khối phân bổ. st.alloc: { mode, agents:[ids], quotas:{id:n} } */
+function tsAllocator(el, st, members, onChange) {
+  const users = tsUsers();
+  const teams = S.teams || [];
+  st.alloc ||= { mode: "even", agents: members.slice(), quotas: {} };
+  const a = st.alloc;
+  const hasCol = st.cfg?.map?.includes("agent");
+  const valid = st.check?.valid ?? 0;
+  const draw = () => {
+    const q = (a.q || "").toLowerCase();
+    const sumQ = a.agents.reduce((s, id) => s + (+a.quotas[id] || 0), 0);
+    const modes = [
+      ["even", "Chia đều", "Chia vòng lần lượt cho các nhân viên đã chọn — người đang giữ ít data được chia trước"],
+      ["quota", "Theo số lượng", "Nhập số lượng data cho từng nhân viên; phần còn lại vào kho chung"],
+      ["column", "Theo cột trong tệp", hasCol ? "Giao theo cột «Nhân viên phụ trách» (email hoặc tên) — phù hợp danh sách RM/cán bộ quản lý" : "Cần ghép một cột vào trường «Nhân viên phụ trách» ở bước Danh sách khách hàng"],
+      ["pool", "Kho chung", "Không giao trước — nhân viên tự nhận số tiếp theo khi bấm Gọi tiếp (phù hợp đội gọi đồng loạt)"],
+    ];
+    el.innerHTML = `<div class="ts-modes">${modes.map(([k, l, d]) => `<label class="ts-mode ${a.mode === k ? "on" : ""} ${k === "column" && !hasCol ? "dis" : ""}"><input type="radio" name="amode" value="${k}" ${a.mode === k ? "checked" : ""} ${k === "column" && !hasCol ? "disabled" : ""}><b>${l}</b><span>${d}</span></label>`).join("")}</div>
+      <div class="ts-agbox"><div class="ts-agbar"><div class="ts-lbl">Nhân viên thực hiện <span class="muted">(${a.agents.length} đã chọn)</span></div>
+          <div class="ts-agtools">${teams.length ? `<select id="aTeam"><option value="">+ Thêm cả nhóm…</option>${teams.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>` : ""}<div class="mon-search" style="width:200px">${icon("search", "sm")}<input id="aQ" placeholder="Tìm nhân viên…" value="${esc(a.q || "")}"></div>
+          <button type="button" class="btn sm" id="aAll">Chọn tất cả</button><button type="button" class="btn sm" id="aNone">Bỏ chọn</button></div></div>
+        <div class="ts-aglist">${users.filter((u) => !q || u.name.toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q)).map((u) => {
+          const on = a.agents.includes(u.id);
+          const pv = st.check?.allocation?.find((x) => x.agent_id === u.id)?.count;
+          return `<label class="ts-agrow ${on ? "on" : ""}"><input type="checkbox" data-ag="${u.id}" ${on ? "checked" : ""}>${avatar(u.name, null, "sm")}<span class="grow"><b class="ell">${esc(u.name)}</b><small class="muted ell">${esc(teams.find((t) => t.id === u.team_id)?.name || LABELS.role[u.role] || "")}</small></span>
+            ${a.mode === "quota" && on ? `<input type="number" min="0" class="ts-qin" data-qt="${u.id}" value="${a.quotas[u.id] ?? ""}" placeholder="0">` : on && pv != null && a.mode !== "pool" ? `<em>${tsNum(pv)} số</em>` : ""}</label>`;
+        }).join("")}</div></div>
+      <div class="ts-allocsum">${a.mode === "pool" ? `${icon("info", "sm")}<span><b>${tsNum(valid)}</b> số vào kho chung. ${a.agents.length ? `${a.agents.length} nhân viên được tham gia và tự nhận số khi gọi.` : '<b style="color:var(--warn)">Chưa chọn nhân viên tham gia.</b>'}</span>`
+        : a.mode === "quota" ? `${icon("info", "sm")}<span>Đã phân <b>${tsNum(Math.min(sumQ, valid))}</b> / ${tsNum(valid)} số${sumQ > valid ? ` <b style="color:var(--warn)">(vượt ${tsNum(sumQ - valid)} — người cuối nhận ít hơn)</b>` : valid - sumQ > 0 ? ` · <b>${tsNum(valid - sumQ)}</b> số vào kho chung` : ""} <a href="javascript:void 0" id="aEven">Chia đều vào ô số lượng</a></span>`
+        : st.check ? `${icon("check", "sm")}<span>${st.check.allocation.length ? `Giao cho <b>${st.check.allocation.length}</b> nhân viên: ${st.check.allocation.slice(0, 6).map((x) => `${esc(x.agent_name || "")} <b>${tsNum(x.count)}</b>`).join(" · ")}${st.check.allocation.length > 6 ? " …" : ""}` : "Chưa giao cho ai"}${st.check.pool ? ` · <b>${tsNum(st.check.pool)}</b> số vào kho chung` : ""}${st.check.unmatched_agents ? ` · <b style="color:var(--warn)">${tsNum(st.check.unmatched_agents)} dòng không khớp nhân viên nào</b> (vào kho chung)` : ""}</span>` : "Đang tính phân bổ…"}</div>`;
+    $$("input[name=amode]", el).forEach((r) => (r.onchange = () => { a.mode = r.value; draw(); onChange(); }));
+    $$("[data-ag]", el).forEach((c) => (c.onchange = () => { const id = +c.dataset.ag; a.agents = c.checked ? [...new Set([...a.agents, id])] : a.agents.filter((x) => x !== id); draw(); onChange(); }));
+    $$("[data-qt]", el).forEach((i) => { i.onclick = (e) => e.preventDefault(); i.onmousedown = (e) => e.stopPropagation(); i.onchange = () => { a.quotas[i.dataset.qt] = Math.max(0, +i.value || 0); draw(); onChange(); }; });
+    $("#aQ", el).oninput = (e) => { a.q = e.target.value; clearTimeout(a.t); a.t = setTimeout(() => { draw(); const n = $("#aQ", el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 200); };
+    $("#aAll", el).onclick = () => { a.agents = users.map((u) => u.id); draw(); onChange(); };
+    $("#aNone", el).onclick = () => { a.agents = []; draw(); onChange(); };
+    $("#aTeam", el)?.addEventListener("change", (e) => { const tid = +e.target.value; a.agents = [...new Set([...a.agents, ...users.filter((u) => u.team_id === tid).map((u) => u.id)])]; draw(); onChange(); });
+    $("#aEven", el)?.addEventListener("click", () => { const n = a.agents.length; if (!n) return; const per = Math.floor(valid / n), rem = valid % n; a.agents.forEach((id, i) => (a.quotas[id] = per + (i < rem ? 1 : 0))); draw(); onChange(); });
+  };
+  draw();
+  return draw;
+}
+const tsAllocBody = (st) => {
+  const a = st.alloc || { mode: "pool", agents: [], quotas: {} };
+  return { mode: a.mode, agent_ids: a.agents, quotas: a.mode === "quota" ? Object.fromEntries(a.agents.map((id) => [id, +a.quotas[id] || 0]).filter(([, n]) => n > 0)) : {} };
+};
+
+/* ------------------------------------------------------------ TRÌNH TẠO CHIẾN DỊCH (5 bước) */
+async function campaignWizard() {
+  const v = $("#view");
+  if (!isManager()) { v.innerHTML = '<div class="card"><div class="empty">Chỉ quản lý hoặc trưởng nhóm được tạo chiến dịch.</div></div>'; return; }
+  if (!S.teams) S.teams = await api("GET", "/teams").catch(() => []);
+  const today = vnLocal(new Date()).slice(0, 10);
+  const st = {
+    step: 0, c: { name: "", description: "", start_date: today, end_date: "", call_from: "08:00", call_to: "20:00", skip_sunday: true, max_attempts: 3, retry_minutes: 120, reclaim_days: 3, daily_cap: 0, script: "" },
+    table: null, cfg: null, check: null, fname: "", source: "", alloc: null, skipData: false,
+  };
+  const STEPS = ["Thông tin chiến dịch", "Danh sách khách hàng", "Phân bổ nhân viên", "Quy tắc gọi & kịch bản", "Xem lại & kích hoạt"];
+  v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/campaigns" class="muted ts-back">${icon("left", "sm")}Chiến dịch gọi</a><h1>Tạo chiến dịch gọi ra</h1><p>Thiết lập chiến dịch, nhập danh sách khách hàng, phân bổ cho nhân viên và kích hoạt</p></div></div>
+    <div class="ts-wiz"><ol class="ts-steps" id="wSteps"></ol><div class="card ts-wbody"><div id="wBody"></div><div class="ts-wfoot" id="wFoot"></div></div></div>`;
+
+  let checkT = 0;
+  const runCheck = () => {
+    clearTimeout(checkT);
+    if (!st.table || !st.cfg?.map?.includes("phone")) { st.check = null; return; }
+    checkT = setTimeout(async () => {
+      const rows = tsBuildRows(st.table, st.cfg);
+      try { st.check = await api("POST", "/telesale/validate", { rows, source: st.source || null, ...tsAllocBody(st) }); } catch (e) { fail(e); return; }
+      if (st.step === 1 && st.redrawUp) st.redrawUp();
+      if (st.step === 2 && st.redrawAl) st.redrawAl();
+      drawFoot();
+    }, 350);
+  };
+  const keepInfo = () => {
+    const f = $("#wForm"); if (!f) return;
+    const e = f.elements;
+    for (const k of ["name", "description", "start_date", "end_date", "call_from", "call_to", "script", "source"]) if (e[k]) (k === "source" ? (st.source = e[k].value) : (st.c[k] = e[k].value));
+    for (const k of ["max_attempts", "retry_minutes", "reclaim_days", "daily_cap"]) if (e[k]) st.c[k] = +e[k].value || 0;
+    if (e.skip_sunday) st.c.skip_sunday = e.skip_sunday.checked;
+  };
+  const canNext = () => {
+    if (st.step === 0) return st.c.name.trim().length > 0;
+    if (st.step === 1) return st.skipData || (st.check && st.check.valid > 0);
+    if (st.step === 2) return st.skipData ? st.alloc?.agents?.length > 0 || true : (st.alloc?.mode === "pool" || st.alloc?.mode === "column" || st.alloc?.agents?.length > 0);
+    return true;
+  };
+  const drawSteps = () => {
+    $("#wSteps").innerHTML = STEPS.map((l, i) => `<li class="${i === st.step ? "on" : i < st.step ? "done" : ""}" data-go="${i}"><b>${i < st.step ? "✓" : i + 1}</b><span>${l}</span></li>`).join("");
+    $$("#wSteps li", v).forEach((li) => (li.onclick = () => { const i = +li.dataset.go; if (i < st.step) { keepInfo(); st.step = i; draw(); } }));
+  };
+  const drawFoot = () => {
+    const last = st.step === STEPS.length - 1;
+    $("#wFoot").innerHTML = `${st.step ? `<button class="btn" id="wBack">${icon("left", "sm")}Quay lại</button>` : `<a class="btn" href="#/campaigns">Hủy</a>`}<span class="grow"></span>
+      ${last ? `<button class="btn" id="wDraft">Lưu bản nháp</button><button class="btn primary" id="wGo">${icon("play", "sm")}Kích hoạt chiến dịch</button>`
+        : `${st.step === 1 && !st.table ? '<button class="btn" id="wSkip">Bỏ qua — nhập danh sách sau</button>' : ""}<button class="btn primary" id="wNext" ${canNext() ? "" : "disabled"}>Tiếp tục${icon("right", "sm")}</button>`}`;
+    $("#wBack")?.addEventListener("click", () => { keepInfo(); st.step--; draw(); });
+    $("#wNext")?.addEventListener("click", () => { keepInfo(); if (!canNext()) return; st.step++; draw(); });
+    $("#wSkip")?.addEventListener("click", () => { st.skipData = true; st.step++; draw(); });
+    $("#wDraft")?.addEventListener("click", (e) => busy(e.currentTarget, () => create("draft")));
+    $("#wGo")?.addEventListener("click", (e) => busy(e.currentTarget, () => create("running")));
+  };
+  const create = async (status) => {
+    keepInfo();
+    const body = { ...st.c, status, start_date: st.c.start_date || null, end_date: st.c.end_date || null, member_ids: st.alloc?.agents || [] };
+    if (st.table && !st.skipData) body.import = { rows: tsBuildRows(st.table, st.cfg), source: st.source || null, fields: tsFieldsOf(st.table, st.cfg), ...tsAllocBody(st) };
+    if (body.import) body.fields = body.import.fields;
+    const r = await api("POST", "/telesale/campaigns", body);
+    toast(`Đã tạo chiến dịch ${r.code}${r.import ? ` với ${tsNum(r.import.added)} khách hàng` : ""}${status === "running" ? " — đã kích hoạt" : " (bản nháp)"}`);
+    tsBadge();
+    location.hash = `#/campaigns?id=${r.id}`;
+  };
+
+  const draw = () => {
+    drawSteps();
+    const b = $("#wBody");
+    st.redrawUp = st.redrawAl = null;
+    const c = st.c;
+    if (st.step === 0) {
+      b.innerHTML = `<form id="wForm" class="form" onsubmit="return false">
+        <div class="full ts-wh"><h2>Thông tin chiến dịch</h2><p class="muted">Mã chiến dịch được tạo tự động khi lưu.</p></div>
+        <label class="full">Tên chiến dịch <b style="color:var(--bad)">*</b><input name="name" maxlength="200" value="${esc(c.name)}" placeholder="VD: Bán chéo thẻ tín dụng – KH tiết kiệm đáo hạn Q1/2027" autofocus></label>
+        <label class="full">Mục tiêu / mô tả<textarea name="description" rows="2" maxlength="1000" placeholder="Sản phẩm, ưu đãi, đối tượng khách hàng, chỉ tiêu...">${esc(c.description)}</textarea></label>
+        <label>Ngày bắt đầu<input name="start_date" type="date" value="${esc(c.start_date)}"></label>
+        <label>Ngày kết thúc <span class="muted">(để trống = liên tục)</span><input name="end_date" type="date" value="${esc(c.end_date)}"></label>
+        <label>Giờ được gọi — từ<input name="call_from" type="time" value="${esc(c.call_from)}"></label>
+        <label>đến<input name="call_to" type="time" value="${esc(c.call_to)}"></label>
+        <label class="ts-chk"><input type="checkbox" name="skip_sunday" ${c.skip_sunday ? "checked" : ""}> Không gọi vào Chủ nhật</label></form>`;
+      $("input[name=name]", b).oninput = (e) => { c.name = e.target.value; drawFoot(); };
+      $("input[name=name]", b).focus();
+    } else if (st.step === 1) {
+      b.innerHTML = `<div class="ts-wh"><h2>Danh sách khách hàng</h2><p class="muted">Nhập tệp Excel / CSV danh sách khách hàng cần gọi. Hệ thống tự nhận cột, kiểm tra số điện thoại, loại trùng và số trong danh sách không gọi, nối với hồ sơ CRM sẵn có.</p></div>
+        <div id="wUp"></div><form id="wForm" onsubmit="return false" class="form" style="margin-top:12px"><label>Nguồn data <span class="muted">(ghi cho các dòng không có cột Nguồn)</span><input name="source" value="${esc(st.source)}" placeholder="VD: Data KH tiết kiệm đáo hạn T01/2027"></label></form>`;
+      st.redrawUp = tsUploader($("#wUp"), st, () => { runCheck(); drawFoot(); });
+      $("input[name=source]", b).onchange = (e) => { st.source = e.target.value; runCheck(); };
+      if (st.table && !st.check) runCheck();
+    } else if (st.step === 2) {
+      b.innerHTML = `<div class="ts-wh"><h2>Phân bổ cho nhân viên</h2><p class="muted">${st.skipData ? "Chọn nhân viên tham gia chiến dịch. Danh sách khách hàng sẽ nhập và phân bổ sau trong Kho data." : `Chia <b>${tsNum(st.check?.valid || 0)}</b> khách hàng hợp lệ cho nhân viên thực hiện gọi. Nhân viên được chọn tự động tham gia chiến dịch.`}</p></div><div id="wAl"></div>`;
+      if (st.skipData) st.alloc ||= { mode: "pool", agents: [], quotas: {} };
+      st.redrawAl = tsAllocator($("#wAl"), st, [], () => { if (!st.skipData) runCheck(); drawFoot(); });
+      if (st.skipData) $$(".ts-modes,.ts-allocsum", b).forEach((x) => x.classList.add("hidden"));
+      runCheck();
+    } else if (st.step === 3) {
+      const fields = st.table && !st.skipData ? tsFieldsOf(st.table, st.cfg) : [];
+      b.innerHTML = `<form id="wForm" class="form" onsubmit="return false">
+        <div class="full ts-wh"><h2>Quy tắc gọi &amp; kịch bản</h2><p class="muted">Hệ thống tự lên lịch gọi lại và thu hồi data theo quy tắc này.</p></div>
+        <label>Số lần gọi tối đa khi không nghe máy / máy bận<input name="max_attempts" type="number" min="1" max="20" value="${c.max_attempts}"></label>
+        <label>Gọi lại tự động sau (phút)<input name="retry_minutes" type="number" min="5" max="10080" value="${c.retry_minutes}"></label>
+        <label>Thu hồi data đã giao mà chưa gọi sau (ngày, 0 = không)<input name="reclaim_days" type="number" min="0" max="365" value="${c.reclaim_days}"></label>
+        <label>Data mới tối đa mỗi nhân viên/ngày (0 = không giới hạn)<input name="daily_cap" type="number" min="0" max="5000" value="${c.daily_cap}"></label>
+        <label class="full">Kịch bản gọi <span class="muted">— mỗi bước cách nhau một dòng trống; nhân viên thấy từng bước khi gọi</span>
+          <textarea name="script" rows="9" placeholder="Chào anh/chị [tên], em là ... từ ...&#10;&#10;Xác minh thông tin khách hàng...&#10;&#10;Giới thiệu sản phẩm / ưu đãi...&#10;&#10;Xử lý từ chối: nếu khách nói 'để suy nghĩ'...&#10;&#10;Chốt & hẹn bước tiếp theo...">${esc(c.script)}</textarea></label>
+        ${fields.length ? `<div class="full"><div class="ts-lbl">Thông tin khách hiển thị cho nhân viên khi gọi</div><div class="ts-fchips">${["Mã khách hàng", "Họ tên", "Số điện thoại", ...fields].map((f) => `<span>${esc(f)}</span>`).join("")}</div></div>` : ""}</form>`;
+    } else {
+      const ch = st.check, a = st.alloc || { agents: [] };
+      const MODE = { even: "Chia đều", quota: "Theo số lượng từng người", column: "Theo cột «Nhân viên phụ trách» trong tệp", pool: "Kho chung — nhân viên tự nhận", agent: "Giao một người" };
+      const row = (k, val) => `<dt>${k}</dt><dd>${val}</dd>`;
+      b.innerHTML = `<div class="ts-wh"><h2>Xem lại &amp; kích hoạt</h2><p class="muted">Kiểm tra lần cuối trước khi tạo. Chiến dịch <b>kích hoạt</b> thì nhân viên thấy ngay trong màn Gọi tiếp; <b>bản nháp</b> thì chưa ai gọi được.</p></div>
+        <div class="ts-review">
+          <div class="ts-rv"><h3>${icon("target", "sm")}Chiến dịch <a href="javascript:void 0" data-to="0">Sửa</a></h3><dl class="kv">${row("Tên", `<b>${esc(c.name)}</b>`)}${c.description ? row("Mục tiêu", esc(c.description)) : ""}${row("Thời gian", `${c.start_date ? fmtDate(c.start_date) : "…"} – ${c.end_date ? fmtDate(c.end_date) : "liên tục"}`)}${row("Giờ gọi", `${esc(c.call_from)} – ${esc(c.call_to)}${c.skip_sunday ? " · trừ Chủ nhật" : ""}`)}</dl></div>
+          <div class="ts-rv"><h3>${icon("users", "sm")}Danh sách khách hàng <a href="javascript:void 0" data-to="1">Sửa</a></h3>${st.skipData || !ch ? '<p class="muted">Chưa nhập — nhập sau trong Kho data &amp; phân bổ.</p>' : `<dl class="kv">${row("Tệp", esc(st.fname))}${row("Sẽ nhập", `<b style="color:var(--ok)">${tsNum(ch.valid)}</b> khách hàng`)}${row("Bỏ qua", `${tsNum(ch.total - ch.valid)} dòng (số sai ${ch.invalid}, trùng ${ch.duplicate_in_file}, không gọi ${ch.dnc})`)}${row("Đã có hồ sơ CRM", tsNum(ch.linked))}${row("Trường thông tin thêm", esc(tsFieldsOf(st.table, st.cfg).join(", ") || "—"))}</dl>`}</div>
+          <div class="ts-rv"><h3>${icon("route", "sm")}Phân bổ <a href="javascript:void 0" data-to="2">Sửa</a></h3><dl class="kv">${row("Nhân viên tham gia", a.agents.length ? `${a.agents.length} người` : '<b style="color:var(--warn)">Chưa chọn</b>')}${!st.skipData && ch ? row("Cách phân bổ", MODE[a.mode] || a.mode) + row("Kết quả", `${ch.allocation.map((x) => `${esc(x.agent_name || "")} <b>${tsNum(x.count)}</b>`).join(" · ") || "—"}${ch.pool ? ` · kho chung <b>${tsNum(ch.pool)}</b>` : ""}`) : ""}</dl></div>
+          <div class="ts-rv"><h3>${icon("settings", "sm")}Quy tắc <a href="javascript:void 0" data-to="3">Sửa</a></h3><dl class="kv">${row("Không nghe máy", `gọi lại sau ${c.retry_minutes} phút, tối đa ${c.max_attempts} lần`)}${row("Thu hồi data", c.reclaim_days ? `sau ${c.reclaim_days} ngày chưa gọi` : "không")}${row("Giới hạn nhận", c.daily_cap ? `${c.daily_cap} data mới/người/ngày` : "không giới hạn")}${row("Kịch bản", c.script ? `${c.script.split(/\n\s*\n/).filter((x) => x.trim()).length} bước` : '<span class="muted">chưa có</span>')}</dl></div>
+        </div>
+        ${!a.agents.length ? `<div class="ts-alert bad">${icon("info", "sm")}Chưa có nhân viên tham gia — chiến dịch kích hoạt nhưng chưa ai gọi được.</div>` : ""}`;
+      $$("[data-to]", b).forEach((x) => (x.onclick = () => { st.step = +x.dataset.to; draw(); }));
+    }
+    drawFoot();
+  };
+  draw();
+}
+
+/* nhập thêm danh sách vào chiến dịch có sẵn (Kho data) */
+function importModal(c, done) {
+  const st = { table: null, cfg: null, check: null, fname: "", source: "", alloc: { mode: c.member_ids.length ? "even" : "pool", agents: c.member_ids.slice(), quotas: {} }, step: 0 };
+  const m = openModal(`<div class="m-head"><h2>Nhập danh sách khách hàng — ${esc(c.code || "")} ${esc(c.name)}</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div>
+    <div class="m-body"><div class="seg ts-msteps"><button class="on" data-s="0">1. Tệp &amp; kiểm tra</button><button data-s="1">2. Phân bổ</button></div><div id="iBody"></div></div>
+    <div class="m-foot"><span class="muted grow" id="iSum"></span><button type="button" class="btn" data-close>Hủy</button><button class="btn" id="iPrev" style="display:none">Quay lại</button><button class="btn primary" id="iGo" disabled>Tiếp tục</button></div>`, true);
+  m.classList.add("xwide");
+  let t = 0;
+  const check = () => {
+    clearTimeout(t);
+    if (!st.table || !st.cfg?.map?.includes("phone")) { st.check = null; foot(); return; }
+    t = setTimeout(async () => {
+      try { st.check = await api("POST", "/telesale/validate", { campaign_id: c.id, rows: tsBuildRows(st.table, st.cfg), source: st.source || null, ...tsAllocBody(st) }); } catch (e) { fail(e); return; }
+      st.redraw?.(); foot();
+    }, 350);
+  };
+  const foot = () => {
+    $("#iSum", m).textContent = st.check ? `${tsNum(st.check.valid)} / ${tsNum(st.check.total)} dòng hợp lệ` : "";
+    $("#iGo", m).disabled = !(st.check && st.check.valid > 0);
+    $("#iGo", m).textContent = st.step ? `Nhập ${tsNum(st.check?.valid || 0)} khách hàng` : "Tiếp tục";
+    $("#iPrev", m).style.display = st.step ? "" : "none";
+    $$(".ts-msteps button", m).forEach((b) => b.classList.toggle("on", +b.dataset.s === st.step));
+  };
+  const draw = () => {
+    const b = $("#iBody", m);
+    if (st.step === 0) {
+      b.innerHTML = '<div id="iUp"></div><div class="form" style="margin-top:10px"><label>Nguồn data (cho dòng không có cột Nguồn)<input id="iSrc" placeholder="VD: Data tháng 01/2027"></label></div>';
+      $("#iSrc", b).value = st.source; $("#iSrc", b).onchange = (e) => { st.source = e.target.value; check(); };
+      st.redraw = tsUploader($("#iUp", b), st, check, { campaign: true });
+    } else st.redraw = tsAllocator(b, st, c.member_ids, check);
+    foot();
+  };
+  $("#iPrev", m).onclick = () => { st.step = 0; draw(); };
+  $$(".ts-msteps button", m).forEach((x) => (x.onclick = () => { if (+x.dataset.s === 1 && !(st.check && st.check.valid)) return; st.step = +x.dataset.s; draw(); }));
+  $("#iGo", m).onclick = (e) => {
+    if (!st.step) { st.step = 1; draw(); check(); return; }
+    busy(e.currentTarget, async () => {
+      const r = await api("POST", `/telesale/campaigns/${c.id}/import`, { rows: tsBuildRows(st.table, st.cfg), source: st.source || null, fields: tsFieldsOf(st.table, st.cfg), ...tsAllocBody(st) });
+      closeModal();
+      toast(`Đã nhập ${tsNum(r.added)} khách hàng${r.allocation.length ? ` · giao cho ${r.allocation.length} nhân viên` : ""}${r.pool ? ` · ${tsNum(r.pool)} vào kho chung` : ""}${r.total - r.added ? ` · bỏ qua ${tsNum(r.total - r.added)} dòng` : ""}`);
+      done();
+    });
+  };
+  draw();
 }
 
 async function viewTsData(params) {
@@ -414,7 +765,7 @@ async function viewTsData(params) {
     const s = c.stats;
     const chips = [["", "Tất cả", s.total], ["unassigned", "Chưa giao", s.fresh], ["assigned", "Đã giao, chưa gọi", s.assigned], ["retry", "Gọi lại tự động", s.retry], ["callback", "Hẹn gọi lại", s.callback], ["done", "Đã xong", s.done], ["dnc", "Không gọi", s.dnc]];
     body.innerHTML = `<div class="card ts-dhead"><div class="ts-drow">
-        <label class="ts-csel">Chiến dịch<select id="dCamp">${camps.map((x) => `<option value="${x.id}" ${x.id === st.camp ? "selected" : ""}>${esc(x.name)} · ${TS_STATUS[x.status]}</option>`).join("")}</select></label>
+        <label class="ts-csel">Chiến dịch<select id="dCamp">${camps.map((x) => `<option value="${x.id}" ${x.id === st.camp ? "selected" : ""}>${esc(x.code ? x.code + " · " : "")}${esc(x.name)} · ${TS_STATUS[x.status]}</option>`).join("")}</select></label>
         <div class="ts-dacts"><button class="btn primary" id="dImp">${icon("upload", "sm")}Nhập Excel / CSV</button><button class="btn" id="dCrm">${icon("users", "sm")}Lấy từ CRM</button>
         <button class="btn" id="dDist">${icon("route", "sm")}Chia đều</button><button class="btn" id="dRec">${icon("refresh", "sm")}Thu hồi</button></div></div>
         <div class="ts-chips">${chips.map(([k, l, n]) => `<button class="qchip ${st.state === k ? "on" : ""}" data-state="${k}" ${n ? "" : "data-zero"}>${l}<span>${tsNum(n)}</span></button>`).join("")}</div>
@@ -455,8 +806,8 @@ async function viewTsData(params) {
     const pages = Math.max(1, Math.ceil(r.total / r.size));
     t.innerHTML = r.items.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th style="width:34px"><input type="checkbox" id="dAll"></th><th>Khách</th><th>Điện thoại</th><th>Nguồn / thông tin</th><th>Trạng thái</th><th>Kết quả gần nhất</th><th>Nhân viên</th><th>Lần gọi</th><th>Cập nhật</th></tr></thead><tbody>
       ${r.items.map((x) => `<tr><td><input type="checkbox" class="dChk" value="${x.id}" ${st.sel.has(x.id) ? "checked" : ""}></td>
-        <td><b>${esc(x.name)}</b>${x.lead_id || x.customer_id ? ` <a href="javascript:void 0" class="ts-crm" data-crm="${x.customer_id ? "customer" : "lead"}:${x.customer_id || x.lead_id}" title="Mở hồ sơ CRM">${x.customer_id ? "KH" : "KTN"}</a>` : ""}</td>
-        <td>${telLink(x.phone)}</td><td class="t2"><div class="ell" style="max-width:240px">${esc([x.source, x.info].filter(Boolean).join(" · ") || "—")}</div></td>
+        <td><b>${esc(x.name)}</b>${x.external_id ? `<div class="muted ts-sub">${esc(x.external_id)}</div>` : ""}${x.lead_id || x.customer_id ? ` <a href="javascript:void 0" class="ts-crm" data-crm="${x.customer_id ? "customer" : "lead"}:${x.customer_id || x.lead_id}" title="Mở hồ sơ CRM">${x.customer_id ? "KH" : "KTN"}</a>` : ""}</td>
+        <td>${telLink(x.phone)}${x.phone2 ? `<div class="ts-sub">${telLink(x.phone2)}</div>` : ""}</td><td class="t2"><div class="ell" style="max-width:240px">${esc([x.source, x.info].filter(Boolean).join(" · ") || "—")}</div></td>
         <td>${pill(TS_STATE_PILL[x.state] || "low", x.state_label)}${x.state === "callback" && x.next_call_at ? `<div class="muted ts-sub">${tsWhen(x.next_call_at)}</div>` : x.state === "retry" && x.next_call_at ? `<div class="muted ts-sub">gọi lại ${tsWhen(x.next_call_at)}</div>` : ""}</td>
         <td>${x.last_result ? pill(TS_RES_PILL[x.last_result] || "low", x.last_result_label) : '<span class="muted">—</span>'}${x.note ? `<div class="muted ts-sub ell" style="max-width:220px" title="${esc(x.note)}">${esc(x.note)}</div>` : ""}</td>
         <td>${x.agent_name ? esc(x.agent_name) : '<span class="muted">Kho chung</span>'}</td><td>${x.attempts}</td><td class="t2">${ago(x.updated_at)}</td></tr>`).join("")}</tbody></table></div>
@@ -471,53 +822,6 @@ async function viewTsData(params) {
     syncBulk();
   };
   draw();
-}
-
-function importModal(c, done) {
-  let rows = [], parsed = null;
-  const m = openModal(`<div class="m-head"><h2>Nhập data vào «${esc(c.name)}»</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div>
-    <div class="m-body">
-      <p class="muted" style="margin-top:0">Chọn tệp <b>CSV</b> (Excel: Tệp → Lưu thành → CSV UTF-8) hoặc <b>dán trực tiếp</b> các cột từ Excel/Google Sheets. Dòng đầu nên là tiêu đề: <code>Họ tên, Số điện thoại, Email, Ghi chú, Nguồn</code>. Số trùng trong chiến dịch, số sai và số trong danh sách không gọi sẽ được bỏ qua.</p>
-      <div class="row" style="gap:8px;margin-bottom:8px"><label class="btn" style="flex-direction:row;color:var(--text)">${icon("upload", "sm")}Chọn tệp CSV<input type="file" id="iFile" accept=".csv,.tsv,.txt" hidden></label><span class="muted" id="iFname"></span></div>
-      <textarea id="iText" rows="7" placeholder="Họ tên&#9;Số điện thoại&#9;Ghi chú&#10;Nguyễn Văn A&#9;0901234567&#9;Khách cũ 2025&#10;..." style="width:100%;font-family:ui-monospace,monospace;font-size:12.5px"></textarea>
-      <div id="iPrev" class="ts-prev"></div>
-      <div class="form" style="margin-top:12px">
-        <label>Nguồn data (áp dụng khi tệp không có cột Nguồn)<input id="iSrc" placeholder="VD: Facebook Ads T12, Khách cũ 2025"></label>
-        <label>Giao ngay cho<select id="iTo"><option value="">— Để trong kho chung —</option>${tsUsers().filter((u) => c.member_ids.includes(u.id)).map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select></label>
-      </div>
-    </div>
-    <div class="m-foot"><button type="button" class="btn" data-close>Hủy</button><button class="btn primary" id="iGo" disabled>Nhập data</button></div>`, true);
-  const preview = () => {
-    const tbl = tsParseTable($("#iText", m).value);
-    if (!tbl.length) { $("#iPrev", m).innerHTML = ""; $("#iGo", m).disabled = true; return; }
-    parsed = tsMapCols(tbl[0], tbl);
-    const body = parsed.hasHeader ? tbl.slice(1) : tbl;
-    const { map } = parsed;
-    rows = body.map((r) => ({ name: r[map.name] ?? "", phone: r[map.phone] ?? "", email: map.email != null ? r[map.email] : null, info: map.info != null ? r[map.info] : null, source: map.source != null ? r[map.source] : null }));
-    const okN = rows.filter((x) => (x.phone || "").replace(/\D/g, "").length >= 8).length;
-    const head = tbl[0];
-    const colSel = (k, l) => `<label>${l}<select data-col="${k}"><option value="">— không có —</option>${head.map((h, i) => `<option value="${i}" ${map[k] === i ? "selected" : ""}>${esc(parsed.hasHeader ? h : `Cột ${i + 1} (${h})`)}</option>`).join("")}</select></label>`;
-    $("#iPrev", m).innerHTML = `<div class="ts-cols">${colSel("name", "Cột họ tên")}${colSel("phone", "Cột số điện thoại *")}${colSel("email", "Cột email")}${colSel("info", "Cột ghi chú")}${colSel("source", "Cột nguồn")}</div>
-      <p class="${map.phone == null ? "" : "muted"}" style="${map.phone == null ? "color:var(--bad)" : ""}">${map.phone == null ? "Chưa xác định được cột số điện thoại — chọn ở trên." : `${tsNum(rows.length)} dòng · ${tsNum(okN)} dòng có số điện thoại hợp lệ`}</p>
-      <div class="table-wrap" style="max-height:180px"><table class="tbl"><thead><tr><th>Họ tên</th><th>Điện thoại</th><th>Ghi chú</th></tr></thead><tbody>${rows.slice(0, 5).map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.phone)}</td><td class="t2">${esc(x.info || "")}</td></tr>`).join("")}</tbody></table></div>`;
-    $$("[data-col]", m).forEach((s) => (s.onchange = () => { parsed.map[s.dataset.col] = s.value === "" ? undefined : +s.value; const mp = parsed.map; rows = body.map((r) => ({ name: r[mp.name] ?? "", phone: r[mp.phone] ?? "", email: mp.email != null ? r[mp.email] : null, info: mp.info != null ? r[mp.info] : null, source: mp.source != null ? r[mp.source] : null })); $("#iGo", m).disabled = mp.phone == null; }));
-    $("#iGo", m).disabled = map.phone == null || !okN;
-  };
-  $("#iText", m).oninput = () => { clearTimeout(m.t); m.t = setTimeout(preview, 250); };
-  $("#iFile", m).onchange = async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    $("#iFname", m).textContent = f.name;
-    const buf = await f.arrayBuffer();
-    let txt = new TextDecoder("utf-8").decode(buf);
-    if (txt.includes("\uFFFD")) txt = new TextDecoder("windows-1258").decode(buf); // tệp CSV lưu bằng bảng mã Windows
-    $("#iText", m).value = txt; preview();
-  };
-  $("#iGo", m).onclick = (e) => busy(e.currentTarget, async () => {
-    const r = await api("POST", `/telesale/campaigns/${c.id}/import`, { rows, source: $("#iSrc", m).value || null, assign_to: $("#iTo", m).value ? +$("#iTo", m).value : null });
-    closeModal();
-    toast(`Đã nhập ${r.added} số${r.duplicate ? ` · ${r.duplicate} trùng` : ""}${r.invalid ? ` · ${r.invalid} số sai` : ""}${r.dnc ? ` · ${r.dnc} trong danh sách không gọi` : ""}${r.linked ? ` · ${r.linked} số đã có trong CRM` : ""}`);
-    done();
-  });
 }
 
 function crmModal(c, done) {

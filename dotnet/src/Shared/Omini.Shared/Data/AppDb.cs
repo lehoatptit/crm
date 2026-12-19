@@ -233,12 +233,14 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<TsCampaign>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Description).HasMaxLength(1000); e.Property(x => x.Status).HasMaxLength(10);
+            e.Property(x => x.Code).HasMaxLength(30); e.Property(x => x.Fields).HasMaxLength(4000);
             e.Property(x => x.Members).HasMaxLength(2000); e.Property(x => x.CallFrom).HasMaxLength(5); e.Property(x => x.CallTo).HasMaxLength(5);
             e.HasIndex(x => x.Status);
         });
         b.Entity<TsContact>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.Phone).HasMaxLength(40); e.Property(x => x.PhoneTail).HasMaxLength(12);
+            e.Property(x => x.Phone2).HasMaxLength(40); e.Property(x => x.ExternalId).HasMaxLength(64); e.HasIndex(x => x.ExternalId);
             e.Property(x => x.Email).HasMaxLength(200); e.Property(x => x.Info).HasMaxLength(1000); e.Property(x => x.Source).HasMaxLength(100);
             e.Property(x => x.State).HasMaxLength(10); e.Property(x => x.LastResult).HasMaxLength(20); e.Property(x => x.Note).HasMaxLength(1000);
             e.HasIndex(x => new { x.CampaignId, x.PhoneTail }).IsUnique();

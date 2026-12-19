@@ -362,6 +362,7 @@ public class PbxExtension
 public class TsCampaign
 {
     public int Id { get; set; }
+    public string? Code { get; set; }                 // mã chiến dịch, vd. CD2612-0007
     public string Name { get; set; } = "";
     public string? Description { get; set; }
     public string Status { get; set; } = "draft";     // draft | running | paused | ended
@@ -369,6 +370,7 @@ public class TsCampaign
     public DateOnly? EndDate { get; set; }
     public string? Members { get; set; }              // id nhân viên tham gia, "1,2,3"
     public string? Script { get; set; }               // kịch bản gọi (mỗi đoạn cách nhau một dòng trống)
+    public string? Fields { get; set; }               // tên các trường thông tin thêm của khách (JSON mảng), theo thứ tự cột khi nhập
     public int MaxAttempts { get; set; } = 3;         // số lần gọi tối đa khi không nghe máy / máy bận
     public int RetryMinutes { get; set; } = 120;      // gọi lại tự động sau bao lâu
     public int ReclaimDays { get; set; } = 3;         // data đã chia mà chưa gọi sau N ngày → trả về kho chung
@@ -389,8 +391,11 @@ public class TsContact
     public string Name { get; set; } = "";
     public string Phone { get; set; } = "";
     public string PhoneTail { get; set; } = "";
+    public string? Phone2 { get; set; }               // số phụ
+    public string? ExternalId { get; set; }           // mã khách hàng của đơn vị (CIF, mã hợp đồng...)
     public string? Email { get; set; }
-    public string? Info { get; set; }                 // thông tin thêm khi nhập (sản phẩm cũ, khu vực...)
+    public string? Info { get; set; }                 // ghi chú khi nhập (sản phẩm cũ, khu vực...)
+    public string? Data { get; set; }                 // các trường thông tin thêm (JSON {tên: giá trị})
     public string? Source { get; set; }
     public int? LeadId { get; set; }
     public int? CustomerId { get; set; }
