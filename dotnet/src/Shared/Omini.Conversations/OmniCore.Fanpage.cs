@@ -151,20 +151,24 @@ public partial class OmniCore
         days = Math.Clamp(days, 1, 90);
         if (!fresh && OverviewCache.TryGetValue(days, out var hit) && Clock.Now - hit.At < TimeSpan.FromMinutes(5)) return hit.Data;
         var pid = (await PageId()).NullIfEmpty() ?? "me";
-        var since = DateTimeOffset.UtcNow.AddDays(-days);
-        var o = new JsonObject { ["days"] = days };
+        var vnNow = Clock.VnNow;
+        var curFirst = vnNow.Date.AddDays(-(days - 1)).ToString("yyyy-MM-dd");      // ngày đầu của kỳ hiện tại (giờ VN)
+        var since = DateTimeOffset.UtcNow.AddDays(-days * 2);                         // lấy gấp đôi để so với kỳ trước
+        var o = new JsonObject { ["days"] = days, ["from"] = curFirst, ["to"] = vnNow.ToString("yyyy-MM-dd") };
 
-        var page = await Graph(HttpMethod.Get, pid, new() { ["fields"] = "id,name,followers_count,fan_count,picture{url},link" });
+        var page = await Graph(HttpMethod.Get, pid, new() { ["fields"] = "id,name,followers_count,fan_count,picture.type(large){url},cover{source},link,category,about" });
         o["page"] = new JsonObject
         {
             ["id"] = page.Str("id"), ["name"] = page.Str("name"), ["followers"] = page["followers_count"]?.DeepClone() ?? page["fan_count"]?.DeepClone(),
-            ["picture"] = S(page["picture"]?["data"]?["url"]), ["link"] = page.Str("link"),
+            ["picture"] = S(page["picture"]?["data"]?["url"]), ["cover"] = S(page["cover"]?["source"]), ["link"] = page.Str("link"), ["category"] = page.Str("category"), ["about"] = page.Str("about").Trunc(200),
         };
 
-        // bài trong kỳ + tương tác (không cần quyền read_insights)
-        var posts = new JsonArray();
-        var hours = new Dictionary<int, (int Posts, long Eng)>();
+        // ---- bài đăng + tương tác (không cần read_insights)
+        var cur = new List<JsonObject>();
+        int prevPosts = 0; long prevEng = 0;
+        var hourEng = new double[24]; var hourN = new int[24]; var dowEng = new double[7]; var dowN = new int[7];
         var byDay = new SortedDictionary<string, long>();
+        long rx = 0, cm = 0, sh = 0;
         try
         {
             var res = await Graph(HttpMethod.Get, $"{pid}/posts", new()
@@ -176,36 +180,39 @@ public partial class OmniCore
             {
                 var r = p["reactions"]?["summary"]?["total_count"]?.GetValue<int>() ?? 0;
                 var c = p["comments"]?["summary"]?["total_count"]?.GetValue<int>() ?? 0;
-                var sh = p["shares"]?["count"]?.GetValue<int>() ?? 0;
+                var shr = p["shares"]?["count"]?.GetValue<int>() ?? 0;
                 var at = ParseTime(p["created_time"]) + Clock.Vn;
+                var eng = r + c + shr;
+                hourEng[at.Hour] += eng; hourN[at.Hour]++;
+                var dw = ((int)at.DayOfWeek + 6) % 7; dowEng[dw] += eng; dowN[dw]++;
+                if (string.CompareOrdinal(at.ToString("yyyy-MM-dd"), curFirst) < 0) { prevPosts++; prevEng += eng; continue; }
                 var local = await db.FbPosts.AsNoTracking().Where(x => x.FbId == p.Str("id")).Select(x => (int?)x.Id).FirstOrDefaultAsync();
-                posts.Add(new JsonObject
+                cur.Add(new JsonObject
                 {
                     ["fb_id"] = p.Str("id"), ["id"] = local, ["message"] = p.Str("message").Trunc(160), ["picture"] = p.Str("full_picture"), ["permalink"] = p.Str("permalink_url"),
-                    ["created_time"] = J.Iso(at - Clock.Vn), ["reactions"] = r, ["comments"] = c, ["shares"] = sh, ["engagement"] = r + c + sh,
+                    ["created_time"] = J.Iso(at - Clock.Vn), ["reactions"] = r, ["comments"] = c, ["shares"] = shr, ["engagement"] = eng,
                 });
-                var h = hours.GetValueOrDefault(at.Hour); hours[at.Hour] = (h.Posts + 1, h.Eng + r + c + sh);
-                var dk = at.ToString("yyyy-MM-dd"); byDay[dk] = byDay.GetValueOrDefault(dk) + r + c + sh;
+                rx += r; cm += c; sh += shr;
+                var dk = at.ToString("yyyy-MM-dd"); byDay[dk] = byDay.GetValueOrDefault(dk) + eng;
             }
         }
         catch (ChannelError e) { o["posts_error"] = e.Message; }
-        o["top_posts"] = new JsonArray(posts.OfType<JsonObject>().OrderByDescending(x => x["engagement"]!.GetValue<int>()).Take(5).Select(x => (JsonNode)x.DeepClone()).ToArray());
-        o["engagement"] = posts.OfType<JsonObject>().Sum(x => x["engagement"]!.GetValue<int>());
-        o["post_count"] = posts.Count;
-        o["best_hours"] = new JsonArray(hours.OrderByDescending(x => (double)x.Value.Eng / x.Value.Posts).Take(3).Select(x => (JsonNode)x.Key).ToArray());
+        o["top_posts"] = new JsonArray(cur.OrderByDescending(x => x["engagement"]!.GetValue<int>()).Take(5).Select(x => (JsonNode)x.DeepClone()).ToArray());
+        o["engagement"] = rx + cm + sh;
+        o["post_count"] = cur.Count;
+        o["breakdown"] = new JsonObject { ["reactions"] = rx, ["comments"] = cm, ["shares"] = sh };
+        o["hours"] = new JsonArray(Enumerable.Range(0, 24).Select(h => (JsonNode)(hourN[h] == 0 ? 0 : Math.Round(hourEng[h] / hourN[h], 1))).ToArray());
+        o["weekdays"] = new JsonArray(Enumerable.Range(0, 7).Select(d => (JsonNode)(dowN[d] == 0 ? 0 : Math.Round(dowEng[d] / dowN[d], 1))).ToArray());
+        o["best_hours"] = new JsonArray(Enumerable.Range(0, 24).Where(h => hourN[h] > 0).OrderByDescending(h => hourEng[h] / hourN[h]).Take(3).Select(h => (JsonNode)h).ToArray());
 
-        // thống kê của Facebook (cần quyền read_insights) — lượt tiếp cận theo ngày.
-        // Meta đổi / ngừng chỉ số theo thời gian → thử từng chỉ số (mới trước, cũ sau), mỗi chỉ số một lệnh gọi riêng.
-        var series = new JsonArray();
+        // ---- thống kê Facebook (cần read_insights): thử từng chỉ số — Meta đổi / ngừng chỉ số theo thời gian
         var reach = new SortedDictionary<string, long>();
-        var eng = new SortedDictionary<string, long>();
+        var engI = new SortedDictionary<string, long>();
         var errors = new List<string>();
-        var tried = new List<string>();
         async Task Metric(string[] names, SortedDictionary<string, long> into)
         {
             foreach (var name in names)
             {
-                tried.Add(name);
                 try
                 {
                     var ins = await Graph(HttpMethod.Get, $"{pid}/insights", new()
@@ -226,10 +233,16 @@ public partial class OmniCore
             }
         }
         await Metric(["page_total_media_view_unique", "page_impressions_unique", "page_views_total"], reach);
-        await Metric(["page_post_engagements", "page_total_actions"], eng);
-        foreach (var d in reach.Keys.Union(eng.Keys).Order())
-            series.Add(new JsonObject { ["day"] = d, ["reach"] = reach.Count > 0 ? reach.GetValueOrDefault(d) : null, ["engagement"] = eng.Count > 0 ? eng.GetValueOrDefault(d) : null });
-        o["reach"] = reach.Values.Sum();
+        await Metric(["page_post_engagements", "page_total_actions"], engI);
+        var series = new JsonArray();
+        long reachCur = 0, reachPrev = 0;
+        foreach (var d in reach.Keys.Union(engI.Keys).Order())
+        {
+            if (string.CompareOrdinal(d, curFirst) < 0) { reachPrev += reach.GetValueOrDefault(d); continue; }
+            reachCur += reach.GetValueOrDefault(d);
+            series.Add(new JsonObject { ["day"] = d, ["reach"] = reach.Count > 0 ? reach.GetValueOrDefault(d) : null, ["engagement"] = engI.Count > 0 ? engI.GetValueOrDefault(d) : byDay.GetValueOrDefault(d) });
+        }
+        o["reach"] = reachCur;
         o["insights"] = reach.Count > 0;
         if (reach.Count == 0)
         {
@@ -238,18 +251,25 @@ public partial class OmniCore
             o["insights_error"] = perm ? "Facebook từ chối vì thiếu quyền read_insights" : errors.FirstOrDefault() ?? "Facebook không trả số liệu";
             o["insights_detail"] = new JsonArray(errors.Select(x => (JsonNode)x).ToArray());
             log.LogWarning("fanpage.insights unavailable: {Err}", string.Join(" | ", errors));
-            foreach (var (d, v) in byDay) series.Add(new JsonObject { ["day"] = d, ["reach"] = null, ["engagement"] = v });
+            series.Clear();
+            for (var i = days - 1; i >= 0; i--) { var d = vnNow.Date.AddDays(-i).ToString("yyyy-MM-dd"); series.Add(new JsonObject { ["day"] = d, ["reach"] = null, ["engagement"] = byDay.GetValueOrDefault(d) }); }
         }
         o["series"] = series;
+        o["prev"] = new JsonObject { ["reach"] = reachPrev, ["engagement"] = prevEng, ["posts"] = prevPosts };
 
-        // số liệu trong CRM
+        // ---- số liệu trong CRM
         var from = Clock.Now - TimeSpan.FromDays(days);
         o["pending_comments"] = await db.FbComments.CountAsync(x => !x.IsPage && x.Status == "new");
         var replied = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.RepliedAt != null && x.CreatedTime >= from).Select(x => new { x.CreatedTime, x.RepliedAt }).ToListAsync();
         o["avg_reply_sec"] = replied.Count == 0 ? null : (long)replied.Average(x => Math.Max(0, (x.RepliedAt!.Value - x.CreatedTime).TotalSeconds));
+        o["replied_count"] = replied.Count;
         o["scheduled"] = await db.FbPagePosts.CountAsync(x => x.Status == "scheduled");
         o["pending_approval"] = await db.FbPagePosts.CountAsync(x => x.Status == "pending");
         o["failed"] = await db.FbPagePosts.CountAsync(x => x.Status == "failed");
+        var up = await db.FbPagePosts.AsNoTracking().Where(x => x.Status == "scheduled" && x.ScheduledAt > Clock.Now).OrderBy(x => x.ScheduledAt).Take(3).ToListAsync();
+        o["upcoming"] = new JsonArray(up.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["message"] = (x.Message ?? x.Link ?? "").Trunc(80), ["scheduled_at"] = J.Iso(x.ScheduledAt!.Value), ["kind"] = x.Kind }).ToArray());
+        var waiting = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.Status == "new").OrderBy(x => x.CreatedTime).Select(x => (DateTime?)x.CreatedTime).FirstOrDefaultAsync();
+        o["oldest_waiting"] = waiting is { } w ? J.Iso(w) : null;
         o["fetched_at"] = J.Iso(Clock.Now);
         OverviewCache[days] = (Clock.Now, o);
         return o;

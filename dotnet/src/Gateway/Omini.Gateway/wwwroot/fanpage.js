@@ -29,41 +29,136 @@ async function fbpBadge() {
 function fbpInit() { clearInterval(FBP.timer); fbpBadge(); FBP.timer = setInterval(fbpBadge, 60000); }
 
 /* ================================================================== TỔNG QUAN */
+const fbxDelta = (cur, prev, inverse) => {
+  if (prev == null || prev === 0 || cur == null) return "";
+  const p = ((cur - prev) / Math.abs(prev)) * 100;
+  if (Math.abs(p) < 0.5) return '<span class="fbx-dl flat">= kỳ trước</span>';
+  const good = inverse ? p < 0 : p > 0;
+  return `<span class="fbx-dl ${good ? "up" : "down"}">${p > 0 ? "▲" : "▼"} ${Math.abs(p).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%</span>`;
+};
+const fbxSpark = (vals, color) => {
+  const v = vals.map((x) => x || 0), n = v.length;
+  if (n < 2 || Math.max(...v) === 0) return "";
+  const max = Math.max(...v), W = 110, H = 34;
+  const pts = v.map((x, i) => [(i * W) / (n - 1), H - 3 - ((x / max) * (H - 8))]);
+  return `<svg class="fbx-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="M${pts.map((q) => q.map((c) => c.toFixed(1)).join(",")).join(" L")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+};
+const fbxSmooth = (pts) => pts.reduce((d, q, i) => (i === 0 ? `M${q[0]},${q[1]}` : d + ` C${(pts[i - 1][0] + q[0]) / 2},${pts[i - 1][1]} ${(pts[i - 1][0] + q[0]) / 2},${q[1]} ${q[0]},${q[1]}`), "");
+const fbxNice = (m) => { if (m <= 0) return 1; const e = 10 ** Math.floor(Math.log10(m)), f = m / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e; };
+
+function fbxChart(series, key, color, label) {
+  const W = 760, H = 250, L = 46, R = 14, T = 14, B = 28;
+  const vals = series.map((x) => x[key] || 0), n = series.length;
+  const top = fbxNice(Math.max(1, ...vals));
+  const px = (i) => L + (n === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (n - 1));
+  const py = (v) => T + (H - T - B) * (1 - v / top);
+  const pts = vals.map((v, i) => [px(i), py(v)]);
+  const line = fbxSmooth(pts);
+  const area = `${line} L${px(n - 1)},${H - B} L${px(0)},${H - B} Z`;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(top * f));
+  const step = Math.max(1, Math.ceil(n / 8));
+  return `<div class="fbx-chart" data-key="${key}"><svg viewBox="0 0 ${W} ${H}" class="fbx-svg" role="img" aria-label="${esc(label)}">
+    <defs><linearGradient id="fbxg-${key}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".32"/><stop offset="1" stop-color="${color}" stop-opacity=".02"/></linearGradient></defs>
+    ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${py(t)}" y2="${py(t)}" class="fbx-grid"/><text x="${L - 8}" y="${py(t) + 4}" text-anchor="end" class="fbx-ax">${t >= 1000 ? (t / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + "k" : t}</text>`).join("")}
+    <path d="${area}" fill="url(#fbxg-${key})"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+    ${series.map((x, i) => (i % step === 0 || i === n - 1 ? `<text x="${px(i)}" y="${H - 8}" text-anchor="middle" class="fbx-ax">${x.day.slice(8)}/${x.day.slice(5, 7)}</text>` : "")).join("")}
+    <line class="fbx-cross" x1="0" x2="0" y1="${T}" y2="${H - B}"/><circle class="fbx-dot" r="5" cx="0" cy="0" fill="${color}"/>
+  </svg><div class="fbx-tip hidden"></div></div>`;
+}
+function fbxHover(box, series, key, label) {
+  const svg = $("svg", box), tip = $(".fbx-tip", box), cross = $(".fbx-cross", box), dot = $(".fbx-dot", box);
+  const vb = svg.viewBox.baseVal, L = 46, R = 14, n = series.length;
+  const top = fbxNice(Math.max(1, ...series.map((x) => x[key] || 0)));
+  svg.onmousemove = (e) => {
+    const r = svg.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * vb.width;
+    const i = Math.max(0, Math.min(n - 1, Math.round(n === 1 ? 0 : ((x - L) / (vb.width - L - R)) * (n - 1))));
+    const px = L + (n === 1 ? (vb.width - L - R) / 2 : (i * (vb.width - L - R)) / (n - 1)), v = series[i][key] || 0;
+    const py = 14 + (vb.height - 14 - 28) * (1 - v / top);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.style.opacity = 1; dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.style.opacity = 1;
+    tip.innerHTML = `<b>${fbpNum(v)}</b> ${esc(label)}<small>${series[i].day.split("-").reverse().join("/")}</small>`;
+    tip.classList.remove("hidden");
+    tip.style.left = Math.min(r.width - 150, Math.max(0, (px / vb.width) * r.width - 60)) + "px"; tip.style.top = Math.max(0, (py / vb.height) * r.height - 62) + "px";
+  };
+  svg.onmouseleave = () => { tip.classList.add("hidden"); cross.style.opacity = 0; dot.style.opacity = 0; };
+}
+
 async function viewFbHome() {
   const v = $("#view");
-  const st = { days: +(tsSt().fbdays || 14) };
+  const st = { days: +(tsSt().fbdays || 14), key: "" };
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Tổng quan Fanpage</h1><p id="fbhSub">Đang tải số liệu từ Facebook…</p></div>
-    <div class="row" style="gap:8px"><div class="seg" id="fbhDays">${[7, 14, 30].map((d) => `<button data-d="${d}" class="${st.days === d ? "on" : ""}">${d} ngày</button>`).join("")}</div><button class="btn" id="fbhRef" title="Lấy lại số liệu">${icon("refresh", "sm")}</button><a class="btn primary" href="#/fbnew">${icon("plus", "sm")}Tạo bài viết</a></div></div>
-    <div id="fbhBody"><div class="card"><div class="empty">Đang tải…</div></div></div>`;
+    <div class="row" style="gap:8px"><div class="seg" id="fbhDays">${[7, 14, 30].map((d) => `<button data-d="${d}" class="${st.days === d ? "on" : ""}">${d} ngày</button>`).join("")}</div><button class="btn" id="fbhRef" title="Lấy lại số liệu từ Facebook">${icon("refresh", "sm")}</button></div></div>
+    <div id="fbhBody"><div class="fbx-skel"><i></i><i></i><i></i><i></i></div></div>`;
   const load = async (fresh) => {
     let o;
     try { o = await api("GET", `/fanpage/overview?days=${st.days}${fresh ? "&refresh=1" : ""}`); }
     catch (e) { $("#fbhSub").textContent = "Chưa lấy được số liệu"; $("#fbhBody").innerHTML = `<div class="card"><div class="empty">${esc(e.message)}<p class="muted"><a href="#/fbcfg">Kiểm tra kết nối &amp; quyền trong Cài đặt Fanpage</a></p></div></div>`; return; }
     if (!$("#fbhBody")) return;
-    const pg = o.page || {};
-    $("#fbhSub").innerHTML = `${esc(pg.name || "Fanpage")} · <b>${fbpNum(pg.followers)}</b> người theo dõi — số liệu ${o.days} ngày gần nhất từ Facebook`;
-    const k = (l, val, sub, cls = "") => `<div class="card ts-k"><div class="l">${l}</div><div class="v ${cls}">${val}</div><div class="s"><span>${sub}</span></div></div>`;
-    const series = o.series || [];
-    const hasReach = o.insights && series.some((x) => x.reach != null);
-    const max = Math.max(1, ...series.map((x) => (hasReach ? x.reach : x.engagement) || 0));
-    const bars = series.length ? `<div class="fbh-bars">${series.map((x, i) => { const val = (hasReach ? x.reach : x.engagement) || 0; return `<div class="fbh-bar"><i style="height:${Math.max(2, (100 * val) / max)}%" class="${i === series.length - 1 ? "last" : ""}" title="${x.day.split("-").reverse().join("/")}: ${fbpNum(val)}"></i><span>${x.day.slice(8)}/${x.day.slice(5, 7)}</span></div>`; }).join("")}</div>` : '<div class="empty">Chưa có dữ liệu theo ngày</div>';
-    $("#fbhBody").innerHTML = `${o.insights ? "" : `<div class="ts-alert bad" style="margin-bottom:12px">${icon("info", "sm")}<span>Chưa đọc được lượt tiếp cận từ Facebook: <b>${esc(o.insights_error || "không có dữ liệu")}</b>. Đang hiển thị tương tác từ các bài đăng.${o.insights_missing_permission ? ' Hãy thêm quyền <b>read_insights</b> cho mã Trang (<a href="#/fbcfg">xem hướng dẫn</a>).' : ' Mã Trang có quyền — lỗi do Facebook không cung cấp chỉ số này cho Trang của bạn; <a href="#/fbcfg">xem chi tiết</a>.'}${(o.insights_detail || []).length ? `<details style="margin-top:4px"><summary>Chi tiết lỗi</summary>${o.insights_detail.map((x) => `<div class="muted" style="font-size:12px">${esc(x)}</div>`).join("")}</details>` : ""}</span></div>`}
-      <div class="fbh-kpis">
-        ${k("Người theo dõi", fbpNum(pg.followers), esc(pg.name || ""))}
-        ${k("Lượt tiếp cận", o.insights ? fbpNum(o.reach) : "—", o.insights ? "người xem nội dung Trang" : "cần quyền read_insights")}
-        ${k("Tương tác", fbpNum(o.engagement), `thích · bình luận · chia sẻ trên ${o.post_count} bài`)}
-        ${k("Bình luận chờ trả lời", `<a href="#/posts?tab=queue" style="color:inherit">${fbpNum(o.pending_comments)}</a>`, o.avg_reply_sec != null ? `trả lời TB sau ${tsDur(o.avg_reply_sec)}` : "chưa có dữ liệu", o.pending_comments ? "warn-t" : "")}
-        ${k("Bài đã hẹn / chờ duyệt", `${fbpNum(o.scheduled)} / ${fbpNum(o.pending_approval)}`, o.failed ? `<b style="color:var(--bad)">${o.failed} bài lỗi</b> — <a href="#/fbposts?s=failed">xem</a>` : "không có bài lỗi")}
+    const pg = o.page || {}, series = o.series || [], pv = o.prev || {};
+    const hasReach = !!o.insights;
+    if (!st.key || (st.key === "reach" && !hasReach)) st.key = hasReach ? "reach" : "engagement";
+    $("#fbhSub").innerHTML = `${fmtDate(o.from)} – ${fmtDate(o.to)} · so với ${st.days} ngày trước đó · cập nhật ${ago(o.fetched_at)}`;
+    const waitTxt = o.oldest_waiting ? `cũ nhất chờ ${ago(o.oldest_waiting).replace(" trước", "")}` : "đã xử lý hết";
+    const kpi = (cls, ic, label, val, delta, sub, spark) => `<div class="card fbx-k ${cls}"><div class="fbx-kh"><span class="fbx-ic">${icon(ic)}</span><span>${label}</span></div><div class="fbx-kv">${val}</div><div class="fbx-kf">${delta}<small>${sub}</small></div>${spark || ""}</div>`;
+    const reachArr = series.map((x) => x.reach), engArr = series.map((x) => x.engagement);
+    const rx = o.breakdown || { reactions: 0, comments: 0, shares: 0 }, rxT = Math.max(1, rx.reactions + rx.comments + rx.shares);
+    const hours = o.hours || [], maxH = Math.max(1, ...hours), dow = o.weekdays || [], maxD = Math.max(1, ...dow);
+    const best = o.best_hours || [], DOWN = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+    const bestDow = dow.indexOf(Math.max(...dow));
+    const todo = [];
+    todo.push(`<a class="fbx-todo ${o.pending_comments ? "warn" : "ok"}" href="#/posts?tab=queue"><span class="ic">${o.pending_comments ? icon("inbox") : icon("check")}</span><div><b>${o.pending_comments ? `${fbpNum(o.pending_comments)} bình luận chờ trả lời` : "Không còn bình luận chờ"}</b><small>${waitTxt}${o.avg_reply_sec != null ? ` · trả lời TB ${tsDur(o.avg_reply_sec)}` : ""}</small></div>${icon("right", "sm")}</a>`);
+    if (o.pending_approval) todo.push(`<a class="fbx-todo warn" href="#/fbposts?s=pending"><span class="ic">${icon("clock")}</span><div><b>${o.pending_approval} bài chờ duyệt</b><small>Quản lý duyệt để bài được đăng</small></div>${icon("right", "sm")}</a>`);
+    if (o.failed) todo.push(`<a class="fbx-todo bad" href="#/fbposts?s=failed"><span class="ic">${icon("info")}</span><div><b>${o.failed} bài đăng lỗi</b><small>Bấm để xem lý do và thử lại</small></div>${icon("right", "sm")}</a>`);
+    if (!o.pending_approval && !o.failed) todo.push(`<div class="fbx-todo ok static"><span class="ic">${icon("check")}</span><div><b>Không có bài lỗi hay chờ duyệt</b><small>Mọi thứ đang ổn</small></div></div>`);
+    const upcoming = (o.upcoming || []).length ? o.upcoming.map((u) => `<a class="fbx-up" href="#/fbnew?id=${u.id}"><span class="t">${vnHm(u.scheduled_at)}<small>${fmtDate(vnDay(u.scheduled_at))}</small></span><span class="m">${esc(u.message || "(Bài viết)")}</span></a>`).join("") : `<div class="fbx-empty-sm">Chưa có bài nào hẹn giờ. <a href="#/fbnew">Soạn bài mới</a></div>`;
+
+    $("#fbhBody").innerHTML = `
+      <div class="card fbx-hero" ${pg.cover ? `style="--cover:url('${esc(pg.cover)}')"` : ""}>
+        <div class="fbx-hero-bg"></div>
+        <div class="fbx-hero-in">
+          <div class="fbx-av">${pg.picture ? `<img src="${esc(pg.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${esc((pg.name || "F")[0])}'))">` : esc((pg.name || "F")[0])}</div>
+          <div class="fbx-who"><h2>${esc(pg.name || "Fanpage")}</h2><div class="fbx-sub">${pg.category ? esc(pg.category) : "Trang Facebook"}${pg.link ? ` · <a href="${esc(pg.link)}" target="_blank" rel="noopener">Xem trên Facebook ↗</a>` : ""}</div>${pg.about ? `<p>${esc(pg.about)}</p>` : ""}</div>
+          <div class="fbx-fol"><b>${fbpNum(pg.followers)}</b><span>người theo dõi</span></div>
+          <div class="fbx-acts"><a class="btn primary" href="#/fbnew">${icon("plus", "sm")}Tạo bài viết</a><a class="btn" href="#/posts?tab=queue">${icon("inbox", "sm")}Xử lý bình luận${o.pending_comments ? ` <span class="fbx-n">${o.pending_comments}</span>` : ""}</a><a class="btn" href="#/fbposts">${icon("clock", "sm")}Lịch đăng</a></div>
+        </div></div>
+      ${o.insights ? "" : `<div class="ts-alert bad" style="margin-top:12px">${icon("info", "sm")}<span>Chưa đọc được lượt tiếp cận từ Facebook: <b>${esc(o.insights_error || "không có dữ liệu")}</b>. Đang hiển thị tương tác từ các bài đăng.${o.insights_missing_permission ? ' Hãy thêm quyền <b>read_insights</b> cho mã Trang (<a href="#/fbcfg">xem hướng dẫn</a>).' : ' <a href="#/fbcfg">Xem chi tiết</a>.'}${(o.insights_detail || []).length ? `<details style="margin-top:4px"><summary>Chi tiết lỗi</summary>${o.insights_detail.map((x) => `<div class="muted" style="font-size:12px">${esc(x)}</div>`).join("")}</details>` : ""}</span></div>`}
+      <div class="fbx-kpis">
+        ${kpi("k1", "users", "Lượt tiếp cận", hasReach ? fbpNum(o.reach) : "—", hasReach ? fbxDelta(o.reach, pv.reach) : "", hasReach ? "người xem nội dung Trang" : "cần quyền read_insights", hasReach ? fbxSpark(reachArr, "var(--primary)") : "")}
+        ${kpi("k2", "star", "Tương tác", fbpNum(o.engagement), fbxDelta(o.engagement, pv.engagement), `trên ${o.post_count} bài đăng`, fbxSpark(engArr, "var(--ok)"))}
+        ${kpi("k3", "post", "Bài đã đăng", fbpNum(o.post_count), fbxDelta(o.post_count, pv.posts), o.post_count ? `TB ${fbpNum(Math.round(o.engagement / Math.max(1, o.post_count)))} tương tác/bài` : "chưa có bài trong kỳ", "")}
+        ${kpi("k4", "clock", "Phản hồi bình luận", o.avg_reply_sec != null ? tsDur(o.avg_reply_sec) : "—", "", o.replied_count ? `${fbpNum(o.replied_count)} bình luận đã trả lời` : "chưa có dữ liệu", "")}
       </div>
-      <div class="fbh-grid"><div class="card ts-pad"><div class="ts-ch"><h3>${hasReach ? "Lượt tiếp cận theo ngày" : "Tương tác theo ngày"}</h3></div>${bars}</div>
-        <div class="card ts-pad"><div class="ts-ch"><h3>Bài nổi bật</h3></div>
-          ${(o.top_posts || []).length ? o.top_posts.map((p, i) => `<a class="fbh-top" ${p.id ? `href="#/posts?p=${p.id}"` : `href="${esc(p.permalink || "#")}" target="_blank" rel="noopener"`}>${p.picture ? `<img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span class="pthumb">${icon("post")}</span>`}<div><b>${esc(p.message || "(Bài không có chữ)")}</b><small>👍 ${fbpNum(p.reactions)} · 💬 ${fbpNum(p.comments)} · ↗ ${fbpNum(p.shares)}</small></div></a>`).join("") : '<p class="muted">Chưa có bài trong kỳ.</p>'}
-          <div class="ts-ch" style="margin-top:14px"><h3>Giờ đăng hiệu quả nhất</h3></div>
-          <div class="row" style="gap:6px;flex-wrap:wrap">${(o.best_hours || []).length ? o.best_hours.map((h, i) => `<span class="cp-chip ${i ? "" : "on"}">${String(h).padStart(2, "0")}:00 – ${String(h).padStart(2, "0")}:59</span>`).join("") : '<span class="muted">Cần thêm bài đăng để phân tích.</span>'}</div>
-          <p class="muted ts-note">Tính theo tương tác trung bình của các bài trong kỳ.</p></div></div>`;
+      <div class="fbx-grid">
+        <div class="fbx-main">
+          <div class="card fbx-card"><div class="fbx-ch"><h3>Hiệu quả theo ngày</h3><div class="seg" id="fbxKey"><button data-k="reach" class="${st.key === "reach" ? "on" : ""}" ${hasReach ? "" : 'disabled title="Cần quyền read_insights"'}>Lượt tiếp cận</button><button data-k="engagement" class="${st.key === "engagement" ? "on" : ""}">Tương tác</button></div></div>
+            <div id="fbxChartBox"></div></div>
+          <div class="fbx-two">
+            <div class="card fbx-card"><div class="fbx-ch"><h3>Cơ cấu tương tác</h3><span class="muted">${fbpNum(rxT === 1 && !o.engagement ? 0 : rx.reactions + rx.comments + rx.shares)} tổng</span></div>
+              <div class="fbx-stack">${[["Cảm xúc", rx.reactions, "#6366f1", "👍"], ["Bình luận", rx.comments, "#10b981", "💬"], ["Chia sẻ", rx.shares, "#f59e0b", "↗"]].map(([l, n, c]) => `<i style="width:${(100 * n) / rxT}%;background:${c}" title="${l}: ${fbpNum(n)}"></i>`).join("")}</div>
+              <div class="fbx-legend">${[["Cảm xúc", rx.reactions, "#6366f1", "👍"], ["Bình luận", rx.comments, "#10b981", "💬"], ["Chia sẻ", rx.shares, "#f59e0b", "↗"]].map(([l, n, c, e]) => `<div><i style="background:${c}"></i><span>${e} ${l}</span><b>${fbpNum(n)}</b><small>${o.engagement ? Math.round((100 * n) / rxT) : 0}%</small></div>`).join("")}</div></div>
+            <div class="card fbx-card"><div class="fbx-ch"><h3>Giờ vàng đăng bài</h3><span class="muted">tương tác TB theo giờ đăng</span></div>
+              <div class="fbx-hours">${hours.map((x, h) => `<div class="c ${best.includes(h) ? "best" : ""}" title="${h}h: ${x} tương tác TB"><i style="height:${Math.max(x ? 6 : 2, (100 * x) / maxH)}%"></i>${h % 3 === 0 ? `<span>${h}h</span>` : ""}</div>`).join("")}</div>
+              <div class="fbx-best">${best.length ? `<span>Nên đăng lúc</span>${best.map((h, i) => `<b class="cp-chip ${i ? "" : "on"}">${String(h).padStart(2, "0")}:00–${String(h).padStart(2, "0")}:59</b>`).join("")}${dow[bestDow] ? `<span>· ngày hiệu quả nhất <b>${DOWN[bestDow]}</b></span>` : ""}` : '<span class="muted">Cần thêm bài đăng để phân tích giờ vàng.</span>'}</div></div>
+          </div>
+        </div>
+        <div class="fbx-side">
+          <div class="card fbx-card"><div class="fbx-ch"><h3>Cần xử lý</h3></div>${todo.join("")}</div>
+          <div class="card fbx-card"><div class="fbx-ch"><h3>Sắp đăng</h3><a href="#/fbposts" class="muted">Xem lịch ›</a></div>${upcoming}</div>
+          <div class="card fbx-card"><div class="fbx-ch"><h3>Bài nổi bật</h3></div>
+            ${(o.top_posts || []).length ? o.top_posts.map((p, i) => `<a class="fbx-top" ${p.id ? `href="#/posts?p=${p.id}"` : `href="${esc(p.permalink || "#")}" target="_blank" rel="noopener"`}><span class="rk r${i + 1}">${i + 1}</span>${p.picture ? `<img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span class="pthumb">${icon("post")}</span>`}<div><b>${esc(p.message || "(Bài không có chữ)")}</b><small><span>👍 ${fbpNum(p.reactions)}</span><span>💬 ${fbpNum(p.comments)}</span><span>↗ ${fbpNum(p.shares)}</span></small></div></a>`).join("") : '<div class="fbx-empty-sm">Chưa có bài trong kỳ.</div>'}</div>
+        </div>
+      </div>`;
+    const drawChart = () => {
+      const key = st.key, color = key === "reach" ? "#6366f1" : "#10b981", label = key === "reach" ? "người tiếp cận" : "tương tác";
+      if (!series.length) { $("#fbxChartBox").innerHTML = '<div class="empty">Chưa có dữ liệu theo ngày</div>'; return; }
+      $("#fbxChartBox").innerHTML = fbxChart(series, key, color, label);
+      fbxHover($(".fbx-chart", $("#fbxChartBox")), series, key, label);
+    };
+    drawChart();
+    $$("#fbxKey button").forEach((b) => (b.onclick = () => { if (b.disabled) return; st.key = b.dataset.k; $$("#fbxKey button").forEach((x) => x.classList.toggle("on", x === b)); drawChart(); }));
   };
   $$("#fbhDays button").forEach((b) => (b.onclick = () => { st.days = +b.dataset.d; tsSave({ fbdays: st.days }); $$("#fbhDays button").forEach((x) => x.classList.toggle("on", x === b)); load(); }));
   $("#fbhRef").onclick = (e) => busy(e.currentTarget, () => load(true));
+  S.onRt = (k) => { if (k.has("fb")) load(); };
   await load();
 }
 
