@@ -180,6 +180,44 @@ public static class FacebookApi
             }).ToList();
         });
 
+        // ngữ cảnh để xử lý một bình luận: bài viết, cả chuỗi trả lời, hồ sơ & lịch sử bình luận của khách
+        fb.MapGet("/comments/{cid:int}/context", async (int cid, HttpContext ctx, AppDb db) =>
+        {
+            var user = await ctx.CurrentUser(db);
+            var c = await Target(cid, user, db);
+            var nm = await db.UserNames();
+            var post = await db.FbPosts.AsNoTracking().FirstOrDefaultAsync(p => p.Id == c.PostId);
+            var root = c.ParentFbId ?? c.FbId;
+            var thread = await db.FbComments.AsNoTracking().Where(x => x.PostId == c.PostId && (x.FbId == root || x.ParentFbId == root)).OrderBy(x => x.CreatedTime).ThenBy(x => x.Id).ToListAsync();
+            JsonNode? postOut = null;
+            if (post is not null)
+            {
+                var all = db.FbComments.AsNoTracking().Where(x => x.PostId == post.Id && !x.IsPage);
+                postOut = J.Node(new
+                {
+                    id = post.Id, fb_id = post.FbId, page_id = post.PageId, message = post.Message, picture = post.Picture, permalink = post.Permalink, media_type = post.MediaType,
+                    created_time = post.CreatedTime, owner_id = post.OwnerId, owner_name = nm.Get(post.OwnerId),
+                    comments = await all.CountAsync(), pending = await all.CountAsync(x => x.Status == "new"),
+                });
+            }
+            JsonNode? cust = null;
+            if (!c.IsPage && !string.IsNullOrEmpty(c.FromId))
+            {
+                var mine = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.FromId == c.FromId && x.Status != "removed");
+                var recent = await (from x in mine.Where(x => x.Id != c.Id).OrderByDescending(x => x.CreatedTime).Take(5)
+                                    join p in db.FbPosts.AsNoTracking() on x.PostId equals p.Id into pj from p in pj.DefaultIfEmpty()
+                                    select new { x.Id, x.Message, x.CreatedTime, x.Status, post = p != null ? p.Message : null }).ToListAsync();
+                cust = J.Node(new
+                {
+                    from_id = c.FromId, name = c.FromName, total = await mine.CountAsync(), pending = await mine.CountAsync(x => x.Status == "new"),
+                    handled = await mine.CountAsync(x => x.Status == "replied" || x.Status == "done"),
+                    first_seen = await mine.MinAsync(x => (DateTime?)x.CreatedTime), last_seen = await mine.MaxAsync(x => (DateTime?)x.CreatedTime),
+                    lead_id = c.LeadId, recent = recent.Select(x => new { x.Id, message = (x.Message ?? "").Trunc(140), x.CreatedTime, x.Status, post = (x.post ?? "").Trunc(60) }),
+                });
+            }
+            return Results.Json(new { comment_id = c.Id, post = postOut, thread = thread.Select(x => CommentDict(x, nm)), customer = cust }, J.Opts);
+        });
+
         fb.MapPost("/comments/assign", async (BulkAssignIn data, HttpContext ctx, AppDb db) =>
         {
             var user = await ctx.CurrentUser(db);

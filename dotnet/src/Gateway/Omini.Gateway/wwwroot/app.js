@@ -992,37 +992,163 @@ function bindComments(root, comments, refresh) {
 
 async function drawQueue() {
   const st = viewPosts.st, lead = isManager();
-  const scopes = lead ? { pending: "Tất cả chờ trả lời", unassigned: "Chưa giao", mine: "Giao cho tôi", all: "Tất cả bình luận" } : { pending: "Chờ trả lời", all: "Tất cả" };
+  const qs = (st.q2 ||= { q: "", sort: "old", group: false, sel: null });
+  const scopes = lead ? { pending: "Chờ trả lời", unassigned: "Chưa giao", mine: "Giao cho tôi", all: "Tất cả" } : { pending: "Chờ trả lời", all: "Tất cả" };
   if (!scopes[st.scope]) st.scope = "pending";
+  const SLA_MIN = 15;
   const body = $("#pbody");
-  body.innerHTML = `<div class="card"><div class="qbar"><div class="seg" id="qscope">${Object.entries(scopes).map(([k, l]) => `<button data-s="${k}" class="${k === st.scope ? "on" : ""}">${l}</button>`).join("")}</div>
-      ${lead ? `<span style="flex:1"></span><span class="muted" id="qsel"></span>${userSelect(null, 'id="qto"', "— Giao cho... —")}<button class="btn sm" id="qassign" disabled>Giao đã chọn</button>
-      <button class="btn sm primary" id="qdist" title="Chia đều các bình luận chưa giao cho nhân viên kinh doanh đang ít việc nhất">${icon("users", "sm")}Chia đều tự động</button>` : ""}</div>
-    <div id="qlist" class="qlist"></div></div>`;
-  const load = async () => {
-    const items = await api("GET", "/fb/comments?scope=" + st.scope + (fbpQ() ? "&" + fbpQ() : "")).catch((e) => (fail(e), []));
-    $("#qlist").innerHTML = items.length ? items.map((c) => `<div class="qrow">${lead ? `<input type="checkbox" class="qchk" value="${c.id}">` : ""}<div class="grow">${fbpChip(c.post?.page_id)}${commentHtml(c, [], true)}</div></div>`).join("")
-      : `<div class="empty"><div class="ic">${icon("check", "lg")}</div>${st.scope === "pending" || st.scope === "unassigned" ? "Tuyệt! Không còn bình luận nào chờ xử lý." : "Chưa có bình luận"}</div>`;
-    bindComments($("#qlist"), items, load);
-    const upd = () => { const n = $$(".qchk:checked").length; if ($("#qsel")) $("#qsel").textContent = n ? `Đã chọn ${n}` : ""; if ($("#qassign")) $("#qassign").disabled = !n; };
-    $$(".qchk").forEach((x) => (x.onchange = upd)); upd();
+  body.innerHTML = `<div class="qw">
+    <div class="qw-l card">
+      <div class="qw-bar"><div class="seg" id="qscope">${Object.entries(scopes).map(([k, l]) => `<button data-s="${k}" class="${k === st.scope ? "on" : ""}">${l}</button>`).join("")}</div><span class="muted" id="qcnt"></span></div>
+      <div class="qw-tools"><div class="search">${icon("search", "sm")}<input id="qsearch" placeholder="Tìm khách, nội dung, bài viết…" value="${esc(qs.q)}"></div>
+        <select id="qsort" title="Sắp xếp">${opts({ old: "Cũ nhất trước", new: "Mới nhất trước" }, qs.sort)}</select>
+        <button class="btn sm ${qs.group ? "on" : ""}" id="qgroup" title="Gom các bình luận theo bài viết">${icon("post", "sm")}Theo bài</button></div>
+      <div class="qw-sum" id="qsum"></div>
+      ${lead ? `<div class="qw-bulk"><label class="qw-all"><input type="checkbox" id="qall">Chọn tất cả</label><span class="muted" id="qsel"></span><span style="flex:1"></span>${userSelect(null, 'id="qto"', "— Giao cho... —")}<button class="btn sm" id="qassign" disabled>Giao</button>
+        <button class="btn sm primary" id="qdist" title="Chia đều các bình luận chưa giao cho nhân viên đang ít việc nhất">${icon("users", "sm")}Chia đều</button></div>` : ""}
+      <div id="qlist" class="qw-list"></div></div>
+    <div class="qw-r" id="qmain"><div class="qw-empty">${icon("inbox", "lg")}<b>Chọn một bình luận để xử lý</b><span>Bài viết, cả chuỗi trả lời, hồ sơ và lịch sử bình luận của khách sẽ hiện ở đây. Dùng phím ↑ ↓ để chuyển nhanh.</span></div></div></div>`;
+
+  let items = [];
+  const waitMin = (c) => (Date.now() - parseDt(c.created_time).getTime()) / 60000;
+  const waitCls = (c) => (c.status !== "new" ? "" : waitMin(c) > SLA_MIN ? "bad" : waitMin(c) > 5 ? "warn" : "ok");
+  const shown = () => {
+    const q = qs.q.trim().toLowerCase();
+    let l = items.filter((c) => !q || `${c.from_name || ""} ${c.message || ""} ${c.post?.message || ""}`.toLowerCase().includes(q));
+    const t = (c) => parseDt(c.created_time).getTime();
+    l.sort((a, b) => (qs.group ? (a.post?.id || 0) - (b.post?.id || 0) : 0) || (qs.sort === "old" ? t(a) - t(b) : t(b) - t(a)));
+    return l;
   };
+  const item = (c) => {
+    const msg = c.attachment_type === "video" ? (c.message || "").replace(/\s*https?:\/\/\S+\/files\/\S+\s*$/, "") : c.message;
+    return `<div class="qi ${c.id === qs.sel ? "on" : ""} ${c.status === "new" ? "pend" : ""}" data-id="${c.id}">
+      ${lead ? `<input type="checkbox" class="qchk" value="${c.id}" title="Chọn để giao việc">` : ""}${avatar(c.from_name, null, "sm")}
+      <div class="qi-b"><div class="qi-t"><b>${esc(c.from_name || "Khách")}</b>${c.attachment_type ? `<span title="Có đính kèm">${icon("clip", "sm")}</span>` : ""}${c.lead_id ? `<span class="qi-lead" title="Đã là khách tiềm năng">★</span>` : ""}
+          <span class="qi-time ${waitCls(c)}" title="${esc(fmtTime(c.created_time))}">${c.status === "new" ? "chờ " + dur(waitMin(c) * 60) : ago(c.created_time)}</span></div>
+        <div class="qi-m">${esc(msg || (c.attachment_type ? "[" + ({ photo: "Ảnh", sticker: "Sticker", animated_image: "Ảnh động", video: "Video" }[c.attachment_type] || "Đính kèm") + "]" : ""))}</div>
+        <div class="qi-s">${qs.group ? "" : `<span class="qi-post" title="${esc(c.post?.message || "")}">${c.post?.picture ? `<img src="${esc(c.post.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : icon("post", "sm")}<span>${esc((c.post?.message || "Bài viết").slice(0, 38))}</span></span>`}${fbpChip(c.post?.page_id)}${fbReactions(c)}
+          ${pill(CSTAT_PILL[c.status] || "low", LABELS.cstatus[c.status] || c.status)}${c.assignee_name ? `<span class="qi-as" title="Phụ trách: ${esc(c.assignee_name)}">${avatar(c.assignee_name, null, "xs")}${esc(c.assignee_name.split(" ").slice(-1)[0])}</span>` : '<span class="qi-as none">Chưa giao</span>'}</div></div></div>`;
+  };
+  const drawList = () => {
+    const l = shown(), box = $("#qlist"), top = box.scrollTop;
+    let html = "", last = null;
+    for (const c of l) {
+      if (qs.group && c.post?.id !== last) {
+        last = c.post?.id;
+        const n = l.filter((x) => x.post?.id === last).length;
+        html += `<div class="qg" data-post="${last || ""}">${c.post?.picture ? `<img src="${esc(c.post.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : icon("post")}<div><b>${esc((c.post?.message || "Bài viết").slice(0, 70))}</b><small>${fbpChip(c.post?.page_id)} ${n} bình luận</small></div></div>`;
+      }
+      html += item(c);
+    }
+    box.innerHTML = html || `<div class="empty"><div class="ic">${icon("check", "lg")}</div>${items.length ? "Không có kết quả phù hợp" : st.scope === "pending" || st.scope === "unassigned" ? "Tuyệt! Không còn bình luận nào chờ xử lý." : "Chưa có bình luận"}</div>`;
+    box.scrollTop = top;
+    $$(".qi", box).forEach((el) => (el.onclick = (e) => { if (e.target.closest(".qchk")) return; select(+el.dataset.id, true); }));
+    const upd = () => { const n = $$(".qchk:checked").length; if ($("#qsel")) $("#qsel").textContent = n ? `Đã chọn ${n}` : ""; if ($("#qassign")) $("#qassign").disabled = !n; if ($("#qall")) $("#qall").checked = n > 0 && n === $$(".qchk").length; };
+    $$(".qchk").forEach((x) => (x.onchange = upd)); upd();
+    const pend = items.filter((c) => c.status === "new"), over = pend.filter((c) => waitMin(c) > SLA_MIN).length, un = pend.filter((c) => !c.assignee_id).length;
+    $("#qcnt").textContent = `${l.length}/${items.length}`;
+    $("#qsum").innerHTML = `<span class="qsm"><b>${pend.length}</b> chờ trả lời</span><span class="qsm ${over ? "bad" : ""}"><b>${over}</b> quá ${SLA_MIN} phút</span><span class="qsm ${un ? "warn" : ""}"><b>${un}</b> chưa giao</span>`;
+  };
+  const load = async () => {
+    items = await api("GET", "/fb/comments?scope=" + st.scope + (fbpQ() ? "&" + fbpQ() : "")).catch((e) => (fail(e), items));
+    drawList();
+  };
+
+  /* ---- vùng xử lý bên phải */
+  const side = (d) => {
+    const p = d.post, cu = d.customer;
+    const postCard = p ? `<div class="qs-card"><div class="qs-h">${icon("post", "sm")}Bài viết ${fbpChip(p.page_id)}</div>
+        ${p.picture ? `<a class="qs-pic" href="${esc(p.permalink || "#")}" target="_blank" rel="noopener"><img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.parentNode.remove()">${p.media_type === "video" ? '<span class="pvid-badge">▶</span>' : ""}</a>` : ""}
+        <p class="qs-ptext">${esc(p.message || "(Bài viết không có nội dung chữ)")}</p>
+        <div class="qs-meta"><span>${icon("clock", "sm")}${fmtTime(p.created_time)}</span><span>${icon("inbox", "sm")}${p.comments} bình luận</span><span class="${p.pending ? "warn" : ""}">${p.pending} chờ trả lời</span>${p.owner_name ? `<span>${icon("users", "sm")}${esc(p.owner_name)}</span>` : ""}</div>
+        <div class="qs-act">${p.permalink ? `<a class="btn sm" href="${esc(p.permalink)}" target="_blank" rel="noopener">Mở trên Facebook ↗</a>` : ""}<a class="btn sm" href="#/posts?p=${p.id}">Xem cả bài</a></div></div>` : "";
+    const custCard = cu ? `<div class="qs-card"><div class="qs-h">${icon("user", "sm")}Khách hàng</div>
+        <div class="qs-cu">${avatar(cu.name, null, "")}<div><b>${esc(cu.name || "Khách")}</b><small class="muted">ID Facebook ${esc(cu.from_id)}</small></div></div>
+        <div class="qs-stats"><div><b>${cu.total}</b><span>bình luận</span></div><div><b>${cu.handled}</b><span>đã xử lý</span></div><div class="${cu.pending ? "warn" : ""}"><b>${cu.pending}</b><span>đang chờ</span></div></div>
+        <div class="qs-meta"><span>Lần đầu: ${cu.first_seen ? fmtDate(cu.first_seen) : "—"}</span><span>Gần nhất: ${cu.last_seen ? ago(cu.last_seen) : "—"}</span></div>
+        ${cu.lead_id ? `<div class="qs-act"><a class="btn sm" data-lead="${cu.lead_id}">★ Xem khách tiềm năng</a></div>` : '<p class="muted qs-note">Chưa là khách tiềm năng — bấm <b>Tạo khách tiềm năng</b> dưới bình luận để lưu vào CRM.</p>'}
+        ${cu.recent.length ? `<div class="qs-h2">Bình luận trước đó</div>${cu.recent.map((r) => `<div class="qs-his" data-sel="${r.id}"><small class="muted">${ago(r.created_time)}${r.post ? " · " + esc(r.post) : ""}</small><div>${esc(r.message || "[đính kèm]")}</div></div>`).join("")}` : ""}</div>` : "";
+    return postCard + custCard;
+  };
+  let reqSeq = 0;
+  const showDetail = async (id, auto, soft) => {
+    const my = ++reqSeq, main = $("#qmain");
+    if (!main.querySelector(".qd")) main.innerHTML = '<div class="qw-empty"><span class="spin"></span></div>';
+    let d;
+    try { d = await api("GET", `/fb/comments/${id}/context`); } catch (e) { main.innerHTML = `<div class="qw-empty">${esc(e.message)}</div>`; return; }
+    if (my !== reqSeq || !$("#qmain")) return;
+    const sig = id + ":" + JSON.stringify(d);
+    if (soft && sig === qs.lastCtx) return;        // không có gì đổi → giữ nguyên, không làm mất vị trí cuộn / ô đang soạn
+    qs.lastCtx = sig;
+    const keepScroll = soft ? $("#qthread")?.scrollTop : null;
+    const thread = d.thread, c = thread.find((x) => x.id === id) || thread[0];
+    const wait = c.status === "new" && !c.is_page ? `<span class="qd-sla ${waitCls(c)}">${icon("clock", "sm")}Chờ ${dur(waitMin(c) * 60)}${waitMin(c) > SLA_MIN ? " — quá hạn" : ""}</span>` : "";
+    main.innerHTML = `<div class="qd"><div class="qd-main card"><div class="qd-head">${avatar(c.from_name, null, "")}<div class="grow"><b>${esc(c.from_name || "Khách")}</b><small class="muted">${fmtTime(c.created_time)}${d.post?.page_id ? "" : ""}</small></div>${wait}${pill(CSTAT_PILL[c.status] || "low", LABELS.cstatus[c.status] || c.status)}</div>
+        <div class="qd-thread" id="qthread">${commentHtml(thread[0], thread.slice(1), false)}</div></div>
+      <aside class="qd-side">${side(d)}</aside></div>`;
+    const tEl = $("#qthread");
+    if (keepScroll) tEl.scrollTop = keepScroll;
+    $(`.cmt[data-id="${id}"]`, tEl)?.classList.add("sel");
+    bindComments(tEl, thread, async () => {   // sau mỗi thao tác: nạp lại danh sách rồi sang bình luận chờ kế tiếp nếu bình luận này đã xong
+      const order = shown().map((x) => x.id), at = order.indexOf(id);
+      await load();
+      const l = shown();
+      if (l.some((x) => x.id === id)) { qs.lastCtx = null; return showDetail(id); }
+      const nx = l[Math.min(at, l.length - 1)];
+      if (nx) select(nx.id, true); else { qs.sel = null; $("#qmain").innerHTML = `<div class="qw-empty">${icon("check", "lg")}<b>Đã xử lý hết</b><span>Không còn bình luận nào trong mục này.</span></div>`; }
+    });
+    $$("[data-lead]", main).forEach((a) => (a.onclick = () => openDetail("lead", +a.dataset.lead, () => showDetail(id))));
+    $$("[data-sel]", main).forEach((a) => (a.onclick = () => select(+a.dataset.sel, true)));
+    if (auto) $(`.cmt[data-id="${id}"] [data-a="reply"]`, tEl)?.click(); // chọn bình luận → mở sẵn ô trả lời công khai
+  };
+  const select = (id, auto) => {
+    qs.sel = id;
+    $$(".qi", $("#qlist")).forEach((el) => el.classList.toggle("on", +el.dataset.id === id));
+    $(`.qi[data-id="${id}"]`)?.scrollIntoView({ block: "nearest" });
+    qs.lastCtx = null;
+    return showDetail(id, auto);
+  };
+
+  /* ---- điều khiển */
   $$("#qscope button").forEach((b) => (b.onclick = () => { st.scope = b.dataset.s; $$("#qscope button").forEach((x) => x.classList.toggle("on", x === b)); load(); }));
+  $("#qsearch").oninput = (e) => { qs.q = e.target.value; drawList(); };
+  $("#qsort").onchange = (e) => { qs.sort = e.target.value; drawList(); };
+  $("#qgroup").onclick = (e) => { qs.group = !qs.group; e.currentTarget.classList.toggle("on", qs.group); drawList(); };
+  $("#qall")?.addEventListener("change", (e) => { $$(".qchk").forEach((x) => (x.checked = e.target.checked)); $(".qchk")?.dispatchEvent(new Event("change")); });
   $("#qassign")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
     const ids = $$(".qchk:checked").map((x) => +x.value);
     const r = await api("POST", "/fb/comments/assign", { ids, assignee_id: $("#qto").value ? +$("#qto").value : null });
-    toast(`Đã giao ${r.assigned} bình luận`); load(); pollUnread();
+    toast(`Đã giao ${r.assigned} bình luận`); await load(); pollUnread();
   }));
-  $("#qdist")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/fb/comments/distribute"); toast(r.assigned ? `Đã chia ${r.assigned} bình luận cho nhân viên` : "Không còn bình luận chưa giao"); load(); pollUnread(); }));
+  $("#qdist")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/fb/comments/distribute"); toast(r.assigned ? `Đã chia ${r.assigned} bình luận cho nhân viên` : "Không còn bình luận chưa giao"); await load(); pollUnread(); }));
+  const typing = () => !!$("#qmain .rbox form") || !!$$(".qchk:checked").length || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+  const keyNav = (e) => {
+    if (!$("#qlist") || typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const l = shown(); if (!l.length) return;
+    const i = l.findIndex((x) => x.id === qs.sel);
+    const n = l[Math.max(0, Math.min(l.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    e.preventDefault(); select(n.id, false);
+  };
+  document.removeEventListener("keydown", drawQueue._key); drawQueue._key = keyNav; document.addEventListener("keydown", keyNav);
+
   await load();
-  S.onRt = (k) => { if (k.has("fb") && !$(".rbox form") && !$$(".qchk:checked").length) load(); };
-  // mỗi 10 giây: lấy bình luận mới + cảm xúc (thích / tim) từ Facebook rồi vẽ lại danh sách (trừ khi đang soạn trả lời / đang chọn)
+  if (qs.sel && items.some((x) => x.id === qs.sel)) select(qs.sel, false);
+  else { const f = shown()[0]; if (f && window.innerWidth > 1000) select(f.id, false); }
+  // làm mới: có thay đổi từ Facebook thì vẽ lại danh sách (không động vào ô đang soạn / đang chọn)
+  const refreshQuiet = async () => {
+    if (!$("#qlist") || $("#qmain .rbox form") || $$(".qchk:checked").length) return;
+    await load();
+    if (qs.sel && !typing()) showDetail(qs.sel, false, true);
+  };
+  S.onRt = (k) => { if (k.has("fb")) refreshQuiet(); };
+  // mỗi 10 giây: lấy bình luận mới + cảm xúc (thích / tim) từ Facebook
   S.timers.push(setInterval(async () => {
-    if (document.hidden || !$("#qlist") || $(".rbox form") || $$(".qchk:checked").length) return;
+    if (document.hidden || !$("#qlist")) return;
     await api("POST", "/fb/poll").catch(() => null);
-    load();
+    refreshQuiet();
   }, 10000));
-  S.timers.push(setInterval(() => { if (!$(".rbox form") && !$$(".qchk:checked").length) load(); }, 20000));
+  S.timers.push(setInterval(() => { if (!document.hidden && $("#qlist") && !typing()) drawList(); }, 30000)); // cập nhật đồng hồ "chờ ... phút"
 }
 
 /* ------------------------------------------------------------ assistant */
