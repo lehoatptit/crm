@@ -785,8 +785,9 @@ async function viewPosts(params) {
       ${lead ? `<button class="btn" id="syncFb">${icon("refresh", "sm")}Đồng bộ từ Facebook</button>` : ""}</div>
     <div id="pbody"></div>`;
   $$("#ptab button").forEach((b) => { b.classList.toggle("on", b.dataset.t === st.tab); b.onclick = () => { st.tab = b.dataset.t; history.replaceState(null, "", "#/posts"); viewPosts(new URLSearchParams()); }; });
+  fbpMountBar(() => viewPosts(new URLSearchParams(st.tab === "queue" ? "tab=queue" : "")));
   $("#syncFb")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
-    const r = await api("POST", "/fb/sync");
+    const r = await api("POST", "/fb/sync" + (fbpQ() ? "?" + fbpQ() : ""));
     toast(`Đã đồng bộ ${r.posts} bài viết, ${r.comments} bình luận từ "${r.page}"`); viewPosts(new URLSearchParams()); pollUnread();
   }));
   if (st.tab === "queue") return drawQueue();
@@ -798,11 +799,11 @@ async function viewPosts(params) {
       <div id="plist" class="plist"></div></div><div class="card post-detail" id="pdetail"></div></div>`;
   let posts = [];
   const loadList = async () => {
-    posts = await api("GET", "/fb/posts?" + new URLSearchParams({ filter: st.filter, q: st.q })).catch((e) => (fail(e), posts));
+    posts = await api("GET", "/fb/posts?" + new URLSearchParams({ filter: st.filter, q: st.q, page: fbpSel() })).catch((e) => (fail(e), posts));
     $("#plist").innerHTML = posts.length ? posts.map((p) => `<div class="pitem ${p.id === st.active ? "on" : ""}" data-id="${p.id}">
         <div class="pthumb-w">${p.picture ? `<img src="${esc(p.picture)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : `<div class="pthumb">${icon("post")}</div>`}${p.media_type === "video" ? '<span class="pvid-badge">▶</span>' : ""}</div>
         <div class="grow"><div class="ptext">${esc(p.message || "(Bài viết không có nội dung chữ)")}</div>
-        <div class="pmeta"><span>${fmtTime(p.created_time)}</span><span>${icon("inbox", "sm")}${p.comments || 0}</span>
+        <div class="pmeta">${fbpChip(p.page_id)}<span>${fmtTime(p.created_time)}</span><span>${icon("inbox", "sm")}${p.comments || 0}</span>
         ${p.pending ? `<span class="pend">${p.pending} chờ trả lời</span>` : ""}${p.owner_name ? `<span>${icon("users", "sm")}${esc(p.owner_name)}</span>` : lead ? '<span class="muted">Chưa phân bổ</span>' : ""}</div></div></div>`).join("")
       : `<div class="empty"><div class="ic">${icon("post", "lg")}</div>${st.q || st.filter ? "Không có bài viết phù hợp" : lead ? "Chưa có bài viết nào." : "Chưa có bài viết nào được giao cho bạn."}
          ${lead && !st.q && !st.filter ? '<div style="margin-top:6px;font-size:12px">Bài đăng mới của Trang sẽ tự hiện (cần đăng ký webhook trường <b>feed</b>). Bấm <b>Đồng bộ từ Facebook</b> để lấy các bài đã đăng.</div>' : ""}</div>`;
@@ -999,8 +1000,8 @@ async function drawQueue() {
       <button class="btn sm primary" id="qdist" title="Chia đều các bình luận chưa giao cho nhân viên kinh doanh đang ít việc nhất">${icon("users", "sm")}Chia đều tự động</button>` : ""}</div>
     <div id="qlist" class="qlist"></div></div>`;
   const load = async () => {
-    const items = await api("GET", "/fb/comments?scope=" + st.scope).catch((e) => (fail(e), []));
-    $("#qlist").innerHTML = items.length ? items.map((c) => `<div class="qrow">${lead ? `<input type="checkbox" class="qchk" value="${c.id}">` : ""}<div class="grow">${commentHtml(c, [], true)}</div></div>`).join("")
+    const items = await api("GET", "/fb/comments?scope=" + st.scope + (fbpQ() ? "&" + fbpQ() : "")).catch((e) => (fail(e), []));
+    $("#qlist").innerHTML = items.length ? items.map((c) => `<div class="qrow">${lead ? `<input type="checkbox" class="qchk" value="${c.id}">` : ""}<div class="grow">${fbpChip(c.post?.page_id)}${commentHtml(c, [], true)}</div></div>`).join("")
       : `<div class="empty"><div class="ic">${icon("check", "lg")}</div>${st.scope === "pending" || st.scope === "unassigned" ? "Tuyệt! Không còn bình luận nào chờ xử lý." : "Chưa có bình luận"}</div>`;
     bindComments($("#qlist"), items, load);
     const upd = () => { const n = $$(".qchk:checked").length; if ($("#qsel")) $("#qsel").textContent = n ? `Đã chọn ${n}` : ""; if ($("#qassign")) $("#qassign").disabled = !n; };

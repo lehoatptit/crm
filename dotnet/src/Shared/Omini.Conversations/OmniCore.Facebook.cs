@@ -28,7 +28,7 @@ public partial class OmniCore
             ? DateTime.SpecifyKind(d.UtcDateTime, DateTimeKind.Unspecified) : Clock.Now;
     }
 
-    public async Task<string?> PageId() => (await Settings(true)).Get("fb_page_id");
+    public async Task<string?> PageId() => (await CurPage())?.PageId;
 
     public async Task<JsonObject> Graph(HttpMethod method, string path, Dictionary<string, string?>? qs = null, object? json = null)
     {
@@ -64,7 +64,7 @@ public partial class OmniCore
         var post = await db.FbPosts.FirstOrDefaultAsync(p => p.FbId == fbId);
         if (post is null)
         {
-            post = new FbPost { FbId = fbId, CreatedTime = ParseTime(created), CreatedAt = Clock.Now };
+            post = new FbPost { FbId = fbId, CreatedTime = ParseTime(created), CreatedAt = Clock.Now, PageId = fbId.Contains('_') ? fbId.Split('_')[0] : await PageId() };
             db.FbPosts.Add(post);
         }
         if (message is not null) post.Message = message;
@@ -145,7 +145,7 @@ public partial class OmniCore
     public async Task HandleFeed(JsonObject entry)
     {
         var pid = S(entry["id"]) ?? "";
-        if (pid != "" && string.IsNullOrEmpty(await PageId())) { await SetSetting("fb_page_id", pid); await db.SaveChangesAsync(); }
+        if (pid != "" && await db.FbPages.AnyAsync(x => x.PageId == pid)) await UsePage(pid); // webhook của Page nào dùng mã của Page đó
         foreach (var ch in Arr(entry["changes"]).OfType<JsonObject>())
         {
             if (S(ch["field"]) != "feed") continue;
@@ -205,7 +205,6 @@ public partial class OmniCore
     public async Task<Dictionary<string, object?>> SyncFacebook(int limitPosts = 25)
     {
         var me = await Graph(HttpMethod.Get, "me", new() { ["fields"] = "id,name" });
-        await SetSetting("fb_page_id", S(me["id"]));
         var posts = Arr((await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = PostFields, ["limit"] = limitPosts.ToString() }))["data"]);
         int nPosts = 0, nComments = 0;
         foreach (var p in posts.OfType<JsonObject>())
@@ -289,55 +288,79 @@ public partial class OmniCore
     {
         var now = Clock.Now;
         if (now < _backoffUntil || now - _lastPoll < minGap) return null;
-        if (string.IsNullOrEmpty((await Settings(true)).Get("fb_page_token"))) return null;
+        var pages = await Pages(true);
+        if (pages.Count == 0) return null;
         if (!await PollLock.WaitAsync(0)) return null;
         try
         {
             _lastPoll = now;
             int newPosts = 0, newComments = 0;
-            var res = await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = PostFields, ["limit"] = "10" });
-            foreach (var p in Arr(res["data"]).OfType<JsonObject>())
+            var errors = new List<string>();
+            foreach (var pg in pages)
             {
-                var fbId = S(p["id"]);
-                if (fbId is null) continue;
-                var before = await db.FbPosts.AsNoTracking().Where(x => x.FbId == fbId).Select(x => new { x.FbUpdatedAt }).FirstOrDefaultAsync();
-                var updated = p["updated_time"] is null ? (DateTime?)null : ParseTime(p["updated_time"]);
-                if (before is not null && before.FbUpdatedAt == updated) continue; // không có gì mới
-                var (mt, vid) = PostMedia(p);
-                var post = await UpsertPost(fbId, S(p["message"]), S(p["full_picture"]), S(p["permalink_url"]), p["created_time"], mt, vid, p["updated_time"]);
-                if (before is null) newPosts++;
-                var cs = await Graph(HttpMethod.Get, $"{fbId}/comments", new()
+                try
                 {
-                    ["fields"] = "id,message,from,created_time,parent{id},attachment{type,url,media}", ["filter"] = "stream",
-                    ["order"] = "reverse_chronological", ["limit"] = "50",
-                });
-                foreach (var c in Arr(cs["data"]).OfType<JsonObject>().Reverse())
-                {
-                    var cid = S(c["id"])!;
-                    var exists = await db.FbComments.AnyAsync(x => x.FbId == cid);
-                    var frm = c["from"] as JsonObject ?? [];
-                    var (au, at) = AttachmentOf(c["attachment"] as JsonObject);
-                    await UpsertComment(post, cid, S(c["parent"]?["id"]), S(frm["id"]), S(frm["name"]), S(c["message"]), c["created_time"], au, at);
-                    if (!exists) newComments++;
+                    await UsePage(pg.PageId);
+                    var (np, nc) = await PollPage();
+                    newPosts += np; newComments += nc;
+                    if (pg.CheckError is not null) { await db.FbPages.Where(x => x.Id == pg.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.CheckError, (string?)null)); }
                 }
-                await db.SaveChangesAsync();
+                catch (ChannelError e)
+                {
+                    // giới hạn gọi API (#4, #17, #32, #613) → nghỉ 5 phút
+                    if (System.Text.RegularExpressions.Regex.IsMatch(e.Message, @"\(#(4|17|32|613)\)|limit", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        _backoffUntil = Clock.Now + TimeSpan.FromMinutes(5);
+                    log.LogWarning("fb.poll {Page} failed: {Err}", pg.Name, e.Message);
+                    errors.Add($"{pg.Name}: {e.Message}");
+                    var msg = e.Message.Trunc(480);
+                    await db.FbPages.Where(x => x.Id == pg.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.CheckError, msg).SetProperty(y => y.CheckedAt, Clock.Now));
+                }
             }
+            _page = null;
             if (newPosts + newComments > 0)
             {
                 poke.Send("fb");
                 log.LogInformation("fb.poll new_posts={P} new_comments={C}", newPosts, newComments);
             }
-            return new() { ["new_posts"] = newPosts, ["new_comments"] = newComments };
-        }
-        catch (ChannelError e)
-        {
-            // giới hạn gọi API (#4, #17, #32, #613) → nghỉ 5 phút
-            if (System.Text.RegularExpressions.Regex.IsMatch(e.Message, @"\(#(4|17|32|613)\)|limit", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                _backoffUntil = Clock.Now + TimeSpan.FromMinutes(5);
-            log.LogWarning("fb.poll failed: {Err}", e.Message);
-            return new() { ["error"] = e.Message };
+            var r = new Dictionary<string, object?>() { ["new_posts"] = newPosts, ["new_comments"] = newComments, ["pages"] = pages.Count };
+            if (errors.Count > 0) r["error"] = string.Join(" | ", errors);
+            return r;
         }
         finally { PollLock.Release(); }
+    }
+
+    /// <summary>Đồng bộ bài + bình luận mới của Page hiện tại (UsePage).</summary>
+    async Task<(int NewPosts, int NewComments)> PollPage()
+    {
+        int newPosts = 0, newComments = 0;
+        var res = await Graph(HttpMethod.Get, "me/posts", new() { ["fields"] = PostFields, ["limit"] = "10" });
+        foreach (var p in Arr(res["data"]).OfType<JsonObject>())
+        {
+            var fbId = S(p["id"]);
+            if (fbId is null) continue;
+            var before = await db.FbPosts.AsNoTracking().Where(x => x.FbId == fbId).Select(x => new { x.FbUpdatedAt }).FirstOrDefaultAsync();
+            var updated = p["updated_time"] is null ? (DateTime?)null : ParseTime(p["updated_time"]);
+            if (before is not null && before.FbUpdatedAt == updated) continue; // không có gì mới
+            var (mt, vid) = PostMedia(p);
+            var post = await UpsertPost(fbId, S(p["message"]), S(p["full_picture"]), S(p["permalink_url"]), p["created_time"], mt, vid, p["updated_time"]);
+            if (before is null) newPosts++;
+            var cs = await Graph(HttpMethod.Get, $"{fbId}/comments", new()
+            {
+                ["fields"] = "id,message,from,created_time,parent{id},attachment{type,url,media}", ["filter"] = "stream",
+                ["order"] = "reverse_chronological", ["limit"] = "50",
+            });
+            foreach (var c in Arr(cs["data"]).OfType<JsonObject>().Reverse())
+            {
+                var cid = S(c["id"])!;
+                var exists = await db.FbComments.AnyAsync(x => x.FbId == cid);
+                var frm = c["from"] as JsonObject ?? [];
+                var (au, at) = AttachmentOf(c["attachment"] as JsonObject);
+                await UpsertComment(post, cid, S(c["parent"]?["id"]), S(frm["id"]), S(frm["name"]), S(c["message"]), c["created_time"], au, at);
+                if (!exists) newComments++;
+            }
+            await db.SaveChangesAsync();
+        }
+        return (newPosts, newComments);
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Src, DateTime At)> VideoSrc = new();
@@ -346,6 +369,7 @@ public partial class OmniCore
     public async Task<(string? Source, string? Picture)> PostVideo(FbPost post)
     {
         var vid = post.VideoId;
+        await UsePage(post.PageId);
         if (vid is null)
         {
             var d = await Graph(HttpMethod.Get, post.FbId, new() { ["fields"] = "attachments{media_type,type,target{id},media}" });
@@ -367,6 +391,7 @@ public partial class OmniCore
     public async Task<int> RefreshReactions(IEnumerable<FbComment> comments)
     {
         var list = comments.Where(c => !c.FbId.StartsWith("local-") && c.Status != "removed").ToList();
+        if (list.Count > 0) await UsePageOfPost(list[0].PostId);
         var fields = "reactions.limit(0).summary(true).as(r_all)," + string.Join(",", ReactionTypes.Select(t => $"reactions.type({t}).limit(0).summary(total_count).as(r_{t.ToLowerInvariant()})"));
         var changed = 0;
         foreach (var chunk in list.Chunk(50))
@@ -394,6 +419,7 @@ public partial class OmniCore
     public async Task SetPageLike(FbComment c, bool like)
     {
         if (c.FbId.StartsWith("local-")) throw new ChannelError("Bình luận chưa có trên Facebook");
+        await UsePageOfPost(c.PostId);
         await Graph(like ? HttpMethod.Post : HttpMethod.Delete, $"{c.FbId}/likes");
         var counts = string.IsNullOrEmpty(c.Reactions) ? [] : JsonSerializer.Deserialize<Dictionary<string, int>>(c.Reactions) ?? [];
         var had = c.PageReaction == "LIKE";

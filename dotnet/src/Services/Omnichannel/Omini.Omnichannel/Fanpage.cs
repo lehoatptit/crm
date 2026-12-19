@@ -43,6 +43,7 @@ public static class FanpageApi
         if (b.Has("first_comment")) p.FirstComment = b.Str("first_comment")?.Trim().Trunc(2000).NullIfEmpty();
         if (b.Has("assignee_id")) p.AssigneeId = b.Int("assignee_id");
         if (b.Has("campaign_id")) p.CampaignId = b.Int("campaign_id");
+        if (b.Has("page_id")) p.PageId = b.Str("page_id")?.Trim().Trunc(40).NullIfEmpty();
         if (b.Has("theme")) p.Theme = b.Str("theme")?.Trim().Trunc(100).NullIfEmpty();
         if (b.Has("media"))
         {
@@ -91,11 +92,12 @@ public static class FanpageApi
         var g = api.MapGroup("/fanpage");
 
         // ============================================================ bài soạn & lịch đăng
-        g.MapGet("/posts", async (HttpContext ctx, AppDb db, string? status, string? month) =>
+        g.MapGet("/posts", async (HttpContext ctx, AppDb db, string? status, string? month, string? page) =>
         {
             var u = await ctx.CurrentUser(db);
             var q = db.FbPagePosts.AsNoTracking().AsQueryable();
             if (!u.SeesAll()) q = q.Where(x => x.CreatedBy == u.Id);
+            if (!string.IsNullOrEmpty(page) && page != "all") q = q.Where(x => x.PageId == page);
             var counts = await q.GroupBy(x => x.Status).Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             if (!string.IsNullOrEmpty(status) && Statuses.Contains(status)) q = q.Where(x => x.Status == status);
             if (DateOnly.TryParse(month + "-01", CultureInfo.InvariantCulture, out var m))
@@ -119,11 +121,12 @@ public static class FanpageApi
         });
 
         // tạo / lưu nháp
-        g.MapPost("/posts", async (JsonObject b, HttpContext ctx, AppDb db) =>
+        g.MapPost("/posts", async (JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
         {
             var u = await ctx.CurrentUser(db);
             var p = new FbPagePost { CreatedBy = u.Id, CreatedAt = Clock.Now };
             Apply(p, b, u);
+            p.PageId ??= await core.PageId(); // không chọn Page → Page mặc định
             db.FbPagePosts.Add(p);
             await db.SaveChangesAsync();
             return Results.Json(await Out(db, p, await db.UserNames()), J.Opts);
@@ -276,11 +279,13 @@ public static class FanpageApi
         });
 
         // ============================================================ cài đặt Fanpage
-        g.MapGet("/settings", async (HttpContext ctx, AppDb db, OmniCore core) =>
+        g.MapGet("/settings", async (HttpContext ctx, AppDb db, OmniCore core, string? page) =>
         {
             await ctx.CurrentUser(db);
             var c = await core.Settings(true);
-            var (name, scopes, err) = await core.FbScopes();
+            var pages = await core.Pages();
+            var cur = await core.UsePage(page == "all" ? null : page);
+            var (name, scopes, err) = cur is null ? (null, new List<string>(), (string?)null) : await core.FbScopes();
             var need = new[]
             {
                 new { scope = "pages_manage_posts", label = "Đăng bài lên Trang", ok = scopes.Contains("pages_manage_posts") },
@@ -291,7 +296,8 @@ public static class FanpageApi
             };
             return Results.Json(new
             {
-                connected = !string.IsNullOrEmpty(c.Get("fb_page_token")), page_name = name, page_id = c.Get("fb_page_id"), error = err, permissions = need, public_url = Omini.Shared.Files.FileStore.PublicBase,
+                connected = pages.Any(x => x.Active && x.Token != null), page_name = name ?? cur?.Name, page_id = cur?.PageId, error = err,
+                pages = pages.Select(x => new { id = x.Id, page_id = x.PageId, name = x.Name, picture = x.Picture, category = x.Category, active = x.Active, is_default = x.IsDefault, check_error = x.CheckError, checked_at = x.CheckedAt, connected_at = x.CreatedAt }), permissions = need, public_url = Omini.Shared.Files.FileStore.PublicBase,
                 default_assignee_id = int.TryParse(c.Get("fbp_default_assignee"), out var a) ? a : (int?)null,
                 default_first_comment = c.Get("fbp_first_comment"), require_approval = c.Get("fbp_require_approval") == "1",
                 autoreply_on = c.Get("fbp_autoreply_on") == "1", autoreply_rules = OmniCore.AutoRules(c.Get("fbp_autoreply_rules")),
@@ -320,11 +326,92 @@ public static class FanpageApi
             return Results.Json(new { ok = true }, J.Opts);
         });
 
-        // ============================================================ tổng quan
-        g.MapGet("/overview", async (HttpContext ctx, AppDb db, OmniCore core, int? days, int? refresh) =>
+        // ============================================================ quản lý nhiều Page
+        g.MapGet("/pages", async (HttpContext ctx, AppDb db, OmniCore core) =>
         {
             await ctx.CurrentUser(db);
-            try { return Results.Json(await core.FanpageOverview(days ?? 14, refresh == 1), J.Opts); }
+            var list = await core.Pages();
+            return Results.Json(list.Select(x => new { id = x.Id, page_id = x.PageId, name = x.Name, picture = x.Picture, category = x.Category, active = x.Active,
+                is_default = x.IsDefault, connected = x.Token != null, check_error = x.CheckError, checked_at = x.CheckedAt }), J.Opts);
+        });
+
+        // dán mã (người dùng dài hạn hoặc mã Trang) → liệt kê các Page quản lý được để chọn; mã Trang được giữ phía máy chủ, không trả ra giao diện
+        g.MapPost("/pages/discover", async (JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được kết nối Page Facebook");
+            try
+            {
+                var found = await core.DiscoverPages(b.Str("token") ?? "");
+                var ticket = Guid.NewGuid().ToString("N");
+                Tickets[ticket] = (Clock.Now, u.Id, found);
+                foreach (var k in Tickets.Where(x => Clock.Now - x.Value.At > TimeSpan.FromMinutes(15)).Select(x => x.Key).ToList()) Tickets.TryRemove(k, out _);
+                var have = (await core.Pages()).Select(x => x.PageId).ToHashSet();
+                return Results.Json(new { ticket, pages = found.Select(x => new { page_id = x.PageId, name = x.Name, category = x.Category, picture = x.Picture, added = have.Contains(x.PageId) }) }, J.Opts);
+            }
+            catch (ChannelError e) { throw ApiError.Bad(e.Message); }
+        });
+
+        g.MapPost("/pages/add", async (JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được kết nối Page Facebook");
+            if (!Tickets.TryGetValue(b.Str("ticket") ?? "", out var t) || t.User != u.Id) throw ApiError.Bad("Phiên chọn Page đã hết hạn — hãy dán lại mã");
+            var want = (b["page_ids"] as JsonArray ?? []).Select(x => x?.ToString()).Where(x => !string.IsNullOrEmpty(x)).ToHashSet();
+            var pick = t.Pages.Where(x => want.Contains(x.PageId)).ToList();
+            if (pick.Count == 0) throw ApiError.Bad("Chưa chọn Page nào");
+            var saved = await core.SavePages(pick, u.Id);
+            Tickets.TryRemove(b.Str("ticket")!, out _);
+            OpsLog.Agent("fanpage.pages.add", u, kv: new { pages = saved.Select(x => x.Name).ToArray() });
+            return Results.Json(new { ok = true, added = saved.Count }, J.Opts);
+        });
+
+        g.MapPut("/pages/{id:int}", async (int id, JsonObject b, HttpContext ctx, AppDb db) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được sửa Page Facebook");
+            var p = await db.FbPages.FindAsync(id) ?? throw ApiError.NotFound("Không tìm thấy Page");
+            if (b.Has("active")) { p.Active = b.Truthy("active"); if (!p.Active && p.IsDefault) p.IsDefault = false; }
+            if (b.Has("is_default") && b.Truthy("is_default"))
+            {
+                if (!p.Active) throw ApiError.Bad("Bật Page trước khi đặt làm mặc định");
+                await db.FbPages.Where(x => x.IsDefault).ExecuteUpdateAsync(x => x.SetProperty(y => y.IsDefault, false));
+                p.IsDefault = true;
+            }
+            await db.SaveChangesAsync();
+            if (!await db.FbPages.AnyAsync(x => x.IsDefault) && await db.FbPages.Where(x => x.Active).OrderBy(x => x.Id).FirstOrDefaultAsync() is { } f) { f.IsDefault = true; await db.SaveChangesAsync(); }
+            return Results.Json(new { ok = true }, J.Opts);
+        });
+
+        // gỡ Page: xóa mã truy cập, giữ lại bài viết / bình luận / hội thoại đã có
+        g.MapDelete("/pages/{id:int}", async (int id, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var u = await ctx.CurrentUser(db);
+            u.RequireLead("Chỉ quản lý hoặc trưởng nhóm được gỡ Page Facebook");
+            var p = await db.FbPages.FindAsync(id) ?? throw ApiError.NotFound("Không tìm thấy Page");
+            var wasDefault = p.IsDefault;
+            var queued = await db.FbPagePosts.CountAsync(x => x.PageId == p.PageId && (x.Status == "scheduled" || x.Status == "pending"));
+            if (queued > 0 && !ctx.Request.Query.ContainsKey("force")) throw ApiError.Bad($"Page còn {queued} bài đang hẹn giờ / chờ duyệt — hủy các bài đó trước, hoặc gỡ vẫn tiếp tục để các bài báo lỗi khi tới giờ");
+            db.FbPages.Remove(p);
+            if ((await core.Settings(true)).Get("fb_page_id") == p.PageId) { await core.SetSetting("fb_page_token", null); await core.SetSetting("fb_page_id", null); } // không để cấu hình cũ tự thêm lại
+            await db.SaveChangesAsync();
+            if (wasDefault && await db.FbPages.Where(x => x.Active).OrderBy(x => x.Id).FirstOrDefaultAsync() is { } f) { f.IsDefault = true; await db.SaveChangesAsync(); }
+            OpsLog.Agent("fanpage.pages.remove", u, kv: new { page = p.Name });
+            return Results.Json(new { ok = true }, J.Opts);
+        });
+
+        g.MapPost("/pages/check", async (HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            await ctx.CurrentUser(db);
+            await core.CheckPages();
+            return Results.Json(new { ok = true }, J.Opts);
+        });
+
+        // ============================================================ tổng quan
+        g.MapGet("/overview", async (HttpContext ctx, AppDb db, OmniCore core, int? days, int? refresh, string? page) =>
+        {
+            await ctx.CurrentUser(db);
+            try { return Results.Json(await core.FanpageOverview(days ?? 14, refresh == 1, page == "all" ? null : page), J.Opts); }
             catch (ChannelError e) { throw ApiError.Bad(e.Message); }
         });
 
@@ -363,6 +450,7 @@ public static class FanpageApi
     }
 
     // ------------------------------------------------------------------ chiến dịch đăng bài
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, int User, List<OmniCore.PageCandidate> Pages)> Tickets = new();
     static readonly string[] Goals = ["awareness", "sales", "engage", "recruit", "event"];
     static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime At, JsonObject Data)> CampStats = new();
 
@@ -400,6 +488,7 @@ public static class FanpageApi
         if (b.Has("hashtag")) c.Hashtag = NormTag(b.Str("hashtag"));
         if (b.Has("assignee_id")) c.AssigneeId = b.Int("assignee_id");
         if (b.Has("first_comment")) c.FirstComment = b.Str("first_comment")?.Trim().Trunc(2000).NullIfEmpty();
+        if (b.Has("page_id")) c.PageId = b.Str("page_id")?.Trim().Trunc(40).NullIfEmpty();
         if (b.Has("plan")) c.Plan = b["plan"] is JsonObject po ? po.ToJsonString().Trunc(4000) : null;
         c.UpdatedAt = Clock.Now;
     }
@@ -408,10 +497,12 @@ public static class FanpageApi
 
     static void MapCampaigns(RouteGroupBuilder g)
     {
-        g.MapGet("/campaigns", async (HttpContext ctx, AppDb db) =>
+        g.MapGet("/campaigns", async (HttpContext ctx, AppDb db, string? page) =>
         {
             await ctx.CurrentUser(db);
-            var list = await db.FbPageCampaigns.AsNoTracking().OrderByDescending(x => x.Status == "running").ThenByDescending(x => x.Id).ToListAsync();
+            var cq = db.FbPageCampaigns.AsNoTracking().AsQueryable();
+            if (!string.IsNullOrEmpty(page) && page != "all") cq = cq.Where(x => x.PageId == page);
+            var list = await cq.OrderByDescending(x => x.Status == "running").ThenByDescending(x => x.Id).ToListAsync();
             var names = await db.UserNames();
             var arr = new JsonArray();
             foreach (var c in list) arr.Add(await CampOut(db, c, names));
@@ -432,7 +523,7 @@ public static class FanpageApi
         });
 
         // dựng chiến dịch + các bài nháp đã xếp lịch (slots do giao diện sinh, người dùng chỉnh được)
-        g.MapPost("/campaigns", async (JsonObject b, HttpContext ctx, AppDb db) =>
+        g.MapPost("/campaigns", async (JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
         {
             var u = await ctx.CurrentUser(db);
             if (!b.Has("name")) throw new ApiError(422, "name: Nhập tên chiến dịch");
@@ -440,6 +531,7 @@ public static class FanpageApi
             if (slots.Count > 100) throw ApiError.Bad("Tối đa 100 bài mỗi chiến dịch");
             var c = new FbPageCampaign { CreatedBy = u.Id, CreatedAt = Clock.Now };
             ApplyCamp(c, b);
+            c.PageId ??= await core.PageId();
             await using var tx = await db.Database.BeginTransactionAsync();
             db.FbPageCampaigns.Add(c);
             await db.SaveChangesAsync();
@@ -448,7 +540,7 @@ public static class FanpageApi
             {
                 var p = new FbPagePost { CreatedBy = u.Id, Kind = kind, CampaignId = c.Id, AssigneeId = c.AssigneeId, FirstComment = c.FirstComment };
                 Apply(p, sl, u);
-                p.CampaignId = c.Id;
+                p.CampaignId = c.Id; p.PageId = c.PageId; // mọi bài của chiến dịch đăng lên Page của chiến dịch
                 db.FbPagePosts.Add(p);
             }
             await db.SaveChangesAsync();
@@ -525,6 +617,7 @@ public static class FanpageApi
         {
             await ctx.CurrentUser(db);
             if (refresh != 1 && CampStats.TryGetValue(id, out var hit) && Clock.Now - hit.At < TimeSpan.FromMinutes(3)) return Results.Json(hit.Data, J.Opts);
+            await core.UsePage(await db.FbPageCampaigns.Where(x => x.Id == id).Select(x => x.PageId).FirstOrDefaultAsync());
             var posts = await db.FbPagePosts.AsNoTracking().Where(x => x.CampaignId == id && x.Status == "published" && x.FbPostId != null).Select(x => new { x.Id, x.FbPostId }).ToListAsync();
             var o = new JsonObject { ["posts"] = new JsonArray() };
             long rx = 0, cm = 0, sh = 0;

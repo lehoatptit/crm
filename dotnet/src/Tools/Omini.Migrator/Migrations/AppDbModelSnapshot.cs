@@ -387,6 +387,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("owner_id");
 
+                    b.Property<string>("PageId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("page_id");
+
                     b.Property<int>("Priority")
                         .HasColumnType("integer")
                         .HasColumnName("priority");
@@ -836,6 +841,77 @@ namespace Omini.Migrator.Migrations
                     b.ToTable("fb_comments", "social");
                 });
 
+            modelBuilder.Entity("Omini.Shared.Data.FbPageAcct", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean")
+                        .HasColumnName("active");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("category");
+
+                    b.Property<string>("CheckError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("check_error");
+
+                    b.Property<DateTime?>("CheckedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("checked_at");
+
+                    b.Property<int?>("ConnectedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("connected_by");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_default");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("PageId")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("page_id");
+
+                    b.Property<string>("Picture")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("picture");
+
+                    b.Property<string>("Token")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("token");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fb_pages");
+
+                    b.HasIndex("PageId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_fb_pages_page_id");
+
+                    b.ToTable("fb_pages", "social");
+                });
+
             modelBuilder.Entity("Omini.Shared.Data.FbPageCampaign", b =>
                 {
                     b.Property<int>("Id")
@@ -887,6 +963,11 @@ namespace Omini.Migrator.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
+
+                    b.Property<string>("PageId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("page_id");
 
                     b.Property<string>("Plan")
                         .HasMaxLength(4000)
@@ -993,6 +1074,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("text")
                         .HasColumnName("message");
 
+                    b.Property<string>("PageId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("page_id");
+
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("published_at");
@@ -1033,6 +1119,9 @@ namespace Omini.Migrator.Migrations
 
                     b.HasIndex("FbPostId")
                         .HasDatabaseName("ix_page_posts_fb_post_id");
+
+                    b.HasIndex("PageId")
+                        .HasDatabaseName("ix_page_posts_page_id");
 
                     b.HasIndex("Status", "ScheduledAt")
                         .HasDatabaseName("ix_page_posts_status_scheduled_at");
@@ -1080,6 +1169,11 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("owner_id");
 
+                    b.Property<string>("PageId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("page_id");
+
                     b.Property<string>("Permalink")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -1104,6 +1198,9 @@ namespace Omini.Migrator.Migrations
                     b.HasIndex("FbId")
                         .IsUnique()
                         .HasDatabaseName("ix_fb_posts_fb_id");
+
+                    b.HasIndex("PageId")
+                        .HasDatabaseName("ix_fb_posts_page_id");
 
                     b.ToTable("fb_posts", "social");
                 });

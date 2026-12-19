@@ -106,7 +106,8 @@ public partial class OmniCore
             return null;
         }
         // Đổi token (vd. vừa thay mã Trang đủ quyền) → bỏ bộ đếm thời gian, thử lại ngay cho mọi khách.
-        var tok = (await Settings()).Get(conv.Channel == "zalo" ? "zalo_access_token" : "fb_page_token") ?? "";
+        if (conv.Channel == "messenger") await UsePage(conv.PageId);
+        var tok = conv.Channel == "zalo" ? (await Settings()).Get("zalo_access_token") ?? "" : (await CurPage())?.Token ?? "";
         var sig = $"{conv.Channel}:{tok.GetHashCode()}";
         lock (ProfileTok)
             if (!ProfileTok.Contains(sig))
@@ -150,7 +151,7 @@ public partial class OmniCore
         var n = 0;
         foreach (var ch in new[] { "messenger", "zalo" })
         {
-            if (string.IsNullOrEmpty(cfg.Get(ch == "zalo" ? "zalo_access_token" : "fb_page_token"))) continue;
+            if (ch == "zalo" ? string.IsNullOrEmpty(cfg.Get("zalo_access_token")) : (await Pages(true)).Count == 0) continue;
             var prefix = $"Khách {Labels.Of(ch).ToLower()} #";
             var list = await db.Conversations.Where(c => c.Channel == ch && c.LastMessageAt >= since
                     && (c.Name == null || c.Name.StartsWith(prefix) || c.Avatar == null || c.Avatar == ""))
@@ -168,7 +169,7 @@ public partial class OmniCore
 
     /// <summary>Lưu một tin (vào hoặc ra) của kênh. Trả về null nếu trùng (nền tảng gửi lại / tin của chính mình).</summary>
     public async Task<Message?> Ingest(string channel, string userExtId, string? text, List<InAtt> attachments, string? extMsgId, long? tsMs,
-        string direction = "in", string? name = null, string? contact = null, string? subject = null, string? avatar = null)
+        string direction = "in", string? name = null, string? contact = null, string? subject = null, string? avatar = null, string? pageId = null)
     {
         if (extMsgId is not null && await db.Messages.AnyAsync(m => m.ExternalId == extMsgId)) return null;
         var conv = await db.Conversations.FirstOrDefaultAsync(c => c.Channel == channel && c.ExternalUserId == userExtId);
@@ -188,13 +189,14 @@ public partial class OmniCore
             {
                 Channel = channel, ExternalUserId = userExtId, Status = "open", Priority = 1, CreatedAt = Clock.Now, LastMessageAt = Clock.Now,
                 Name = (profile.Name ?? name ?? Placeholder(channel, userExtId)).Trunc(200),
-                Avatar = profile.Avatar ?? avatar, Subject = subject, Contact = contact,
+                Avatar = profile.Avatar ?? avatar, Subject = subject, Contact = contact, PageId = channel == "messenger" ? pageId ?? await PageId() : null,
             };
             db.Conversations.Add(conv);
             await db.SaveChangesAsync();
         }
         else
         {
+            if (channel == "messenger" && conv.PageId is null) conv.PageId = pageId ?? await PageId();
             if (direction == "in") await RefreshProfile(conv);
             if (!string.IsNullOrEmpty(contact) && string.IsNullOrEmpty(conv.Contact)) conv.Contact = contact;
             if (!string.IsNullOrEmpty(subject) && string.IsNullOrEmpty(conv.Subject)) conv.Subject = subject;
@@ -286,15 +288,17 @@ public partial class OmniCore
     {
         foreach (var entry in Arr(body["entry"]).OfType<JsonObject>())
         {
+            var pid = S(entry["id"]);
+            if (!string.IsNullOrEmpty(pid) && await db.FbPages.AnyAsync(x => x.PageId == pid)) await UsePage(pid); else { _page = null; pid = null; }
             if (Arr(entry["changes"]).Count > 0) await HandleFeed(entry);
             foreach (var ev in Arr(entry["messaging"]).OfType<JsonObject>())
             {
                 if (ev["message"] is not JsonObject m) continue;
                 var atts = Arr(m["attachments"]).OfType<JsonObject>().Select(a => new InAtt(S(a["type"]), S(a["payload"]?["url"]))).ToList();
                 if (m.Truthy("is_echo"))
-                    await Ingest("messenger", S(ev["recipient"]?["id"])!, S(m["text"]), atts, S(m["mid"]), Long(ev["timestamp"]), "out");
+                    await Ingest("messenger", S(ev["recipient"]?["id"])!, S(m["text"]), atts, S(m["mid"]), Long(ev["timestamp"]), "out", pageId: pid);
                 else
-                    await Ingest("messenger", S(ev["sender"]?["id"])!, S(m["text"]), atts, S(m["mid"]), Long(ev["timestamp"]));
+                    await Ingest("messenger", S(ev["sender"]?["id"])!, S(m["text"]), atts, S(m["mid"]), Long(ev["timestamp"]), pageId: pid);
             }
         }
     }

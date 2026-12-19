@@ -14,6 +14,34 @@ const vnHm = (iso) => (iso ? new Date(parseDt(iso).getTime() + 7 * 3600e3).toISO
 const hashtagHtml = (t) => esc(t).replace(/(^|\s)(#[\p{L}\p{N}_]+)/gu, '$1<span class="ht">$2</span>');
 const fbpNum = (v) => (v == null ? "—" : Number(v).toLocaleString("vi-VN"));
 
+/* ---- nhiều Page Facebook: bộ chọn Page dùng chung cho các màn Fanpage */
+FBP.page = localStorage.getItem("fbp_page") || "";
+const fbpPagesAll = () => FBP.settings?.pages || [];
+const fbpPagesOn = () => fbpPagesAll().filter((p) => p.active);
+const fbpMulti = () => fbpPagesOn().length > 1;
+const fbpPageOf = (id) => fbpPagesAll().find((p) => p.page_id === id);
+const fbpDefPage = () => (fbpPagesOn().find((p) => p.is_default) || fbpPagesOn()[0])?.page_id || "";
+/** Page đang chọn ở thanh Page ("" = tất cả Page; allowAll=false thì trả Page mặc định khi đang chọn tất cả). */
+const fbpSel = (allowAll = true) => { if (!fbpMulti()) return ""; const id = FBP.page; if (id && id !== "all" && fbpPageOf(id)?.active) return id; return allowAll ? "" : fbpDefPage(); };
+const fbpQ = (allowAll = true) => { const s = fbpSel(allowAll); return s ? `page=${encodeURIComponent(s)}` : ""; };
+const fbpAv = (p, cls = "") => (p.picture ? `<img class="fbpg-av ${cls}" src="${esc(p.picture)}" alt="">` : `<span class="fbpg-av ${cls}">${esc((p.name || "P").slice(0, 1).toUpperCase())}</span>`);
+const fbpChip = (id) => { const p = fbpPageOf(id); return p && fbpMulti() ? `<span class="fbpg-chip" title="Page ${esc(p.name)}">${fbpAv(p, "xs")}${esc(p.name)}</span>` : ""; };
+async function fbpMountBar(onChange, allowAll = true) {
+  await fbpSettings();
+  const head = $("#view .page-head");
+  if (!fbpMulti() || !head || $("#fbpBar")) return;
+  head.insertAdjacentHTML("afterend", '<div class="fbpg-bar" id="fbpBar"></div>');
+  const draw = () => {
+    const bar = $("#fbpBar"); if (!bar) return;
+    const cur = fbpSel(allowAll);
+    bar.innerHTML = (allowAll ? `<button class="fbpg ${!cur ? "on" : ""}" data-pg="all"><span class="fbpg-all">🌐</span><span>Tất cả Page</span><em>${fbpPagesOn().length}</em></button>` : "")
+      + fbpPagesOn().map((p) => `<button class="fbpg ${cur === p.page_id ? "on" : ""}" data-pg="${esc(p.page_id)}" title="${p.check_error ? "Mã truy cập lỗi: " + esc(p.check_error) : ""}">${fbpAv(p)}<span>${esc(p.name)}</span>${p.check_error ? '<i class="bad">!</i>' : ""}</button>`).join("");
+    $$("[data-pg]", bar).forEach((b) => (b.onclick = () => { FBP.page = b.dataset.pg; localStorage.setItem("fbp_page", FBP.page); draw(); onChange?.(); }));
+  };
+  draw();
+}
+
+
 /* ---- bộ chọn dùng chung (trình soạn bài + soạn bài trong chiến dịch): biểu tượng · cảm xúc · hoạt động · hashtag */
 const FBP_EMO_GROUPS = [
   ["Phổ biến", FBP_EMOJI],
@@ -179,9 +207,10 @@ async function viewFbHome() {
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Tổng quan Fanpage</h1><p id="fbhSub">Đang tải số liệu từ Facebook…</p></div>
     <div class="row" style="gap:8px"><div class="seg" id="fbhDays">${[7, 14, 30].map((d) => `<button data-d="${d}" class="${st.days === d ? "on" : ""}">${d} ngày</button>`).join("")}</div><button class="btn" id="fbhRef" title="Lấy lại số liệu từ Facebook">${icon("refresh", "sm")}</button></div></div>
     <div id="fbhBody"><div class="fbx-skel"><i></i><i></i><i></i><i></i></div></div>`;
+  fbpMountBar(() => load(), false);
   const load = async (fresh) => {
     let o;
-    try { o = await api("GET", `/fanpage/overview?days=${st.days}${fresh ? "&refresh=1" : ""}`); }
+    try { o = await api("GET", `/fanpage/overview?days=${st.days}${fresh ? "&refresh=1" : ""}&${fbpQ(false)}`); }
     catch (e) { $("#fbhSub").textContent = "Chưa lấy được số liệu"; $("#fbhBody").innerHTML = `<div class="card"><div class="empty">${esc(e.message)}<p class="muted"><a href="#/fbcfg">Kiểm tra kết nối &amp; quyền trong Cài đặt Fanpage</a></p></div></div>`; return; }
     if (!$("#fbhBody")) return;
     const pg = o.page || {}, series = o.series || [], pv = o.prev || {};
@@ -262,8 +291,9 @@ async function viewFbPosts(params) {
     <div class="row" style="gap:8px"><button class="btn" id="fbSync">${icon("refresh", "sm")}Đồng bộ</button><a class="btn primary" href="#/fbnew">${icon("plus", "sm")}Tạo bài viết</a></div></div>
     <div class="fbl-wrap"><div class="card table-card"><div class="card-h"><div class="seg ts-rtabs" id="fblTabs" style="margin:0"></div></div><div id="fblList"></div></div>
       <div class="card ts-pad" id="fblCal"></div></div>`;
+  fbpMountBar(() => load());
   const load = async () => {
-    const [r, calr] = await Promise.all([api("GET", "/fanpage/posts" + (st.status ? `?status=${st.status}` : "")).catch((e) => (fail(e), null)), api("GET", `/fanpage/posts?month=${st.month}`).catch(() => null)]);
+    const [r, calr] = await Promise.all([api("GET", "/fanpage/posts?" + [st.status ? `status=${st.status}` : "", fbpQ()].filter(Boolean).join("&")).catch((e) => (fail(e), null)), api("GET", `/fanpage/posts?month=${st.month}&${fbpQ()}`).catch(() => null)]);
     if (!r || !$("#fblList")) return;
     const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
     $("#fblTabs").innerHTML = [["", "Tất cả", total], ["published", "Đã đăng"], ["scheduled", "Đã lên lịch"], ["pending", "Chờ duyệt"], ["draft", "Nháp"], ["failed", "Lỗi"], ["rejected", "Bị từ chối"]]
@@ -282,7 +312,7 @@ async function viewFbPosts(params) {
       return a.join("");
     };
     $("#fblList").innerHTML = r.items.length ? r.items.map((p) => `<div class="ls"><div class="ls-th">${thumb(p)}</div><div class="tx"><b>${esc((p.message || p.link || "(Chưa có nội dung)").slice(0, 110))}</b><small>${{ photo: `${(p.media || []).length} ảnh`, video: "1 video", link: "Chia sẻ liên kết", text: "Chỉ chữ" }[p.kind] || ""} · ${esc(p.created_by_name || "—")}${p.assignee_name ? ` · phụ trách: ${esc(p.assignee_name)}` : ""}${p.campaign_name ? ` · 🎯 <a href="#/fbcamps?id=${p.campaign_id}">${esc(p.campaign_name)}</a>` : ""}</small>${p.error ? `<small style="color:var(--bad)">⚠ ${esc(p.error)}</small>` : ""}${p.reject_reason && p.status === "rejected" ? `<small style="color:var(--bad)">Lý do: ${esc(p.reject_reason)}</small>` : ""}</div>
-      <div class="st">${pill(FBP_PILL[p.status], `${FBP_ICON[p.status]} ${FBP_STATUS[p.status]}`)}<small>${when(p)}</small></div><div class="act">${acts(p)}</div></div>`).join("")
+      <div class="st">${pill(FBP_PILL[p.status], `${FBP_ICON[p.status]} ${FBP_STATUS[p.status]}`)}${fbpChip(p.page_id)}<small>${when(p)}</small></div><div class="act">${acts(p)}</div></div>`).join("")
       : `<div class="empty">${st.status ? "Không có bài nào ở trạng thái này." : 'Chưa có bài nào soạn trong CRM — bấm <b>Tạo bài viết</b>. Bài đã đăng trên Facebook xem ở <a href="#/posts">Bình luận</a>.'}</div>`;
     $$("[data-act]", $("#fblList")).forEach((b) => (b.onclick = () => rowAct(b)));
     drawCal(calr ? calr.items : []);
@@ -333,7 +363,7 @@ async function viewFbPosts(params) {
     });
     $$(".ev[draggable=true]", el).forEach((a) => (a.ondragstart = (e) => { st.d = { id: +a.dataset.id, t: a.dataset.t }; e.dataTransfer.effectAllowed = "move"; }));
   };
-  $("#fbSync").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/fb/sync"); toast(`Đã đồng bộ ${r.posts} bài, ${r.comments} bình luận`); load(); });
+  $("#fbSync").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/fb/sync" + (fbpQ() ? "?" + fbpQ() : "")); toast(`Đã đồng bộ ${r.posts} bài, ${r.comments} bình luận`); load(); });
   S.onRt = (k) => { if (k.has("fb")) load(); };
   S.timers.push(setInterval(load, 30000));
   await load();
@@ -346,11 +376,12 @@ async function viewFbNew(params) {
   if (!S.users) S.users = await api("GET", "/users").catch(() => []);
   const lead = isManager();
   const tomorrow = vnLocal(new Date(Date.now() + 86400e3)).slice(0, 10);
-  const st = { id: +params.get("id") || null, kind: "photo", message: "", link: "", media: [], when: "now", date: params.get("d") || tomorrow, time: "19:30", first: cfg.default_first_comment || "", assignee: cfg.default_assignee_id || "", device: "pc", panel: "", saved: "", camp: +params.get("camp") || null, campName: "", dirty: false, busy: false, readonly: false };
+  const st = { id: +params.get("id") || null, kind: "photo", message: "", link: "", media: [], when: "now", date: params.get("d") || tomorrow, time: "19:30", first: cfg.default_first_comment || "", assignee: cfg.default_assignee_id || "", device: "pc", panel: "", saved: "", camp: +params.get("camp") || null, campName: "", page: "", dirty: false, busy: false, readonly: false };
   let tpls = [];
   if (st.id) {
     try {
       const p = await api("GET", `/fanpage/posts/${st.id}`);
+      st.page = p.page_id || "";
       Object.assign(st, { kind: p.kind, message: p.message || "", link: p.link || "", media: p.media || [], first: p.first_comment || "", assignee: p.assignee_id || "", status: p.status, camp: p.campaign_id || st.camp, theme: p.theme || "", campName: p.campaign_name || "" });
       if (p.scheduled_at) { st.when = "schedule"; st.date = vnDay(p.scheduled_at); st.time = vnHm(p.scheduled_at); }
       if (["published", "publishing"].includes(p.status)) st.readonly = true;
@@ -359,7 +390,9 @@ async function viewFbNew(params) {
     tpls = await api("GET", "/fanpage/templates").catch(() => []);
     st.message = tpls.find((t) => t.id === +params.get("tpl"))?.message || "";
   }
-  if (st.camp && !st.campName) { try { const cc = await api("GET", `/fanpage/campaigns/${st.camp}`); st.campName = cc.name; st.campTag = cc.hashtag; if (!st.id) { st.first = cc.first_comment || st.first; st.assignee = cc.assignee_id || st.assignee; } } catch { st.camp = null; } }
+  if (st.camp && !st.campName) { try { const cc = await api("GET", `/fanpage/campaigns/${st.camp}`); st.campName = cc.name; st.campTag = cc.hashtag; st.page = cc.page_id || st.page; if (!st.id) { st.first = cc.first_comment || st.first; st.assignee = cc.assignee_id || st.assignee; } } catch { st.camp = null; } }
+  if (!st.page) st.page = fbpSel(false) || fbpDefPage() || cfg.page_id || "";
+  const pgName = () => fbpPageOf(st.page)?.name || cfg.page_name || "Fanpage";
   const golden = (cfg.golden_hours || "11:30,19:30,20:30").split(",").map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}$/.test(x));
 
   v.innerHTML = `<div class="page-head"><div class="titles"><a href="${st.camp ? `#/fbcamps?id=${st.camp}` : "#/fbposts"}" class="muted ts-back">${icon("left", "sm")}${st.camp ? "Chiến dịch đăng bài" : "Bài viết &amp; lịch đăng"}</a><h1>${st.id ? "Sửa bài viết" : "Tạo bài viết"}</h1><p>Soạn, xem trước và đăng bài lên Fanpage — đăng ngay, hẹn giờ hoặc gửi quản lý duyệt</p></div><div class="row" style="gap:8px"><span class="muted" id="cpSaved" style="font-size:12px"></span></div></div>
@@ -399,7 +432,8 @@ async function viewFbNew(params) {
     const needReview = cfg.require_approval && !lead;
     const accept = st.kind === "video" ? "video/*" : "image/*";
     el.innerHTML = `<h3>Đăng lên Trang</h3>
-      <div class="cp-pages"><span class="cp-page">${avatar(cfg.page_name || "Fanpage", null, "sm")}${esc(cfg.page_name || "Fanpage")} ✓</span></div>
+      <div class="cp-pages">${fbpMulti() ? `<label class="cp-pgsel">${fbpPageOf(st.page) ? fbpAv(fbpPageOf(st.page), "sm") : ""}<select id="cpPage" ${dis} ${st.camp ? 'disabled title="Bài thuộc chiến dịch nên đăng lên Page của chiến dịch"' : ""}>${fbpPagesOn().map((p) => `<option value="${esc(p.page_id)}" ${p.page_id === st.page ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`
+        : `<span class="cp-page">${avatar(cfg.page_name || "Fanpage", null, "sm")}${esc(cfg.page_name || "Fanpage")} ✓</span>`}</div>
       <h3>Loại bài</h3><div class="cp-types">${kinds.map(([k, i, l]) => `<button type="button" class="cp-type ${st.kind === k ? "on" : ""}" data-kind="${k}" ${dis}><i>${i}</i>${l}</button>`).join("")}</div>
       <div class="cp-ed"><textarea id="cpTa" class="cp-ta" ${dis} placeholder="Bạn muốn chia sẻ điều gì?" maxlength="${FBP_MAX}">${esc(st.message)}</textarea>
         <div class="cp-tool"><button type="button" class="t" data-p="emoji">😊 Cảm xúc / Biểu tượng</button><button type="button" class="t" data-p="hash"># Hashtag</button><button type="button" class="t" data-p="tpl">📋 Mẫu bài viết</button>
@@ -469,6 +503,7 @@ async function viewFbNew(params) {
     $("#cpRevT")?.addEventListener("change", (e) => (st.revTime = e.target.checked));
     $$("[data-slot]").forEach((b) => (b.onclick = () => { [st.date, st.time] = b.dataset.slot.split("|"); drawForm(); drawPrev(); }));
     $("#cpAsg")?.addEventListener("change", (e) => { st.assignee = e.target.value; st.dirty = true; });
+    $("#cpPage")?.addEventListener("change", (e) => { st.page = e.target.value; st.dirty = true; drawForm(); drawPrev(); });
     $("#cpFirst")?.addEventListener("input", (e) => { st.first = e.target.value; st.dirty = true; });
     $("#cpDraft")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await save(); toast("Đã lưu nháp"); }));
     $("#cpGo")?.addEventListener("click", (e) => busy(e.currentTarget, go));
@@ -484,7 +519,7 @@ async function viewFbNew(params) {
 
   const body = () => ({
     kind: st.kind, message: st.message, link: st.kind === "link" ? st.link : null, media: st.media.map((m) => m.id), first_comment: st.first || null,
-    assignee_id: st.assignee ? +st.assignee : null, campaign_id: st.camp || null, theme: st.theme || null, scheduled_at: st.when === "schedule" || (st.when === "review" && st.revTime) ? `${st.date}T${st.time}` : null,
+    assignee_id: st.assignee ? +st.assignee : null, page_id: st.page || null, campaign_id: st.camp || null, theme: st.theme || null, scheduled_at: st.when === "schedule" || (st.when === "review" && st.revTime) ? `${st.date}T${st.time}` : null,
   });
   const save = async (quiet) => {
     if (st.readonly) return;
@@ -521,10 +556,10 @@ async function viewFbNew(params) {
     const link = st.kind === "link" && st.link ? `<div class="fbp-link"><small>${esc((() => { try { return new URL(st.link).host; } catch { return st.link; } })())}</small><b>${esc(st.link)}</b></div>` : "";
     const sub = st.when === "schedule" ? `Lên lịch ${st.date.split("-").reverse().join("/")} lúc ${st.time}` : st.when === "review" ? "Chờ duyệt" : "Vừa xong";
     el.innerHTML = `<div class="pv-head"><h3 style="margin:0">Xem trước</h3><div class="seg" id="pvDev"><button data-d="pc" class="${st.device === "pc" ? "on" : ""}">💻 Máy tính</button><button data-d="mobile" class="${st.device === "mobile" ? "on" : ""}">📱 Điện thoại</button></div></div>
-      <div class="fbp ${st.device}"><div class="fbp-h"><span class="av">${esc((cfg.page_name || "FP").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase())}</span><div><b>${esc(cfg.page_name || "Fanpage")}</b><small>${sub} · 🌏</small></div></div>
+      <div class="fbp ${st.device}"><div class="fbp-h"><span class="av">${esc((pgName() || "FP").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase())}</span><div><b>${esc(pgName())}</b><small>${sub} · 🌏</small></div></div>
       <div class="fbp-t">${st.message.trim() ? hashtagHtml(st.message) : '<span style="color:#8a8d91">Nội dung bài viết sẽ hiện ở đây…</span>'}</div>${grid}${vid}${link}
       <div class="fbp-r"><span>👍❤️ Bạn và 0 người khác</span><span>0 bình luận</span></div><div class="fbp-a"><span>👍 Thích</span><span>💬 Bình luận</span><span>↗ Chia sẻ</span></div>
-      ${st.first ? `<div class="fbp-c"><span class="av sm">${esc((cfg.page_name || "FP")[0])}</span><div><b>${esc(cfg.page_name || "Trang")}</b> ${esc(st.first)}</div></div>` : ""}</div>
+      ${st.first ? `<div class="fbp-c"><span class="av sm">${esc((pgName() || "FP")[0])}</span><div><b>${esc(pgName())}</b> ${esc(st.first)}</div></div>` : ""}</div>
       <p class="muted pv-note">Xem trước gần đúng giao diện Facebook; bài hẹn giờ nằm ở <b>Bài viết &amp; lịch đăng → Đã lên lịch</b>, sửa / hủy được trước giờ đăng.</p>`;
     $$("#pvDev button").forEach((b) => (b.onclick = () => { st.device = b.dataset.d; drawPrev(); }));
   };
@@ -572,13 +607,45 @@ async function viewFbCfg() {
   const lead = isManager();
   if (!S.users) S.users = await api("GET", "/users").catch(() => []);
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Cài đặt Fanpage</h1><p>Kết nối Trang, quyền truy cập, nhân viên phụ trách, bình luận mặc định và tự trả lời</p></div></div><div id="cBody"><div class="card"><div class="empty">Đang kiểm tra kết nối…</div></div></div>`;
-  const c = await fbpSettings(true);
+  let c = await fbpSettings(true);
   if (!$("#cBody")) return;
+  let cfgPage = c.page_id || "";
+  const reload = async (pg) => { c = pg ? await api("GET", `/fanpage/settings?page=${encodeURIComponent(pg)}`).catch((e) => (fail(e), c)) : await fbpSettings(true); draw(); };
+  const addPage = () => {
+    const m = openModal(`<form id="pgf"><div class="m-head"><h2>Thêm Page Facebook</h2><button type="button" class="icon-btn" data-close>${icon("x")}</button></div>
+      <div class="m-body"><div id="pgStep"><label class="ts-fld">Mã truy cập <span class="muted">(mã người dùng dài hạn — thêm nhiều Page một lúc — hoặc mã Trang)</span><textarea id="pgTok" rows="3" placeholder="EAAB..." autocomplete="off" spellcheck="false"></textarea></label>
+        <p class="muted ts-note">Lấy trong <b>Meta Graph API Explorer</b>: chọn ứng dụng → <i>Generate Access Token</i> với các quyền pages_show_list, pages_manage_posts, pages_read_engagement, pages_manage_engagement, pages_messaging, read_insights → dùng <i>Access Token Debugger → Extend</i> để được mã dài hạn. Mã chỉ lưu trên máy chủ của bạn, không hiện lại trên giao diện.</p></div></div>
+      <div class="m-foot"><button type="button" class="btn" data-close>Hủy</button><button class="btn primary" id="pgNext">Tìm Page</button></div></form>`, true);
+    let ticket = null;
+    $("#pgTok", m).focus();
+    $("#pgf", m).onsubmit = (e) => { e.preventDefault(); $("#pgNext", m).click(); };
+    $("#pgNext", m).onclick = (e) => busy(e.currentTarget, async () => {
+      if (!ticket) {
+        const r = await api("POST", "/fanpage/pages/discover", { token: $("#pgTok", m).value.trim() });
+        ticket = r.ticket;
+        $("#pgStep", m).innerHTML = `<p style="margin:0 0 10px">Tìm thấy <b>${r.pages.length}</b> Page — chọn Page cần quản lý:</p><div class="fbpg-pick">${r.pages.map((p) => `<label class="fbpg-opt ${p.added ? "added" : ""}"><input type="checkbox" value="${esc(p.page_id)}" ${p.added ? "" : "checked"}>${fbpAv(p, "lg")}<div class="grow"><b>${esc(p.name)}</b><small class="muted">${esc(p.category || "Page")} · ID ${esc(p.page_id)}</small></div>${p.added ? '<span class="fbpg-tag">Đã kết nối — cập nhật mã</span>' : ""}</label>`).join("")}</div>`;
+        return;
+      }
+      const ids = $$("#pgStep input:checked", m).map((x) => x.value);
+      if (!ids.length) return toast("Chọn ít nhất một Page", true);
+      const r = await api("POST", "/fanpage/pages/add", { ticket, page_ids: ids });
+      closeModal(); toast(`Đã kết nối ${r.added} Page`); fbpCheckSoon(); await reload();
+    }).then(() => { const n = $("#pgNext", m); if (ticket && n) n.textContent = "Thêm các Page đã chọn"; }).catch(fail);
+  };
+  const fbpCheckSoon = () => api("POST", "/fanpage/pages/check").then(() => reload()).catch(() => {});
+  const pagesCard = () => { const pages = c.pages || []; return `<div class="card ts-pad span2"><div class="ts-ch"><h3>Các Page Facebook đã kết nối <span class="muted">(${pages.length})</span></h3>
+      ${lead ? `<div class="row" style="gap:8px"><button class="btn sm" id="pgChk">${icon("refresh", "sm")}Kiểm tra mã</button><button class="btn sm primary" id="pgAdd">${icon("plus", "sm")}Thêm Page</button></div>` : ""}</div>
+      ${pages.length ? `<div class="fbpg-list">${pages.map((p) => `<div class="fbpg-card ${p.active ? "" : "off"}">${fbpAv(p, "lg")}<div class="grow"><div class="fbpg-n"><b>${esc(p.name)}</b>${p.is_default ? '<span class="fbpg-tag ok">Mặc định</span>' : ""}${p.active ? "" : '<span class="fbpg-tag">Đang tắt</span>'}${p.check_error ? '<span class="fbpg-tag bad">Lỗi mã</span>' : ""}</div>
+          <small class="muted">ID ${esc(p.page_id)}${p.category ? " · " + esc(p.category) : ""}</small>${p.check_error ? `<small class="fbpg-err">${esc(p.check_error)} — dán lại mã mới bằng nút Thêm Page</small>` : ""}</div>
+          ${lead ? `<div class="fbpg-act">${!p.is_default && p.active ? `<button class="btn sm" data-pdef="${p.id}">Đặt mặc định</button>` : ""}<button class="btn sm" data-ptog="${p.id}" data-on="${p.active ? 1 : 0}">${p.active ? "Tắt" : "Bật"}</button><button class="btn sm ghost" data-pdel="${p.id}" title="Gỡ Page">${icon("trash", "sm")}</button></div>` : ""}</div>`).join("")}</div>`
+        : `<div class="empty"><p><b>Chưa kết nối Page nào.</b></p><p class="muted">Bấm <b>Thêm Page</b> và dán mã truy cập từ Meta.</p></div>`}
+      <p class="muted ts-note" style="margin:10px 0 0">Mỗi Page có bài viết, bình luận, chiến dịch và tin nhắn riêng; bài đăng và tin trả lời luôn dùng đúng mã của Page đó. Tắt một Page để ngừng đồng bộ / đăng bài mà vẫn giữ dữ liệu.</p></div>`; };
   let rules = (c.autoreply_rules || []).map((r) => ({ ...r }));
   const dis = lead ? "" : "disabled";
   const draw = () => {
     $("#cBody").innerHTML = `<div class="fbc-grid">
-      <div class="card ts-pad"><div class="ts-ch"><h3>Kết nối</h3><a class="btn sm" href="#/channels">Đổi mã truy cập</a></div>
+      ${pagesCard()}
+      <div class="card ts-pad"><div class="ts-ch"><h3>Quyền của Page</h3>${(c.pages || []).length > 1 ? `<select id="cfgPg" style="max-width:220px">${(c.pages || []).filter((p) => p.active).map((p) => `<option value="${esc(p.page_id)}" ${p.page_id === (c.page_id || cfgPage) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>` : ""}</div>
         ${c.connected ? `<div class="fbc-page">${avatar(c.page_name || "Fanpage", null, "")}<div><b>${esc(c.page_name || "Fanpage")}</b><small class="muted">ID ${esc(c.page_id || "—")}</small></div>${c.error ? pill("lost", "Mã lỗi") : pill("won", "Đã kết nối")}</div>${c.error ? `<div class="ts-alert bad" style="margin-top:10px">${icon("info", "sm")}${esc(c.error)}</div>` : ""}` : `<div class="ts-alert bad">${icon("info", "sm")}Chưa kết nối — nhập mã truy cập Trang trong <a href="#/channels">Kênh kết nối → Facebook Messenger</a>.</div>`}
         <h3 style="margin:16px 0 8px;font-size:13.5px">Quyền của mã Trang</h3>
         ${(c.permissions || []).map((p) => `<div class="fbc-perm ${p.ok ? "ok" : "no"}"><span>${p.ok ? "✓" : "✕"}</span><div><b>${esc(p.label)}</b><small>${esc(p.scope)}</small></div></div>`).join("") || '<p class="muted">Chưa đọc được quyền.</p>'}
@@ -595,6 +662,17 @@ async function viewFbCfg() {
         ${lead ? `<div class="row" style="gap:8px;margin-top:10px"><button class="btn sm" id="cAdd">${icon("plus", "sm")}Thêm quy tắc</button></div>` : ""}</div>
       </div>
       ${lead ? `<div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary" id="cSave">Lưu cài đặt</button></div>` : '<p class="muted ts-note">Chỉ quản lý hoặc trưởng nhóm được đổi cài đặt.</p>'}`;
+    $("#pgAdd")?.addEventListener("click", addPage);
+    $("#pgChk")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await api("POST", "/fanpage/pages/check"); toast("Đã kiểm tra mã truy cập các Page"); await reload(); }));
+    $("#cfgPg")?.addEventListener("change", (e) => { cfgPage = e.target.value; reload(cfgPage); });
+    $$("[data-pdef]").forEach((b) => (b.onclick = () => busy(b, async () => { await api("PUT", `/fanpage/pages/${b.dataset.pdef}`, { is_default: true }); toast("Đã đặt Page mặc định"); await reload(); })));
+    $$("[data-ptog]").forEach((b) => (b.onclick = () => busy(b, async () => { await api("PUT", `/fanpage/pages/${b.dataset.ptog}`, { active: b.dataset.on !== "1" }); await reload(); })));
+    $$("[data-pdel]").forEach((b) => (b.onclick = async () => {
+      const p = (c.pages || []).find((x) => x.id == b.dataset.pdel);
+      if (!confirm(`Gỡ Page "${p?.name}"?\nBài viết, bình luận, hội thoại đã có vẫn được giữ, nhưng CRM sẽ không đồng bộ / đăng / trả lời cho Page này nữa.`)) return;
+      try { await api("DELETE", `/fanpage/pages/${b.dataset.pdel}`); } catch (e) { if (/hẹn giờ|chờ duyệt/.test(e.message) && confirm(e.message + "\n\nVẫn gỡ?")) await api("DELETE", `/fanpage/pages/${b.dataset.pdel}?force=1`).catch(fail); else if (!/hẹn giờ|chờ duyệt/.test(e.message)) fail(e); else return; }
+      toast("Đã gỡ Page"); await reload();
+    }));
     $$("[data-k]").forEach((i) => (i.oninput = () => (rules[+i.dataset.k].keywords = i.value)));
     $$("[data-r]").forEach((i) => (i.oninput = () => (rules[+i.dataset.r].reply = i.value)));
     $$("[data-x]").forEach((b) => (b.onclick = () => { rules.splice(+b.dataset.x, 1); draw(); }));
@@ -624,15 +702,16 @@ async function viewFbCamps(params) {
   const st = { f: "" };
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Chiến dịch đăng bài</h1><p>Lập kế hoạch cả chuỗi bài cho một mục tiêu: chọn ngày giờ đăng, để AI soạn nội dung, theo dõi hiệu quả cả chiến dịch</p></div>
     <div class="row" style="gap:8px"><a class="btn primary" href="#/fbcamps?new=1">${icon("plus", "sm")}Tạo chiến dịch</a></div></div><div id="fcBody"><div class="fbx-skel"><i></i><i></i><i></i><i></i></div></div>`;
+  fbpMountBar(() => load());
   const load = async () => {
-    const list = await api("GET", "/fanpage/campaigns").catch((e) => (fail(e), null));
+    const list = await api("GET", "/fanpage/campaigns?" + fbpQ()).catch((e) => (fail(e), null));
     if (!list || !$("#fcBody")) return;
     const cnt = (s) => list.filter((c) => !s || c.status === s).length;
     const shown = list.filter((c) => !st.f || c.status === st.f);
     $("#fcBody").innerHTML = `<div class="seg ts-rtabs" id="fcTabs">${[["", "Tất cả"], ["running", "Đang chạy"], ["draft", "Nháp"], ["ended", "Đã kết thúc"]].map(([k, l]) => `<button data-f="${k}" class="${st.f === k ? "on" : ""}">${l} <span class="n">${cnt(k)}</span></button>`).join("")}</div>
       ${shown.length ? `<div class="fbc-cards">${shown.map((c) => {
         const k = c.counts, pct = k.total ? Math.round((100 * k.published) / k.total) : 0, g = FBC_GOAL[c.goal] || FBC_GOAL.engage, s = FBC_STATUS[c.status] || FBC_STATUS.draft;
-        return `<a class="card fbc-card" href="#/fbcamps?id=${c.id}"><div class="fbc-top"><span class="fbc-goal">${g[0]} ${g[1]}</span>${pill(s[1], s[0])}</div>
+        return `<a class="card fbc-card" href="#/fbcamps?id=${c.id}"><div class="fbc-top"><span class="fbc-goal">${g[0]} ${g[1]}</span>${fbpChip(c.page_id)}${pill(s[1], s[0])}</div>
           <h3>${esc(c.name)}</h3><div class="fbc-meta">${fbcDate(c.start_date)} – ${fbcDate(c.end_date)}${c.hashtag ? ` · <b>${esc(c.hashtag)}</b>` : ""}</div>
           <div class="fbc-prog"><div class="ts-pb ok"><i style="width:${pct}%"></i></div><small>${k.published}/${k.total} bài đã đăng</small></div>
           <div class="fbc-nums"><span><b>${k.scheduled}</b>đã hẹn</span><span class="${k.need_content ? "warn" : ""}"><b>${k.need_content}</b>cần soạn</span><span class="${k.failed ? "bad" : ""}"><b>${k.failed}</b>lỗi</span></div>
@@ -655,7 +734,7 @@ async function fbcWizard() {
   const st = {
     step: 0, name: "", goal: "engage", brief: "", hashtag: "", assignee: cfg.default_assignee_id || "", first: cfg.default_first_comment || "",
     start: plus(today, 1), end: plus(today, 28), days: ["1", "3", "5"], times: ["19:30"], kind: "photo", themes: "Giới thiệu sản phẩm\nKhách hàng nói gì\nMẹo hay cho bạn\nKhuyến mãi & ưu đãi",
-    slots: [], gen: false, startNow: false,
+    slots: [], gen: false, startNow: false, page: fbpSel(false) || fbpDefPage(),
   };
   const STEPS = ["Thông tin chiến dịch", "Lịch đăng bài", "Soạn nội dung & xem lại"];
   v.innerHTML = `<div class="page-head"><div class="titles"><a href="#/fbcamps" class="muted ts-back">${icon("left", "sm")}Chiến dịch đăng bài</a><h1>Tạo chiến dịch đăng bài</h1><p>Đặt mục tiêu, chọn lịch đăng, soạn cả chuỗi bài rồi xếp lịch một lần</p></div></div>
@@ -679,7 +758,7 @@ async function fbcWizard() {
   };
   const keep = () => {
     const g = (id) => $(id)?.value;
-    if ($("#fwName")) { st.name = g("#fwName"); st.brief = g("#fwBrief"); st.hashtag = g("#fwTag"); st.assignee = g("#fwAsg"); st.first = g("#fwFirst"); st.start = g("#fwStart") || st.start; st.end = g("#fwEnd") || st.end; }
+    if ($("#fwName")) { st.name = g("#fwName"); st.brief = g("#fwBrief"); st.hashtag = g("#fwTag"); st.page = g("#fwPage") || st.page; st.assignee = g("#fwAsg"); st.first = g("#fwFirst"); st.start = g("#fwStart") || st.start; st.end = g("#fwEnd") || st.end; }
     if ($("#fwThemes")) { st.themes = g("#fwThemes"); st.kind = g("#fwKind"); st.times = $$(".fwTime").map((i) => i.value).filter(Boolean); st.days = $$(".fwDay.on").map((b) => b.dataset.d); }
     if ($("#fwSlots")) { $$("[data-sm]").forEach((t) => (st.slots[+t.dataset.sm].message = t.value)); $$("[data-sl]").forEach((t) => (st.slots[+t.dataset.sl].link = t.value)); }
   };
@@ -736,7 +815,7 @@ async function fbcWizard() {
     keep();
     if (st.slots.some((s) => !s.date || !s.time)) return toast("Có bài chưa chọn ngày giờ", true);
     const body = {
-      name: st.name, goal: st.goal, description: st.brief, start_date: st.start, end_date: st.end, hashtag: st.hashtag, assignee_id: st.assignee ? +st.assignee : null, first_comment: st.first || null,
+      name: st.name, goal: st.goal, description: st.brief, page_id: st.page || null, start_date: st.start, end_date: st.end, hashtag: st.hashtag, assignee_id: st.assignee ? +st.assignee : null, first_comment: st.first || null,
       kind: st.kind, plan: { days: st.days, times: st.times, themes: themeList() },
       slots: st.slots.map((s) => ({ scheduled_at: `${s.date}T${s.time}`, message: s.message || null, theme: s.theme || null, kind: s.kind || st.kind, media: s.media.map((m) => m.id), link: s.kind === "link" ? s.link || null : null })),
     };
@@ -771,6 +850,7 @@ async function fbcWizard() {
           <div class="full"><div class="ts-lbl">Mục tiêu</div><div class="fbc-goals">${Object.entries(FBC_GOAL).map(([k, [i, l]]) => `<button type="button" class="cp-type ${st.goal === k ? "on" : ""}" data-goal="${k}"><i>${i}</i>${l}</button>`).join("")}</div></div>
           <label class="full">Mô tả / thông tin để AI soạn bài <span class="muted">(sản phẩm, ưu đãi, đối tượng khách)</span><textarea id="fwBrief" rows="3" placeholder="VD: Gói CRM Pro giảm 30% đến hết 31/12, tặng cài đặt & đào tạo miễn phí. Khách hàng là chủ cửa hàng, spa, phòng khám.">${esc(st.brief)}</textarea></label>
           <label>Ngày bắt đầu<input type="date" id="fwStart" value="${esc(st.start)}" min="${today}"></label><label>Ngày kết thúc<input type="date" id="fwEnd" value="${esc(st.end)}" min="${esc(st.start)}"></label>
+          ${fbpMulti() ? `<label class="full">Đăng lên Page<select id="fwPage">${fbpPagesOn().map((p) => `<option value="${esc(p.page_id)}" ${p.page_id === st.page ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>` : ""}
           <label>Hashtag chiến dịch <span class="muted">(tự gắn cuối mỗi bài)</span><input id="fwTag" value="${esc(st.hashtag)}" placeholder="#KhuyenMaiCuoiNam"></label>
           <label>Nhân viên phụ trách bình luận<select id="fwAsg"><option value="">— Chưa phân bổ —</option>${(S.users || []).filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id == st.assignee ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
           <label class="full">Bình luận đầu tiên của Trang (áp dụng mọi bài, tuỳ chọn)<input id="fwFirst" maxlength="2000" value="${esc(st.first)}" placeholder="Inbox ngay hoặc gọi 099 666 8888 để nhận ưu đãi 👇"></label></div>`;

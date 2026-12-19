@@ -67,7 +67,8 @@ public partial class OmniCore
         o["auto_create_lead"] = cfg.Get("auto_create_lead") ?? "1";
         o["zalo_token_expires"] = cfg.Get("zalo_token_expires") ?? "";
         o["zalo_ready"] = Has("zalo_access_token") && Has("zalo_oa_secret_key") && Has("zalo_app_id");
-        o["messenger_ready"] = Has("fb_page_token") && Has("fb_app_secret") && Has("fb_verify_token");
+        o["messenger_ready"] = (Has("fb_page_token") || await db.FbPages.AnyAsync(x => x.Active)) && Has("fb_app_secret") && Has("fb_verify_token");
+        o["fb_pages"] = await db.FbPages.CountAsync(x => x.Active);
         o["whatsapp_ready"] = Has("wa_phone_id") && Has("wa_token") && Has("wa_verify_token") && (Has("wa_app_secret") || Has("fb_app_secret"));
         o["email_ready"] = cfg.Get("email_enabled") == "1" && Has("smtp_host") && Has("email_address");
         o["sms_ready"] = (cfg.Get("sms_provider") == "twilio" && Has("sms_twilio_sid") && Has("sms_twilio_token")) || (cfg.Get("sms_provider") == "http" && Has("sms_http_url"));
@@ -243,7 +244,16 @@ public partial class OmniCore
     // token đã dán → token Trang dùng thật (đã kiểm tra loại). Dán nhầm mã người dùng: tự đổi sang mã Trang qua me/accounts.
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> FbResolved = new();
 
+    /// <summary>Mã truy cập của Page hiện tại (xem UsePage / CurPage trong OmniCore.Pages.cs).</summary>
     async Task<string> FbToken()
+    {
+        var pg = await CurPage();
+        if (pg?.Token is { Length: > 0 } t) return t;
+        throw new ChannelError("Chưa kết nối Page Facebook nào — vào Cài đặt Fanpage (hoặc Kênh kết nối) để thêm Page");
+    }
+
+    /// <summary>Cách cũ (một Page lưu trong cài đặt): dán mã người dùng → tự đổi sang mã Trang. Chỉ dùng để chuyển Page cũ sang danh sách nhiều Page.</summary>
+    async Task<string> LegacyFbToken()
     {
         var raw = (await Settings()).Get("fb_page_token").NullIfEmpty() ?? throw new ChannelError("Chưa cấu hình Page access token Messenger");
         if (FbResolved.TryGetValue(raw, out var ok)) return ok;
@@ -656,6 +666,7 @@ public partial class OmniCore
     public async Task<string?> Send(Conversation conv, string? text, List<Upload>? files = null)
     {
         files ??= [];
+        if (conv.Channel == "messenger") await UsePage(conv.PageId); // gửi bằng mã của đúng Page đang trò chuyện với khách
         return conv.Channel switch
         {
             "email" => await EmailSend(conv, text, files),

@@ -127,6 +127,7 @@ public class Activity
 public class Conversation
 {
     public int Id { get; set; }
+    public string? PageId { get; set; }               // Messenger: Page Facebook nhận / gửi tin của hội thoại này
     public string Channel { get; set; } = "";
     public string ExternalUserId { get; set; } = "";
     public string? Name { get; set; }
@@ -271,6 +272,7 @@ public class FbPost
 {
     public int Id { get; set; }
     public string FbId { get; set; } = "";
+    public string? PageId { get; set; }               // id Page Facebook sở hữu bài viết
     public string? Message { get; set; }
     public string? Picture { get; set; }
     public string? Permalink { get; set; }
@@ -311,6 +313,7 @@ public class FbComment
 public class FbPagePost
 {
     public int Id { get; set; }
+    public string? PageId { get; set; }               // Page Facebook sẽ đăng (null = Page mặc định)
     public string Status { get; set; } = "draft";     // draft | pending | scheduled | publishing | published | failed | rejected
     public string Kind { get; set; } = "photo";       // photo | video | link | text
     public string? Message { get; set; }
@@ -338,6 +341,7 @@ public class FbPagePost
 public class FbPageCampaign
 {
     public int Id { get; set; }
+    public string? PageId { get; set; }               // Page Facebook của chiến dịch (null = Page mặc định)
     public string Name { get; set; } = "";
     public string Goal { get; set; } = "engage";      // awareness | sales | engage | recruit | event
     public string? Description { get; set; }
@@ -537,4 +541,22 @@ public class Setting
 {
     public string Key { get; set; } = "";
     public string? Value { get; set; }
+}
+
+
+/// <summary>Một Page Facebook đã kết nối (hệ thống quản lý nhiều Page). Mã truy cập Trang lưu ở đây, không bao giờ trả ra API.</summary>
+public class FbPageAcct
+{
+    public int Id { get; set; }
+    public string PageId { get; set; } = "";          // id Page trên Facebook
+    public string Name { get; set; } = "";
+    public string? Picture { get; set; }
+    public string? Category { get; set; }
+    [JsonIgnore] public string? Token { get; set; }   // Page access token
+    public bool Active { get; set; } = true;          // tắt = ngừng đồng bộ / đăng bài, vẫn giữ dữ liệu
+    public bool IsDefault { get; set; }
+    public int? ConnectedBy { get; set; }
+    public DateTime? CheckedAt { get; set; }
+    public string? CheckError { get; set; }           // lỗi gần nhất khi kiểm tra mã (hết hạn, thu hồi quyền...)
+    public DateTime CreatedAt { get; set; } = Clock.Now;
 }

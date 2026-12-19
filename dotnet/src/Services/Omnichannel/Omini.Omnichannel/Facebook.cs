@@ -86,10 +86,11 @@ public static class FacebookApi
             return new { mine, unassigned, badge = mine + unassigned };
         });
 
-        fb.MapGet("/posts", async (HttpContext ctx, AppDb db, string? filter, string? q) =>
+        fb.MapGet("/posts", async (HttpContext ctx, AppDb db, string? filter, string? q, string? page) =>
         {
             var user = await ctx.CurrentUser(db);
             var s = Visible(db, user);
+            if (!string.IsNullOrEmpty(page) && page != "all") s = s.Where(p => p.PageId == page);
             if (!string.IsNullOrEmpty(q)) s = s.Where(p => EF.Functions.ILike(p.Message!, $"%{q}%"));
             if (filter == "unowned") s = s.Where(p => p.OwnerId == null);
             else if (filter == "mine")
@@ -153,11 +154,12 @@ public static class FacebookApi
             return new { ok = true, assigned_comments = n };
         });
 
-        fb.MapGet("/comments", async (HttpContext ctx, AppDb db, string? scope) =>
+        fb.MapGet("/comments", async (HttpContext ctx, AppDb db, string? scope, string? page) =>
         {
             var user = await ctx.CurrentUser(db);
             scope ??= "pending";
             var s = db.FbComments.AsNoTracking().Where(c => !c.IsPage);
+            if (!string.IsNullOrEmpty(page) && page != "all") s = s.Where(c => db.FbPosts.Any(p => p.Id == c.PostId && p.PageId == page));
             if (scope != "all") s = s.Where(c => Open.Contains(c.Status));
             if (scope == "unassigned")
             {
@@ -173,7 +175,7 @@ public static class FacebookApi
             {
                 var d = CommentDict(c, nm);
                 var p = posts.GetValueOrDefault(c.PostId);
-                d["post"] = p is null ? null : J.Node(new { id = p.Id, message = (p.Message ?? "").Trunc(200), picture = p.Picture });
+                d["post"] = p is null ? null : J.Node(new { id = p.Id, message = (p.Message ?? "").Trunc(200), picture = p.Picture, page_id = p.PageId });
                 return d;
             }).ToList();
         });
@@ -244,6 +246,7 @@ public static class FacebookApi
             var text = data.Text?.Trim() ?? "";
             if (text.Length > 8000) throw new ApiError(422, "text: Tối đa 8000 ký tự");
             var c = await Target(cid, user, db);
+            await core.UsePageOfPost(c.PostId);
             string? attUrl = null, attType = null, shown = null;
             try
             {
@@ -331,6 +334,7 @@ public static class FacebookApi
             var user = await ctx.CurrentUser(db);
             V.Req(data.Text, "text", 1, 8000);
             var c = await Target(cid, user, db);
+            await core.UsePageOfPost(c.PostId);
             JsonObject res;
             try { res = await core.Graph(HttpMethod.Post, "me/messages", json: new { recipient = new { comment_id = c.FbId }, message = new { text = data.Text } }); }
             catch (ChannelError e) { throw ApiError.Bad(e.Message); }
@@ -338,7 +342,7 @@ public static class FacebookApi
             if (res.Str("recipient_id") is { Length: > 0 } psid)
             {
                 var existed = await db.Conversations.AnyAsync(x => x.Channel == "messenger" && x.ExternalUserId == psid);
-                var pm = await core.Ingest("messenger", psid, data.Text, [], res.Str("message_id"), null, direction: "out");
+                var pm = await core.Ingest("messenger", psid, data.Text, [], res.Str("message_id"), null, direction: "out", pageId: await core.PageId());
                 if (pm is not null) pm.SenderUserId = user.Id; // tính vào số tin nhân viên đã gửi trong giám sát / tổng quan
                 var conv = await db.Conversations.FirstOrDefaultAsync(x => x.Channel == "messenger" && x.ExternalUserId == psid);
                 if (conv is not null)
@@ -361,6 +365,7 @@ public static class FacebookApi
             var user = await ctx.CurrentUser(db);
             var hidden = ctx.Request.Query["hidden"].ToString().ToLowerInvariant() is not ("0" or "false" or "f" or "no" or "n" or "off");
             var c = await Target(cid, user, db);
+            await core.UsePageOfPost(c.PostId);
             try { await core.Graph(HttpMethod.Post, c.FbId, new() { ["is_hidden"] = hidden ? "true" : "false" }); }
             catch (ChannelError e) { throw ApiError.Bad(e.Message); }
             c.Status = hidden ? "hidden" : "new";
@@ -402,7 +407,23 @@ public static class FacebookApi
         fb.MapPost("/sync", async (HttpContext ctx, AppDb db, OmniCore core) =>
         {
             Lead(await ctx.CurrentUser(db));
-            try { return Results.Json(await core.SyncFacebook(), J.Opts); }
+            try
+            {
+                var page = ctx.Request.Query["page"].ToString();
+                var list = string.IsNullOrEmpty(page) || page == "all" ? (await core.Pages(true)).Select(x => x.PageId).ToList() : [page];
+                if (list.Count == 0) throw ApiError.Bad("Chưa kết nối Page Facebook nào");
+                var tot = new Dictionary<string, object?> { ["posts"] = 0, ["comments"] = 0 };
+                var names = new List<string>();
+                foreach (var pid in list)
+                {
+                    await core.UsePage(pid);
+                    var r = await core.SyncFacebook();
+                    tot["posts"] = (int)tot["posts"]! + (int)r["posts"]!; tot["comments"] = (int)tot["comments"]! + (int)r["comments"]!;
+                    names.Add(r["page"]?.ToString() ?? pid);
+                }
+                tot["page"] = string.Join(", ", names);
+                return Results.Json(tot, J.Opts);
+            }
             catch (ChannelError e) { throw ApiError.Bad(e.Message); }
         });
     }

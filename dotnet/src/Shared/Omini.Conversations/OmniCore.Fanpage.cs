@@ -30,6 +30,8 @@ public partial class OmniCore
         await db.SaveChangesAsync();
         try
         {
+            await UsePage(p.PageId);                      // đăng bằng mã của đúng Page của bài
+            p.PageId ??= await PageId();
             var pid = (await PageId()).NullIfEmpty() ?? "me";
             var msg = p.Message ?? "";
             if (p.CampaignId is int cid0 && await db.FbPageCampaigns.AsNoTracking().Where(x => x.Id == cid0).Select(x => x.Hashtag).FirstOrDefaultAsync() is { Length: > 0 } tag
@@ -148,13 +150,15 @@ public partial class OmniCore
     }
 
     // ------------------------------------------------------------------ tổng quan Fanpage
-    static readonly ConcurrentDictionary<int, (DateTime At, JsonObject Data)> OverviewCache = new();
+    static readonly ConcurrentDictionary<string, (DateTime At, JsonObject Data)> OverviewCache = new();
 
-    public async Task<JsonObject> FanpageOverview(int days, bool fresh = false)
+    public async Task<JsonObject> FanpageOverview(int days, bool fresh = false, string? pageId = null)
     {
         days = Math.Clamp(days, 1, 90);
-        if (!fresh && OverviewCache.TryGetValue(days, out var hit) && Clock.Now - hit.At < TimeSpan.FromMinutes(5)) return hit.Data;
+        await UsePage(pageId);
         var pid = (await PageId()).NullIfEmpty() ?? "me";
+        var ckey = $"{pid}:{days}";
+        if (!fresh && OverviewCache.TryGetValue(ckey, out var hit) && Clock.Now - hit.At < TimeSpan.FromMinutes(5)) return hit.Data;
         var vnNow = Clock.VnNow;
         var curFirst = vnNow.Date.AddDays(-(days - 1)).ToString("yyyy-MM-dd");      // ngày đầu của kỳ hiện tại (giờ VN)
         var since = DateTimeOffset.UtcNow.AddDays(-days * 2);                         // lấy gấp đôi để so với kỳ trước
@@ -263,19 +267,20 @@ public partial class OmniCore
 
         // ---- số liệu trong CRM
         var from = Clock.Now - TimeSpan.FromDays(days);
-        o["pending_comments"] = await db.FbComments.CountAsync(x => !x.IsPage && x.Status == "new");
-        var replied = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.RepliedAt != null && x.CreatedTime >= from).Select(x => new { x.CreatedTime, x.RepliedAt }).ToListAsync();
+        var ofPage = db.FbPosts.Where(q => q.PageId == pid).Select(q => q.Id);      // chỉ bài của Page đang xem
+        o["pending_comments"] = await db.FbComments.CountAsync(x => !x.IsPage && x.Status == "new" && ofPage.Contains(x.PostId));
+        var replied = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.RepliedAt != null && x.CreatedTime >= from && ofPage.Contains(x.PostId)).Select(x => new { x.CreatedTime, x.RepliedAt }).ToListAsync();
         o["avg_reply_sec"] = replied.Count == 0 ? null : (long)replied.Average(x => Math.Max(0, (x.RepliedAt!.Value - x.CreatedTime).TotalSeconds));
         o["replied_count"] = replied.Count;
-        o["scheduled"] = await db.FbPagePosts.CountAsync(x => x.Status == "scheduled");
-        o["pending_approval"] = await db.FbPagePosts.CountAsync(x => x.Status == "pending");
-        o["failed"] = await db.FbPagePosts.CountAsync(x => x.Status == "failed");
-        var up = await db.FbPagePosts.AsNoTracking().Where(x => x.Status == "scheduled" && x.ScheduledAt > Clock.Now).OrderBy(x => x.ScheduledAt).Take(3).ToListAsync();
+        o["scheduled"] = await db.FbPagePosts.CountAsync(x => x.Status == "scheduled" && x.PageId == pid);
+        o["pending_approval"] = await db.FbPagePosts.CountAsync(x => x.Status == "pending" && x.PageId == pid);
+        o["failed"] = await db.FbPagePosts.CountAsync(x => x.Status == "failed" && x.PageId == pid);
+        var up = await db.FbPagePosts.AsNoTracking().Where(x => x.Status == "scheduled" && x.ScheduledAt > Clock.Now && x.PageId == pid).OrderBy(x => x.ScheduledAt).Take(3).ToListAsync();
         o["upcoming"] = new JsonArray(up.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["message"] = (x.Message ?? x.Link ?? "").Trunc(80), ["scheduled_at"] = J.Iso(x.ScheduledAt!.Value), ["kind"] = x.Kind }).ToArray());
-        var waiting = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.Status == "new").OrderBy(x => x.CreatedTime).Select(x => (DateTime?)x.CreatedTime).FirstOrDefaultAsync();
+        var waiting = await db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.Status == "new" && ofPage.Contains(x.PostId)).OrderBy(x => x.CreatedTime).Select(x => (DateTime?)x.CreatedTime).FirstOrDefaultAsync();
         o["oldest_waiting"] = waiting is { } w ? J.Iso(w) : null;
         o["fetched_at"] = J.Iso(Clock.Now);
-        OverviewCache[days] = (Clock.Now, o);
+        OverviewCache[ckey] = (Clock.Now, o);
         return o;
     }
 
