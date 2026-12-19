@@ -833,64 +833,169 @@ GET ${c.base_url}/api/livechat/messages?channel=app&amp;visitor_id=user123&amp;t
 
 
 /* ============================================================ Giám sát nhân viên */
+// Hai màn: «Đang làm việc» (sẵn sàng + bận, dạng thẻ trực tiếp) và «Ngoại tuyến» (bảng gọn).
+// Bộ lọc thông minh: nhóm (đếm trực tiếp), lọc nhanh theo tình huống, tìm kiếm, sắp xếp — nhớ lựa chọn trên máy.
+const MON_KEY = "sf_monitor";
+const monSt = () => { try { return { team: "", quick: "", q: "", sort: "status", ...JSON.parse(localStorage.getItem(MON_KEY) || "{}") }; } catch { return { team: "", quick: "", q: "", sort: "status" }; } };
+const monSave = (st) => { try { localStorage.setItem(MON_KEY, JSON.stringify({ team: st.team, quick: st.quick, sort: st.sort })); } catch { /* bỏ qua */ } };
+const NO_TEAM = "__none";
+const MON_QUICK = {
+  online: [["", "Tất cả"], ["ready", "Sẵn sàng"], ["busy", "Đang bận"], ["waiting", "Có khách chờ"], ["full", "Quá tải ≥ 80%"], ["free", "Còn nhận được"], ["idle", "Rảnh, chưa có khách"], ["manual", "Không nhận tự động"]],
+  offline: [["", "Tất cả"], ["today", "Hôm nay có làm"], ["holding", "Còn giữ hội thoại"], ["long", "Vắng > 1 ngày"], ["never", "Chưa từng đăng nhập"]],
+};
 async function viewMonitor(params) {
   const v = $("#view");
-  const tab = params.get("tab") || "status";
-  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Giám sát nhân viên</h1><p>Trạng thái làm việc theo thời gian thực, lý do bận và nhật ký phiên hội thoại</p></div></div>
-    <div class="seg" style="margin-bottom:16px">${[["status", "Trạng thái nhân viên"], ["sessions", "Nhật ký phiên hội thoại"]].map(([k, l]) => `<button onclick="location.hash='#/monitor?tab=${k}'" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+  const tab = ["online", "offline", "sessions"].includes(params.get("tab")) ? params.get("tab") : "online";
+  const st = monSt();
+  if (params.get("team") != null) st.team = params.get("team");
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Giám sát nhân viên</h1><p>Trạng thái làm việc theo thời gian thực, tải hội thoại, lý do bận và nhật ký phiên</p></div></div>
+    <div class="seg mon-tabs" style="margin-bottom:16px">${[["online", "Đang làm việc", "dot-on"], ["offline", "Ngoại tuyến", "dot-off"], ["sessions", "Nhật ký phiên hội thoại", ""]]
+      .map(([k, l, d]) => `<button onclick="location.hash='#/monitor?tab=${k}'" class="${tab === k ? "on" : ""}">${d ? `<span class="pdot ${d === "dot-on" ? "online" : "offline"}"></span>` : icon("clock", "sm")}${l}${d ? `<span class="n" id="mt-${k}"></span>` : ""}</button>`).join("")}</div>
     <div id="mbody"></div>`;
   if (tab === "sessions") return monitorSessions($("#mbody"), params);
   const body = $("#mbody");
-  const draw = async () => {
-    const d = await api("GET", "/monitor/agents").catch(() => null);
-    if (!d || !$("#mbody")) return;
-    const now = parseDt(d.now).getTime();
-    const since = (t) => (t ? dur((now - parseDt(t).getTime()) / 1000) : "—");
-    const cnt = (p) => d.agents.filter((a) => (a.presence === "away" ? "busy" : a.presence) === p).length;
-    const order = { online: 0, busy: 1, away: 1, offline: 2 };
-    const agents = [...d.agents].sort((a, b) => order[a.presence] - order[b.presence] || a.name.localeCompare(b.name));
-    const nb = $("#navBusy"); if (nb) { nb.textContent = cnt("busy"); nb.classList.toggle("hidden", !cnt("busy")); }
-    body.innerHTML = `<div class="grid kpis" style="margin-bottom:16px">
-        ${[["online", "Sẵn sàng", cnt("online"), "c-green"], ["busy", "Đang bận", cnt("busy"), "c-red"], ["offline", "Ngoại tuyến", cnt("offline"), "c-sky"], ["q", "Khách chờ tiếp nhận", d.queue, "c-amber"]]
-          .map(([k, l, n, c]) => `<div class="card kpi"><div class="ic ${c}">${k === "q" ? icon("inbox") : `<span class="pdot ${k}" style="width:12px;height:12px"></span>`}</div><div><div class="l">${l}</div><div class="v">${n}</div>${k === "q" && d.oldest_wait_sec != null ? `<div class="s">Lâu nhất ${dur(d.oldest_wait_sec)}</div>` : ""}</div></div>`).join("")}
-      </div>
-      <div class="card table-card"><div class="card-h"><h2>Nhân viên</h2><span class="sub">Tự cập nhật mỗi 10 giây</span></div>
-      <div class="table-wrap"><table class="tbl mon-tbl"><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Thời gian</th><th>Đang xử lý</th><th>Khách chờ</th><th>Hôm nay</th><th>Sẵn sàng / Bận hôm nay</th><th>Hoạt động cuối</th><th></th></tr></thead><tbody>
-      ${agents.map((a) => {
-        const p = a.presence === "away" ? "busy" : a.presence;
-        const reasons = Object.entries(a.busy_reasons_today || {}).sort((x, y) => y[1] - x[1]).map(([r, sec]) => `${esc(r)} ${dur(sec)}`).join(", ");
-        return `<tr data-id="${a.id}">
-          <td><div class="row" style="gap:10px">${avatar(a.name, null, "sm")}<div><b>${esc(a.name)}</b><div class="muted" style="font-size:12px">${esc(a.team_name || LABELS.role[a.role] || "")}${a.accept_chats ? "" : " · không nhận tự động"}</div></div></div></td>
-          <td><span class="mstat ${p}"><span class="pdot ${p}"></span>${PRESENCE[p]}</span>${p === "busy" && a.reason ? `<div class="mreason">${esc(a.reason)}</div>` : ""}</td>
-          <td>${since(a.since)}</td>
-          <td><div class="load"><i style="width:${Math.min(100, (a.open / Math.max(1, a.max_chats)) * 100)}%"></i></div><small>${a.open}/${a.max_chats}</small>
-            ${a.current.length ? `<div class="mcur">${a.current.slice(0, 3).map((c) => `<a href="#/inbox?c=${c.id}" title="${esc(c.last_text || "")}">${chBadge(c.channel)}${esc(c.name)}${c.waiting_since ? ` <em>chờ ${since(c.waiting_since)}</em>` : ""}</a>`).join("")}</div>` : ""}</td>
-          <td>${a.waiting ? `<b style="color:var(--warn)">${a.waiting}</b>` : "0"}</td>
-          <td><small>${a.sessions_today} phiên · ${a.handled_today} đã đóng<br>${a.msgs_out_today} tin gửi${a.avg_first_response_sec != null ? ` · phản hồi đầu TB ${dur(a.avg_first_response_sec)}` : ""}</small></td>
-          <td><small><span style="color:var(--ok)">${dur(a.online_sec_today)}</span> / <span style="color:var(--bad)">${dur(a.busy_sec_today)}</span>${reasons ? `<br><span class="muted">${reasons}</span>` : ""}</small></td>
-          <td><small>${a.last_seen ? ago(a.last_seen) : "—"}</small></td>
-          <td style="white-space:nowrap"><button class="btn sm" data-tl="${a.id}" title="Dòng thời gian trạng thái hôm nay">${icon("clock", "sm")}</button> <button class="btn sm" data-set="${a.id}">Đặt trạng thái</button></td></tr>`;
-      }).join("")}</tbody></table></div></div>`;
-    $$("[data-set]", body).forEach((b) => (b.onclick = () => {
-      const a = d.agents.find((x) => x.id == b.dataset.set);
-      formModal(`Đặt trạng thái cho ${a.name}`, [
-        { k: "status", label: "Trạng thái", type: "select", options: { online: "Sẵn sàng", busy: "Bận", offline: "Ngoại tuyến" }, full: true },
-        { k: "reason", label: "Lý do (khi Bận)", type: "datalist", options: d.busy_reasons, full: true }],
-        { status: a.presence === "away" ? "busy" : a.presence, reason: a.reason || "" },
-        async (x) => { await api("POST", `/monitor/agents/${a.id}/presence`, x); toast("Đã đổi trạng thái"); draw(); });
-    }));
-    $$("[data-tl]", body).forEach((b) => (b.onclick = async () => {
-      const a = d.agents.find((x) => x.id == b.dataset.tl);
-      const rows = await api("GET", `/monitor/agents/${a.id}/timeline`).catch(fail);
-      if (!rows) return;
-      openModal(`<div class="m-head"><h2>Trạng thái hôm nay — ${esc(a.name)}</h2><button class="icon-btn" data-close>${icon("x")}</button></div>
-        <div class="m-body">${rows.length ? `<div class="timeline">${rows.map((r) => `<div class="tl-row"><span class="pdot ${r.status}"></span><b>${hhmm(r.started_at)} – ${r.ended_at ? hhmm(r.ended_at) : "nay"}</b><span>${esc(presLabel(r.status, r.reason))}</span><small class="muted">${dur(((r.ended_at ? parseDt(r.ended_at) : new Date()) - parseDt(r.started_at)) / 1000)} · ${{ user: "tự chọn", supervisor: "quản lý đặt", timeout: "tự động (đóng CRM)", auto: "tự động (mở CRM)", logout: "đăng xuất" }[r.source] || r.source || ""}</small></div>`).join("")}</div>` : '<p class="muted">Chưa có dữ liệu hôm nay.</p>'}
-        <p class="muted" style="font-size:12px;margin-bottom:0">Trên máy chủ: <code>saleflow-logs --agents -a ${esc(a.email)}</code></p></div>`);
-    }));
+  const isOn = (a) => a.presence === "online" || a.presence === "busy" || a.presence === "away";
+  const pres = (a) => (a.presence === "away" ? "busy" : a.presence || "offline");
+  const loadPct = (a) => (a.open / Math.max(1, a.max_chats)) * 100;
+  let d = null, now = Date.now();
+  const since = (t) => (t ? dur((now - parseDt(t).getTime()) / 1000) : "—");
+  const ts = (t) => (t ? parseDt(t).getTime() : 0);
+  const tkey = (a) => a.team_name || NO_TEAM;
+  const tname = (k) => (k === NO_TEAM ? "Chưa có nhóm" : k);
+  const match = (a) => {
+    if (st.team && tkey(a) !== st.team) return false;
+    if (st.q) { const q = st.q.toLowerCase(); if (!`${a.name} ${a.email} ${a.team_name || ""}`.toLowerCase().includes(q)) return false; }
+    const p = pres(a), offSec = a.last_seen ? (now - parseDt(a.last_seen).getTime()) / 1000 : Infinity;
+    switch (st.quick) {
+      case "ready": return p === "online";
+      case "busy": return p === "busy";
+      case "waiting": return a.waiting > 0;
+      case "full": return loadPct(a) >= 80;
+      case "free": return p === "online" && a.accept_chats && a.open < a.max_chats;
+      case "idle": return a.open === 0;
+      case "manual": return !a.accept_chats;
+      case "today": return a.online_sec_today + a.busy_sec_today > 0 || a.sessions_today > 0;
+      case "holding": return a.open > 0;
+      case "long": return offSec > 86400;
+      case "never": return !a.last_seen;
+      default: return true;
+    }
   };
-  await draw();
-  S.onRt = (k) => { if (["presence", "queue", "open", "assign", "closed", "session", "msg"].some((x) => k.has(x))) rtThrottle(draw); };
-  S.timers.push(setInterval(draw, 10000));
+  const sorters = {
+    status: (a, b) => ({ online: 0, busy: 1, offline: 2 }[pres(a)] - { online: 0, busy: 1, offline: 2 }[pres(b)]) || b.waiting - a.waiting || a.name.localeCompare(b.name),
+    load: (a, b) => loadPct(b) - loadPct(a) || a.name.localeCompare(b.name),
+    waiting: (a, b) => b.waiting - a.waiting || b.open - a.open,
+    since: (a, b) => ts(a.since) - ts(b.since),
+    handled: (a, b) => b.handled_today - a.handled_today,
+    seen: (a, b) => ts(b.last_seen) - ts(a.last_seen),
+    name: (a, b) => a.name.localeCompare(b.name),
+  };
+  const SORTS = tab === "online"
+    ? { status: "Ưu tiên: bận / có khách chờ", load: "Tải cao nhất", waiting: "Nhiều khách chờ", since: "Ở trạng thái lâu nhất", handled: "Xử lý nhiều nhất hôm nay", name: "Tên A–Z" }
+    : { seen: "Hoạt động gần nhất", since: "Vắng lâu nhất", handled: "Xử lý nhiều nhất hôm nay", name: "Tên A–Z" };
+  if (!SORTS[st.sort]) st.sort = Object.keys(SORTS)[0];
+  if (!MON_QUICK[tab].some(([k]) => k === st.quick)) st.quick = "";
+
+  const setPresence = (a) => formModal(`Đặt trạng thái cho ${a.name}`, [
+    { k: "status", label: "Trạng thái", type: "select", options: { online: "Sẵn sàng", busy: "Bận", offline: "Ngoại tuyến" }, full: true },
+    { k: "reason", label: "Lý do (khi Bận)", type: "datalist", options: d.busy_reasons, full: true }],
+    { status: pres(a), reason: a.reason || "" },
+    async (x) => { await api("POST", `/monitor/agents/${a.id}/presence`, x); toast("Đã đổi trạng thái"); load(); });
+  const timeline = async (a) => {
+    const rows = await api("GET", `/monitor/agents/${a.id}/timeline`).catch(fail);
+    if (!rows) return;
+    openModal(`<div class="m-head"><h2>Trạng thái hôm nay — ${esc(a.name)}</h2><button class="icon-btn" data-close>${icon("x")}</button></div>
+      <div class="m-body">${rows.length ? `<div class="timeline">${rows.map((r) => `<div class="tl-row"><span class="pdot ${r.status}"></span><b>${hhmm(r.started_at)} – ${r.ended_at ? hhmm(r.ended_at) : "nay"}</b><span>${esc(presLabel(r.status, r.reason))}</span><small class="muted">${dur(((r.ended_at ? parseDt(r.ended_at) : new Date()) - parseDt(r.started_at)) / 1000)} · ${{ user: "tự chọn", supervisor: "quản lý đặt", timeout: "tự động (đóng CRM)", auto: "tự động (mở CRM)", logout: "đăng xuất" }[r.source] || r.source || ""}</small></div>`).join("")}</div>` : '<p class="muted">Chưa có dữ liệu hôm nay.</p>'}
+      <p class="muted" style="font-size:12px;margin-bottom:0">Trên máy chủ: <code>saleflow-logs --agents -a ${esc(a.email)}</code></p></div>`);
+  };
+  const actions = (a) => `<button class="btn sm" data-tl="${a.id}" title="Dòng thời gian trạng thái hôm nay">${icon("clock", "sm")}</button><button class="btn sm" data-set="${a.id}">Đặt trạng thái</button>`;
+
+  const card = (a) => {
+    const p = pres(a), lp = loadPct(a);
+    const reasons = Object.entries(a.busy_reasons_today || {}).sort((x, y) => y[1] - x[1]).map(([r, sec]) => `${esc(r)} ${dur(sec)}`).join(", ");
+    const alert = a.waiting ? "warn" : lp >= 100 ? "full" : "";
+    return `<div class="ag-card ${p} ${alert}">
+      <div class="ag-top">${avatar(a.name, null, "", null)}<div class="grow"><b>${esc(a.name)}</b><div class="muted ag-sub">${esc(a.team_name || "Chưa có nhóm")} · ${esc(LABELS.role[a.role] || a.role)}${a.accept_chats ? "" : ` · <span title="Không nhận phân bổ tự động">tự nhận tay</span>`}</div></div>
+        <div class="ag-state"><span class="mstat ${p}"><span class="pdot ${p}"></span>${PRESENCE[p]}</span><small class="muted">${since(a.since)}</small></div></div>
+      ${p === "busy" && a.reason ? `<div class="mreason">${icon("info", "sm")}${esc(a.reason)}</div>` : ""}
+      <div class="ag-load"><div class="ag-load-h"><span>Đang xử lý</span><b class="${lp >= 100 ? "bad" : lp >= 80 ? "warn" : ""}">${a.open}/${a.max_chats}</b>${a.waiting ? `<span class="ag-wait">${a.waiting} khách chờ trả lời</span>` : ""}</div>
+        <div class="load wide"><i class="${lp >= 100 ? "bad" : lp >= 80 ? "warn" : ""}" style="width:${Math.min(100, lp)}%"></i></div></div>
+      ${a.current.length ? `<div class="mcur">${a.current.slice(0, 4).map((c) => `<a href="#/inbox?c=${c.id}" title="${esc(c.last_text || "")}">${chBadge(c.channel)}<span class="ell">${esc(c.name)}</span>${c.waiting_since ? ` <em>chờ ${since(c.waiting_since)}</em>` : ""}</a>`).join("")}${a.current.length > 4 ? `<small class="muted">+${a.current.length - 4} hội thoại khác</small>` : ""}</div>` : `<div class="muted ag-empty">Chưa có hội thoại nào</div>`}
+      <div class="ag-stats"><div><b>${a.handled_today}</b><span>đã đóng</span></div><div><b>${a.msgs_out_today}</b><span>tin gửi</span></div><div><b>${a.avg_first_response_sec != null ? dur(a.avg_first_response_sec) : "—"}</b><span>phản hồi đầu</span></div><div><b><span style="color:var(--ok)">${dur(a.online_sec_today)}</span></b><span>sẵn sàng</span></div><div><b><span style="color:var(--bad)">${dur(a.busy_sec_today)}</span></b><span>bận</span></div></div>
+      ${reasons ? `<div class="muted ag-reasons">Bận hôm nay: ${reasons}</div>` : ""}
+      <div class="ag-foot">${actions(a)}</div></div>`;
+  };
+  const offRow = (a) => `<tr>
+      <td><div class="row" style="gap:10px">${avatar(a.name, null, "sm")}<div><b>${esc(a.name)}</b><div class="muted" style="font-size:12px">${esc(a.email)}</div></div></div></td>
+      <td>${esc(a.team_name || "—")}<div class="muted" style="font-size:12px">${esc(LABELS.role[a.role] || a.role)}</div></td>
+      <td>${a.since ? since(a.since) : "—"}</td>
+      <td>${a.last_seen ? `${ago(a.last_seen)}<div class="muted" style="font-size:12px">${fmtTime(a.last_seen)}</div>` : '<span class="muted">Chưa đăng nhập</span>'}</td>
+      <td>${a.online_sec_today + a.busy_sec_today > 0 ? `<small><span style="color:var(--ok)">${dur(a.online_sec_today)}</span> / <span style="color:var(--bad)">${dur(a.busy_sec_today)}</span></small>` : '<span class="muted">—</span>'}</td>
+      <td>${a.handled_today ? `${a.handled_today} đã đóng · ${a.msgs_out_today} tin` : '<span class="muted">—</span>'}</td>
+      <td>${a.open ? `<b style="color:var(--warn)" title="Hội thoại vẫn giao cho nhân viên đang ngoại tuyến">${a.open} hội thoại</b>${a.current.length ? `<div class="mcur">${a.current.slice(0, 2).map((c) => `<a href="#/inbox?c=${c.id}">${chBadge(c.channel)}<span class="ell">${esc(c.name)}</span></a>`).join("")}</div>` : ""}` : '<span class="muted">0</span>'}</td>
+      <td style="white-space:nowrap">${actions(a)}</td></tr>`;
+
+  const render = () => {
+    if (!d || !$("#mbody")) return;
+    const pool = d.agents.filter((a) => (tab === "online" ? isOn(a) : !isOn(a)));
+    // nhóm + đếm trực tiếp (trên toàn bộ nhân viên, để thấy nhóm nào đang thiếu người)
+    const teams = {};
+    d.agents.forEach((a) => { const k = tkey(a); (teams[k] ||= { on: 0, busy: 0, off: 0, wait: 0 }); const p = pres(a); p === "online" ? teams[k].on++ : p === "busy" ? teams[k].busy++ : teams[k].off++; teams[k].wait += a.waiting; });
+    if (st.team && !teams[st.team]) st.team = "";
+    const scoped = d.agents.filter((a) => !st.team || tkey(a) === st.team);
+    const cnt = (p) => scoped.filter((a) => pres(a) === p).length;
+    const list = pool.filter(match).sort(sorters[st.sort]);
+    const qCount = (k) => { const o = st.quick; st.quick = k; const n = pool.filter(match).length; st.quick = o; return n; };
+    $("#mt-online") && ($("#mt-online").textContent = d.agents.filter(isOn).length);
+    $("#mt-offline") && ($("#mt-offline").textContent = d.agents.filter((a) => !isOn(a)).length);
+    const nb = $("#navBusy"); if (nb) { const b = d.agents.filter((a) => pres(a) === "busy").length; nb.textContent = b; nb.classList.toggle("hidden", !b); }
+    const freeSlots = scoped.filter((a) => pres(a) === "online" && a.accept_chats).reduce((s, a) => s + Math.max(0, a.max_chats - a.open), 0);
+    const kpi = (k, l, n, c, sub, go) => `<button class="card kpi mon-kpi" data-go="${go}"><div class="ic ${c}">${k === "q" ? icon("inbox") : k === "slot" ? icon("users") : `<span class="pdot ${k}" style="width:12px;height:12px"></span>`}</div><div><div class="l">${l}</div><div class="v">${n}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div></button>`;
+    body.innerHTML = `<div class="grid kpis mon-kpis" style="margin-bottom:14px">
+        ${kpi("online", "Sẵn sàng", cnt("online"), "c-green", "", "online:ready")}
+        ${kpi("busy", "Đang bận", cnt("busy"), "c-red", "", "online:busy")}
+        ${kpi("offline", "Ngoại tuyến", cnt("offline"), "c-sky", "", "offline:")}
+        ${kpi("slot", "Chỗ trống nhận khách", freeSlots, "c-violet", "tổng suất còn lại của người sẵn sàng", "online:free")}
+        ${kpi("q", "Khách chờ tiếp nhận", d.queue, "c-amber", d.oldest_wait_sec != null ? `Lâu nhất ${dur(d.oldest_wait_sec)}` : "", "")}
+      </div>
+      <div class="card mon-filter"><div class="mon-teams">
+          <button class="tchip ${!st.team ? "on" : ""}" data-team=""><b>Tất cả nhóm</b><span class="tc"><i class="on">${d.agents.filter((a) => pres(a) === "online").length}</i><i class="busy">${d.agents.filter((a) => pres(a) === "busy").length}</i><i class="off">${d.agents.filter((a) => pres(a) === "offline").length}</i></span></button>
+          ${Object.entries(teams).sort((x, y) => (x[0] === NO_TEAM) - (y[0] === NO_TEAM) || x[0].localeCompare(y[0])).map(([k, t]) => `<button class="tchip ${st.team === k ? "on" : ""} ${t.on === 0 ? "short" : ""}" data-team="${esc(k)}" title="${t.on === 0 ? "Nhóm không có ai sẵn sàng" : ""}"><b>${esc(tname(k))}</b><span class="tc"><i class="on">${t.on}</i><i class="busy">${t.busy}</i><i class="off">${t.off}</i></span>${t.wait ? `<span class="tw">${t.wait} chờ</span>` : ""}</button>`).join("")}
+        </div>
+        <div class="mon-tools">
+          <div class="mon-quick">${MON_QUICK[tab].map(([k, l]) => { const n = qCount(k); return `<button class="qchip ${st.quick === k ? "on" : ""}" data-q="${k}" ${n === 0 && k ? "data-zero" : ""}>${l}<span>${n}</span></button>`; }).join("")}</div>
+          <div class="mon-right"><div class="mon-search">${icon("search", "sm")}<input id="monQ" placeholder="Tìm tên, email, nhóm…" value="${esc(st.q)}"></div>
+            <select id="monSort" title="Sắp xếp">${opts(SORTS, st.sort)}</select></div>
+        </div></div>
+      ${list.length ? (tab === "online"
+        ? `<div class="ag-grid">${list.map(card).join("")}</div>`
+        : `<div class="card table-card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Nhân viên</th><th>Nhóm</th><th>Ngoại tuyến</th><th>Hoạt động cuối</th><th>Sẵn sàng / Bận hôm nay</th><th>Kết quả hôm nay</th><th>Còn giữ</th><th></th></tr></thead><tbody>${list.map(offRow).join("")}</tbody></table></div></div>`)
+        : `<div class="card"><div class="empty">${pool.length ? `Không có nhân viên phù hợp bộ lọc. <a href="javascript:void 0" id="monReset">Bỏ lọc</a>` : tab === "online" ? "Chưa có nhân viên nào đang làm việc" : "Tất cả nhân viên đang làm việc 🎉"}</div></div>`}
+      <div class="muted mon-note">${list.length} / ${pool.length} nhân viên · tự cập nhật theo thời gian thực</div>`;
+    $$("[data-team]", body).forEach((b) => (b.onclick = () => { st.team = b.dataset.team; monSave(st); render(); }));
+    $$("[data-q]", body).forEach((b) => (b.onclick = () => { st.quick = st.quick === b.dataset.q ? "" : b.dataset.q; monSave(st); render(); }));
+    $$("[data-go]", body).forEach((b) => (b.onclick = () => {
+      if (!b.dataset.go) { location.hash = "#/inbox"; return; }
+      const [t, q] = b.dataset.go.split(":"); st.quick = q; monSave(st);
+      if (t !== tab) location.hash = `#/monitor?tab=${t}`; else render();
+    }));
+    $("#monSort").onchange = (e) => { st.sort = e.target.value; monSave(st); render(); };
+    const qi = $("#monQ");
+    qi.oninput = () => { st.q = qi.value; clearTimeout(render.t); render.t = setTimeout(() => { render(); const n = $("#monQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 200); };
+    $("#monReset")?.addEventListener("click", () => { Object.assign(st, { team: "", quick: "", q: "" }); monSave(st); render(); });
+    $$("[data-set]", body).forEach((b) => (b.onclick = () => setPresence(d.agents.find((x) => x.id == b.dataset.set))));
+    $$("[data-tl]", body).forEach((b) => (b.onclick = () => timeline(d.agents.find((x) => x.id == b.dataset.tl))));
+  };
+  const load = async () => {
+    const r = await api("GET", "/monitor/agents").catch(() => null);
+    if (!r || !$("#mbody")) return;
+    if (document.activeElement?.id === "monQ" && d) { d = r; now = parseDt(r.now).getTime(); return; } // đang gõ tìm: không vẽ lại giữa chừng
+    d = r; now = parseDt(r.now).getTime();
+    try { render(); } catch (e) { console.error(e); body.innerHTML = `<div class="card"><div class="empty">Lỗi hiển thị: ${esc(e.message)}</div></div>`; }
+  };
+  await load();
+  S.onRt = (k) => { if (["presence", "queue", "open", "assign", "closed", "session", "msg"].some((x) => k.has(x))) rtThrottle(load); };
+  S.timers.push(setInterval(load, 10000));
 }
 
 async function monitorSessions(body, params) {
