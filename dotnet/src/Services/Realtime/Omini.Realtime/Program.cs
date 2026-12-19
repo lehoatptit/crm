@@ -97,7 +97,8 @@ sealed class Hub(IServiceScopeFactory sf, ILogger<Hub> log) : BackgroundService
             ["closed"] = S(await db.Sessions.MaxAsync(s => s.ClosedAt)),
             ["presence"] = S(await db.PresenceLogs.MaxAsync(p => (int?)p.Id)),
             ["internal"] = S(await db.InternalMessages.MaxAsync(m => (int?)m.Id)),
-            ["fb"] = S(await db.FbComments.MaxAsync(c => (int?)c.Id)),
+            ["fb"] = S(await db.FbComments.MaxAsync(c => (int?)c.Id)) + ":" + S(await db.FbComments.MaxAsync(c => c.ReactionChangedAt)),
+            ["mrx"] = S(await db.Messages.MaxAsync(m => m.ReactionAt)),
             ["survey"] = S(await db.Surveys.MaxAsync(s => s.AnsweredAt)),
             ["call"] = S(await db.Calls.MaxAsync(c => (DateTime?)c.UpdatedAt)),
             // tên / ảnh khách Messenger, Zalo vừa được lấy về (tên tạm "Khách ... #" → tên thật, có ảnh)

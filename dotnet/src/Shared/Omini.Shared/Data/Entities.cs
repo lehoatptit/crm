@@ -170,6 +170,8 @@ public class Message
     public string? Error { get; set; }
     public DateTime CreatedAt { get; set; } = Clock.Now;
     public int? SessionId { get; set; }
+    public string? Reactions { get; set; }            // cảm xúc của khách thả vào tin nhắn (Messenger) — JSON {emoji, reaction}
+    public DateTime? ReactionAt { get; set; }         // lần cuối đổi cảm xúc (để giao diện tự cập nhật)
 }
 
 public class ConversationSession
@@ -306,6 +308,7 @@ public class FbComment
     public int ReactionTotal { get; set; }
     public string? PageReaction { get; set; }         // cảm xúc của chính Trang trên bình luận (LIKE / NONE)
     public DateTime? ReactionsAt { get; set; }        // lần cuối lấy cảm xúc từ Facebook
+    public DateTime? ReactionChangedAt { get; set; }  // lần cuối số cảm xúc thật sự thay đổi (giao diện tự cập nhật theo mốc này)
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 

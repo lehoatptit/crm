@@ -59,10 +59,12 @@ public sealed class Worker(IServiceScopeFactory sf, ILogger<Worker> log) : Backg
                         // bài Fanpage đến giờ hẹn đăng
                         try { var pub = await core.RunScheduledPosts(); if (pub > 0) log.LogInformation("fanpage.scheduled published={N}", pub); }
                         catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("fanpage schedule failed: {Err}", e.Message); }
-                        // ~1 phút/lần: bài viết & bình luận Fanpage mới (bù khi webhook feed chưa bật / bị lỡ)
-                        try { await core.PollFacebook(TimeSpan.FromSeconds(55)); }
+                        // 10 giây/lần: bài viết, bình luận, cảm xúc Fanpage và tin nhắn Messenger mới (bù khi webhook chưa bật / bị lỡ)
+                        try { await core.PollFacebook(TimeSpan.FromSeconds(9)); }
                         catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("fb poll failed: {Err}", e.Message); }
-                        if (n % 3 == 1) // ~1 phút/lần: tự lấy tên & ảnh khách Messenger/Zalo còn thiếu
+                        try { await core.PollMessenger(TimeSpan.FromSeconds(9)); await core.Db.SaveChangesAsync(stop); }
+                        catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("messenger poll failed: {Err}", e.Message); }
+                        if (n % 6 == 1) // ~1 phút/lần: tự lấy tên & ảnh khách Messenger/Zalo còn thiếu
                         {
                             try
                             {
@@ -71,7 +73,7 @@ public sealed class Worker(IServiceScopeFactory sf, ILogger<Worker> log) : Backg
                             }
                             catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("profile sweep failed: {Err}", e.Message); }
                         }
-                        if (n % 3 == 0)
+                        if (n % 6 == 0)
                         {
                             try
                             {
@@ -94,7 +96,7 @@ public sealed class Worker(IServiceScopeFactory sf, ILogger<Worker> log) : Backg
                 n++;
                 // giữ kết nối khóa còn sống
                 await using (var ping = new NpgsqlCommand("SELECT 1", lockConn)) await ping.ExecuteScalarAsync(stop);
-                await Task.Delay(TimeSpan.FromSeconds(20), stop);
+                await Task.Delay(TimeSpan.FromSeconds(10), stop);
             }
         }
         catch (OperationCanceledException) { }

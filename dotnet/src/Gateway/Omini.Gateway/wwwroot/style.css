@@ -1713,3 +1713,5 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .cp-pgck{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;padding:5px 12px 5px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);cursor:pointer;font-size:13px}
 .cp-pgck input{width:16px!important;height:16px;margin:0}.cp-pgck.on{border-color:var(--primary);background:rgba(99,102,241,.12);font-weight:600}
 .cp-pages{display:flex;flex-direction:column;gap:6px}
+
+.bubble{position:relative}.bubble .mrx{position:absolute;right:-6px;bottom:-12px;font-size:15px;line-height:1;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:2px 5px;box-shadow:0 1px 4px rgba(0,0,0,.18)}.bubble.out .mrx{right:auto;left:-6px}

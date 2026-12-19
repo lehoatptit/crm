@@ -237,6 +237,9 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.PageId).HasMaxLength(40); e.HasIndex(x => x.PageId).IsUnique(); e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Picture).HasMaxLength(1000); e.Property(x => x.Category).HasMaxLength(100); e.Property(x => x.Token).HasMaxLength(1000); e.Property(x => x.CheckError).HasMaxLength(500);
         });
+        b.Entity<FbComment>().HasIndex(x => x.ReactionChangedAt).HasFilter("reaction_changed_at IS NOT NULL");
+        b.Entity<Message>().Property(x => x.Reactions).HasMaxLength(200);
+        b.Entity<Message>().HasIndex(x => x.ReactionAt).HasFilter("reaction_at IS NOT NULL");
         b.Entity<FbPost>().Property(x => x.PageId).HasMaxLength(40);
         b.Entity<FbPost>().HasIndex(x => x.PageId);
         b.Entity<FbPagePost>().Property(x => x.PageId).HasMaxLength(40);

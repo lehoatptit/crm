@@ -130,7 +130,7 @@ public partial class OmniCore
             // đăng ký nhận webhook feed + messages cho Page (nếu ứng dụng được phép) — lỗi thì bỏ qua, vẫn đồng bộ bằng polling
             try
             {
-                await Call("facebook", HttpMethod.Post, $"{FbGraph}/{c.PageId}/subscribed_apps?" + Qs(("subscribed_fields", "feed,messages,message_echoes"), ("access_token", c.Token)));
+                await Call("facebook", HttpMethod.Post, $"{FbGraph}/{c.PageId}/subscribed_apps?" + Qs(("subscribed_fields", "feed,messages,message_echoes,message_reactions"), ("access_token", c.Token)));
             }
             catch (Exception e) { log.LogWarning("subscribed_apps {Page}: {Err}", c.PageId, e.Message); }
         }
@@ -152,5 +152,82 @@ public partial class OmniCore
             p.CheckedAt = Clock.Now;
         }
         await db.SaveChangesAsync();
+    }
+
+    // ---------------------------------------------------------------- Messenger: lấy tin mới bằng polling (bù khi webhook chưa bật / bị lỡ), 10 giây / lần
+    static readonly ConcurrentDictionary<string, DateTime> MsgWater = new();
+    static readonly SemaphoreSlim MsgPollLock = new(1, 1);
+    static DateTime _lastMsgPoll = DateTime.MinValue, _msgBackoff = DateTime.MinValue;
+
+    public async Task<int> PollMessenger(TimeSpan minGap)
+    {
+        var now = Clock.Now;
+        if (now < _msgBackoff || now - _lastMsgPoll < minGap) return 0;
+        var pages = await Pages(true);
+        if (pages.Count == 0 || !await MsgPollLock.WaitAsync(0)) return 0;
+        var added = 0;
+        try
+        {
+            _lastMsgPoll = now;
+            foreach (var pg in pages)
+            {
+                try
+                {
+                    await UsePage(pg.PageId);
+                    added += await PollMessengerPage(pg);
+                }
+                catch (ChannelError e)
+                {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(e.Message, @"\(#(4|17|32|613)\)|limit", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) _msgBackoff = Clock.Now.AddMinutes(5);
+                    log.LogWarning("messenger.poll {Page}: {Err}", pg.Name, e.Message);
+                }
+            }
+            _page = null;
+            if (added > 0) { poke.Send("msg"); log.LogInformation("messenger.poll new_messages={N}", added); }
+            return added;
+        }
+        finally { MsgPollLock.Release(); }
+    }
+
+    async Task<int> PollMessengerPage(FbPageAcct pg)
+    {
+        var since = MsgWater.GetOrAdd(pg.PageId, _ => Clock.Now.AddMinutes(-10));
+        var res = await Graph(HttpMethod.Get, "me/conversations", new()
+        {
+            ["platform"] = "messenger", ["limit"] = "20",
+            ["fields"] = "updated_time,participants,messages.limit(15){id,message,from,created_time,attachments{mime_type,name,image_data,file_url}}",
+        });
+        var newest = since; var n = 0;
+        foreach (var cv in Arr(res["data"]).OfType<JsonObject>().OrderBy(x => ParseTime(x["updated_time"])))
+        {
+            var upd = ParseTime(cv["updated_time"]);
+            if (upd <= since) continue;
+            if (upd > newest) newest = upd;
+            var who = Arr(cv["participants"]?["data"]).OfType<JsonObject>().FirstOrDefault(x => S(x["id"]) != pg.PageId);
+            var psid = S(who?["id"]);
+            if (string.IsNullOrEmpty(psid)) continue;
+            foreach (var m in Arr(cv["messages"]?["data"]).OfType<JsonObject>().OrderBy(x => ParseTime(x["created_time"])))
+            {
+                var mid = S(m["id"]); var when = ParseTime(m["created_time"]);
+                if (string.IsNullOrEmpty(mid) || when <= since.AddMinutes(-1) || await db.Messages.AnyAsync(x => x.ExternalId == mid)) continue;
+                var isOut = S(m["from"]?["id"]) == pg.PageId;
+                var text = S(m["message"]);
+                // dự phòng: tin cùng nội dung, cùng chiều, trong ±1 phút đã có (mã tin của webhook và API có thể khác dạng) → bỏ qua
+                var conv = await db.Conversations.AsNoTracking().FirstOrDefaultAsync(c => c.Channel == "messenger" && c.ExternalUserId == psid);
+                var dir = isOut ? "out" : "in";
+                if (conv is not null && await db.Messages.AnyAsync(x => x.ConversationId == conv.Id && x.Direction == dir && x.Text == text
+                        && x.CreatedAt >= when.AddMinutes(-1) && x.CreatedAt <= when.AddMinutes(1))) continue;
+                var atts = Arr(m["attachments"]?["data"]).OfType<JsonObject>().Select(a =>
+                {
+                    var img = S(a["image_data"]?["url"]); var file = S(a["file_url"]);
+                    return img is not null ? new InAtt("image", img) : file is not null ? new InAtt((S(a["mime_type"]) ?? "").StartsWith("video") ? "video" : (S(a["mime_type"]) ?? "").StartsWith("audio") ? "audio" : "file", file) : null;
+                }).Where(a => a is not null).Select(a => a!).ToList();
+                if (string.IsNullOrEmpty(text) && atts.Count == 0) continue;
+                var ms = new DateTimeOffset(DateTime.SpecifyKind(when, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+                if (await Ingest("messenger", psid, text, atts, mid, ms, dir, name: isOut ? null : S(m["from"]?["name"]), pageId: pg.PageId) is not null) n++;
+            }
+        }
+        MsgWater[pg.PageId] = newest;
+        return n;
     }
 }

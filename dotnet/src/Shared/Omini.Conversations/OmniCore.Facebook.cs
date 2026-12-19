@@ -360,6 +360,16 @@ public partial class OmniCore
             }
             await db.SaveChangesAsync();
         }
+        // cảm xúc (thích / tim...) khách thả vào bình luận gần đây — Facebook không đổi updated_time của bài khi có cảm xúc nên phải hỏi lại
+        try
+        {
+            var ids = Arr(res["data"]).OfType<JsonObject>().Select(x => S(x["id"])).Where(x => x is not null).ToList();
+            var since = Clock.Now.AddDays(-3);
+            var recent = await db.FbComments.Where(c => c.Status != "removed" && !c.FbId.StartsWith("local-") && c.CreatedTime >= since
+                && db.FbPosts.Any(p => p.Id == c.PostId && ids.Contains(p.FbId))).OrderByDescending(c => c.CreatedTime).Take(100).ToListAsync();
+            if (recent.Count > 0) await RefreshReactions(recent);
+        }
+        catch (ChannelError e) { log.LogWarning("fb.poll reactions: {Err}", e.Message); }
         return (newPosts, newComments);
     }
 
@@ -406,7 +416,7 @@ public partial class OmniCore
                 var total = o["r_all"]?["summary"]?["total_count"]?.GetValue<int>() ?? counts.Values.Sum();
                 var mine = S(o["r_all"]?["summary"]?["viewer_reaction"]);
                 var json = counts.Count > 0 ? JsonSerializer.Serialize(counts) : null;
-                if (json != c.Reactions || total != c.ReactionTotal || mine != c.PageReaction) changed++;
+                if (json != c.Reactions || total != c.ReactionTotal || mine != (c.PageReaction)) { changed++; c.ReactionChangedAt = Clock.Now; }
                 c.Reactions = json; c.ReactionTotal = total; c.PageReaction = mine is null or "NONE" ? null : mine; c.ReactionsAt = Clock.Now;
             }
         }
@@ -426,7 +436,7 @@ public partial class OmniCore
         if (like && !had) { counts["LIKE"] = counts.GetValueOrDefault("LIKE") + 1; c.ReactionTotal++; }
         if (!like && had) { counts["LIKE"] = Math.Max(0, counts.GetValueOrDefault("LIKE") - 1); if (counts["LIKE"] == 0) counts.Remove("LIKE"); c.ReactionTotal = Math.Max(0, c.ReactionTotal - 1); }
         c.Reactions = counts.Count > 0 ? JsonSerializer.Serialize(counts) : null;
-        c.PageReaction = like ? "LIKE" : null;
+        c.PageReaction = like ? "LIKE" : null; c.ReactionChangedAt = Clock.Now;
         await db.SaveChangesAsync();
         poke.Send("fb");
     }

@@ -192,7 +192,8 @@ async function viewInbox(params) {
     if (m.direction === "note") return `<div class="note-msg"><b>${icon("note", "sm")}Ghi chú nội bộ · ${esc(m.sender_name || "")}</b>${esc(m.text)}<small>${hhmm(m.created_at)} · chỉ nhân viên nhìn thấy</small></div>`;
     const cls = m.status === "failed" ? "out failed" : m.direction;
     const atts = m.attachments || [], sv = atts.filter((a) => a.type === "survey"), files = atts.filter((a) => a.type !== "survey");
-    return `<div class="bubble ${cls}">${files.map(attHtml).join("")}${esc(m.text || "")}${sv.map((a) => attHtml(a, m.status === "failed")).join("")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Tự động") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
+    const rx = (() => { try { return m.reactions ? JSON.parse(m.reactions) : null; } catch { return null; } })();
+    return `<div class="bubble ${cls}" data-mid="${m.id}">${rx ? `<span class="mrx" title="Khách thả cảm xúc">${esc(rx.emoji || "👍")}</span>` : ""}${files.map(attHtml).join("")}${esc(m.text || "")}${sv.map((a) => attHtml(a, m.status === "failed")).join("")}</div><div class="bmeta ${m.direction}">${m.direction === "out" ? esc(m.sender_name || "Tự động") + " · " : ""}${hhmm(m.created_at)}${m.status === "failed" ? ` · <span style="color:var(--bad)">Gửi lỗi: ${esc(m.error)}</span>` : ""}</div>`;
   };
   const renderMsgs = (msgs, append) => {
     const th = $("#thread");
@@ -433,7 +434,21 @@ async function viewInbox(params) {
     try { await pollThread2(); } finally { threadBusy = false; }
   };
   S.onRt = (k) => { if (["msg", "conv", "assign", "queue", "open", "closed", "survey"].some((x) => k.has(x))) { loadList(); pollThread(); }
-    if (k.has("prof")) { loadList(); if (st.active) pollThread(); } };
+    if (k.has("prof")) { loadList(); if (st.active) pollThread(); }
+    if (k.has("mrx") && st.active) refreshMsgReactions(); };
+  // khách thả / gỡ cảm xúc vào tin nhắn: cập nhật biểu tượng trên tin đã hiển thị
+  async function refreshMsgReactions() {
+    const c = await api("GET", `/conversations/${st.active}`).catch(() => null);
+    if (!c || !$("#thread")) return;
+    for (const m of c.messages) {
+      const b = $(`#thread .bubble[data-mid="${m.id}"]`); if (!b) continue;
+      let rx = null; try { rx = m.reactions ? JSON.parse(m.reactions) : null; } catch { /* bỏ qua */ }
+      let el = $(".mrx", b);
+      if (!rx) { if (el) el.remove(); continue; }
+      if (!el) { el = document.createElement("span"); el.className = "mrx"; el.title = "Khách thả cảm xúc"; b.prepend(el); }
+      el.textContent = rx.emoji || "👍";
+    }
+  }
   S.timers.push(setInterval(() => { if (!S.rtLive) loadList(); }, 7000), setInterval(loadList, 30000));
   S.timers.push(setInterval(() => { if (!S.rtLive) pollThread(); }, 3000));
   async function pollThread2() {

@@ -789,6 +789,10 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("post_id");
 
+                    b.Property<DateTime?>("ReactionChangedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("reaction_changed_at");
+
                     b.Property<int>("ReactionTotal")
                         .HasColumnType("integer")
                         .HasColumnName("reaction_total");
@@ -834,6 +838,10 @@ namespace Omini.Migrator.Migrations
 
                     b.HasIndex("PostId")
                         .HasDatabaseName("ix_fb_comments_post_id");
+
+                    b.HasIndex("ReactionChangedAt")
+                        .HasDatabaseName("ix_fb_comments_reaction_changed_at")
+                        .HasFilter("reaction_changed_at IS NOT NULL");
 
                     b.HasIndex("Status")
                         .HasDatabaseName("ix_fb_comments_status");
@@ -1428,6 +1436,15 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("external_id");
 
+                    b.Property<DateTime?>("ReactionAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("reaction_at");
+
+                    b.Property<string>("Reactions")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reactions");
+
                     b.Property<int?>("SenderUserId")
                         .HasColumnType("integer")
                         .HasColumnName("sender_user_id");
@@ -1457,6 +1474,10 @@ namespace Omini.Migrator.Migrations
 
                     b.HasIndex("ExternalId")
                         .HasDatabaseName("ix_messages_external_id");
+
+                    b.HasIndex("ReactionAt")
+                        .HasDatabaseName("ix_messages_reaction_at")
+                        .HasFilter("reaction_at IS NOT NULL");
 
                     b.HasIndex("SessionId")
                         .HasDatabaseName("ix_messages_session_id");

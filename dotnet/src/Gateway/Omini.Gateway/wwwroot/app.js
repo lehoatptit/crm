@@ -872,7 +872,7 @@ async function viewPosts(params) {
     await api("POST", "/fb/poll").catch(() => null);
     loadList();
     if (st.active) {
-      if (tick % 3 === 0) await api("POST", `/fb/posts/${st.active}/reactions`).catch(() => null);
+      await api("POST", `/fb/posts/${st.active}/reactions?force=1`).catch(() => null); // 10 giây: lấy lại thích / tim của bình luận bài đang mở
       openPost(true);
     }
   }, 10000));
@@ -1016,6 +1016,12 @@ async function drawQueue() {
   $("#qdist")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/fb/comments/distribute"); toast(r.assigned ? `Đã chia ${r.assigned} bình luận cho nhân viên` : "Không còn bình luận chưa giao"); load(); pollUnread(); }));
   await load();
   S.onRt = (k) => { if (k.has("fb") && !$(".rbox form") && !$$(".qchk:checked").length) load(); };
+  // mỗi 10 giây: lấy bình luận mới + cảm xúc (thích / tim) từ Facebook rồi vẽ lại danh sách (trừ khi đang soạn trả lời / đang chọn)
+  S.timers.push(setInterval(async () => {
+    if (document.hidden || !$("#qlist") || $(".rbox form") || $$(".qchk:checked").length) return;
+    await api("POST", "/fb/poll").catch(() => null);
+    load();
+  }, 10000));
   S.timers.push(setInterval(() => { if (!$(".rbox form") && !$$(".qchk:checked").length) load(); }, 20000));
 }
 

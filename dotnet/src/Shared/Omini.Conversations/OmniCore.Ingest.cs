@@ -293,6 +293,17 @@ public partial class OmniCore
             if (Arr(entry["changes"]).Count > 0) await HandleFeed(entry);
             foreach (var ev in Arr(entry["messaging"]).OfType<JsonObject>())
             {
+                if (ev["reaction"] is JsonObject rx && S(rx["mid"]) is { Length: > 0 } rmid)
+                {   // khách thả / gỡ cảm xúc vào một tin nhắn
+                    if (await db.Messages.FirstOrDefaultAsync(x => x.ExternalId == rmid) is { } rm)
+                    {
+                        rm.Reactions = S(rx["action"]) == "unreact" ? null : J.Dumps(new { emoji = S(rx["emoji"]), reaction = S(rx["reaction"]) });
+                        rm.ReactionAt = Clock.Now;
+                        await db.SaveChangesAsync();
+                        poke.Send("msg");
+                    }
+                    continue;
+                }
                 if (ev["message"] is not JsonObject m) continue;
                 var atts = Arr(m["attachments"]).OfType<JsonObject>().Select(a => new InAtt(S(a["type"]), S(a["payload"]?["url"]))).ToList();
                 if (m.Truthy("is_echo"))
