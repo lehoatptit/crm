@@ -78,12 +78,21 @@ move() {
   for pair in "$UP:uploads" "$LG:logs" "$IM:import" "$BK:backups"; do
     src=${pair%%:*}; dst="$base/${pair##*:}"
     [ "$(abs "$src")" = "$dst" ] && continue
-    [ -d "$src" ] && rsync -a "$src"/ "$dst"/ && echo "  ✓ $src → $dst ($(sz "$dst"))"
+    [ -d "$src" ] || continue
+    if command -v rsync >/dev/null; then rsync -a "$src"/ "$dst"/; else cp -a "$src"/. "$dst"/; fi
+    echo "  ✓ $src → $dst ($(sz "$dst"))"
   done
   cp .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
   setv() { if grep -qE "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
   setv UPLOAD_PATH "$base/uploads"; setv LOG_PATH "$base/logs"; setv IMPORT_DIR "$base/import"; setv BACKUP_DIR "$base/backups"
+  # xoay vòng log theo thư mục mới
+  if [ -f /etc/logrotate.d/omini-crm ]; then
+    sed "s|APP_LOG_DIR|$base/logs|" deploy/logrotate.conf > /etc/logrotate.d/omini-crm 2>/dev/null && echo "  ✓ logrotate → $base/logs" || echo "  ! cập nhật /etc/logrotate.d/omini-crm cần quyền root"
+  fi
   docker compose up -d
+  if crontab -l 2>/dev/null | grep -q "backups/backup.log"; then
+    echo "  ! Lịch sao lưu trong crontab còn ghi log vào ./backups — sửa bằng: crontab -e  →  ... >> $base/backups/backup.log 2>&1"
+  fi
   echo "Xong. .env đã trỏ tới $base (bản cũ: .env.bak-*). Kiểm tra CRM chạy bình thường rồi mới xóa dữ liệu cũ trong ./data và ./backups."
 }
 
