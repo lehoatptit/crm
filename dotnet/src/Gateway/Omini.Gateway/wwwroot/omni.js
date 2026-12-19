@@ -927,6 +927,7 @@ async function viewMonitor(params) {
         <div class="load wide"><i class="${lp >= 100 ? "bad" : lp >= 80 ? "warn" : ""}" style="width:${Math.min(100, lp)}%"></i></div></div>
       ${a.current.length ? `<div class="mcur">${a.current.slice(0, 4).map((c) => `<a href="#/inbox?c=${c.id}" title="${esc(c.last_text || "")}">${chBadge(c.channel)}<span class="ell">${esc(c.name)}</span>${c.waiting_since ? ` <em>chờ ${since(c.waiting_since)}</em>` : ""}</a>`).join("")}${a.current.length > 4 ? `<small class="muted">+${a.current.length - 4} hội thoại khác</small>` : ""}</div>` : `<div class="muted ag-empty">Chưa có hội thoại nào</div>`}
       <div class="ag-stats"><div><b>${a.handled_today}</b><span>đã đóng</span></div><div><b>${a.msgs_out_today}</b><span>tin gửi</span></div><div><b>${a.avg_first_response_sec != null ? dur(a.avg_first_response_sec) : "—"}</b><span>phản hồi đầu</span></div><div><b><span style="color:var(--ok)">${dur(a.online_sec_today)}</span></b><span>sẵn sàng</span></div><div><b><span style="color:var(--bad)">${dur(a.busy_sec_today)}</span></b><span>bận</span></div></div>
+      <a class="ag-cmt ${a.comments_overdue ? "bad" : a.comments_pending ? "warn" : ""}" href="#/reports?tab=comments&agent=${a.id}" title="Bình luận Fanpage Facebook — xem báo cáo">${icon("post", "sm")}<span><b>${a.comments_handled_today}</b> bình luận đã xử lý</span><span>${a.comments_pending ? `<b>${a.comments_pending}</b> đang chờ${a.comments_overdue ? ` · ${a.comments_overdue} quá hạn` : ""}` : "không tồn"}</span>${a.comments_frt_sec != null ? `<span>phản hồi ${dur(a.comments_frt_sec)}</span>` : ""}</a>
       ${reasons ? `<div class="muted ag-reasons">Bận hôm nay: ${reasons}</div>` : ""}
       <div class="ag-foot">${actions(a)}</div></div>`;
   };
@@ -936,7 +937,7 @@ async function viewMonitor(params) {
       <td>${a.since ? since(a.since) : "—"}</td>
       <td>${a.last_seen ? `${ago(a.last_seen)}<div class="muted" style="font-size:12px">${fmtTime(a.last_seen)}</div>` : '<span class="muted">Chưa đăng nhập</span>'}</td>
       <td>${a.online_sec_today + a.busy_sec_today > 0 ? `<small><span style="color:var(--ok)">${dur(a.online_sec_today)}</span> / <span style="color:var(--bad)">${dur(a.busy_sec_today)}</span></small>` : '<span class="muted">—</span>'}</td>
-      <td>${a.handled_today ? `${a.handled_today} đã đóng · ${a.msgs_out_today} tin` : '<span class="muted">—</span>'}</td>
+      <td>${a.handled_today || a.comments_handled_today ? `${a.handled_today} đã đóng · ${a.msgs_out_today} tin${a.comments_handled_today ? ` · ${a.comments_handled_today} bình luận` : ""}` : '<span class="muted">—</span>'}${a.comments_pending ? `<div style="font-size:12px;color:var(--warn)" title="Bình luận Fanpage vẫn giao cho nhân viên đang ngoại tuyến">${a.comments_pending} bình luận chờ</div>` : ""}</td>
       <td>${a.open ? `<b style="color:var(--warn)" title="Hội thoại vẫn giao cho nhân viên đang ngoại tuyến">${a.open} hội thoại</b>${a.current.length ? `<div class="mcur">${a.current.slice(0, 2).map((c) => `<a href="#/inbox?c=${c.id}">${chBadge(c.channel)}<span class="ell">${esc(c.name)}</span></a>`).join("")}</div>` : ""}` : '<span class="muted">0</span>'}</td>
       <td style="white-space:nowrap">${actions(a)}</td></tr>`;
 
@@ -973,13 +974,14 @@ async function viewMonitor(params) {
     $("#mt-offline") && ($("#mt-offline").textContent = d.agents.filter((a) => !isOn(a)).length);
     const nb = $("#navBusy"); if (nb) { const b = d.agents.filter((a) => pres(a) === "busy").length; nb.textContent = b; nb.classList.toggle("hidden", !b); }
     const freeSlots = scoped.filter((a) => pres(a) === "online" && a.accept_chats).reduce((s, a) => s + Math.max(0, a.max_chats - a.open), 0);
-    const kpi = (k, l, n, c, sub, go) => `<button class="card kpi mon-kpi" data-go="${go}"><div class="ic ${c}">${k === "q" ? icon("inbox") : k === "slot" ? icon("users") : `<span class="pdot ${k}" style="width:12px;height:12px"></span>`}</div><div><div class="l">${l}</div><div class="v">${n}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div></button>`;
+    const kpi = (k, l, n, c, sub, go) => `<button class="card kpi mon-kpi" data-go="${go}"><div class="ic ${c}">${k === "q" ? icon("inbox") : k === "c" ? icon("post") : k === "slot" ? icon("users") : `<span class="pdot ${k}" style="width:12px;height:12px"></span>`}</div><div><div class="l">${l}</div><div class="v">${n}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div></button>`;
     body.innerHTML = `<div class="grid kpis mon-kpis" style="margin-bottom:14px">
         ${kpi("online", "Sẵn sàng", cnt("online"), "c-green", "", "online:ready")}
         ${kpi("busy", "Đang bận", cnt("busy"), "c-red", "", "online:busy")}
         ${kpi("offline", "Ngoại tuyến", cnt("offline"), "c-sky", "", "offline:")}
         ${kpi("slot", "Chỗ trống nhận khách", freeSlots, "c-violet", "tổng suất còn lại của người sẵn sàng", "online:free")}
         ${kpi("q", "Khách chờ tiếp nhận", d.queue, "c-amber", d.oldest_wait_sec != null ? `Lâu nhất ${dur(d.oldest_wait_sec)}` : "", "")}
+        ${kpi("c", "Bình luận Fanpage chờ", d.comments.pending, d.comments.overdue ? "c-red" : "c-sky", d.comments.pending ? `${d.comments.unassigned ? d.comments.unassigned + " chưa giao · " : ""}${d.comments.overdue ? d.comments.overdue + " quá hạn" : "lâu nhất " + dur(d.comments.oldest_wait_sec)}` : "không còn tồn", "comments")}
       </div>
       <div class="card mon-filter"><div class="mon-teamsbar">
           <div class="tdrop ${st.tOpen ? "open" : ""}">
@@ -1031,6 +1033,7 @@ async function viewMonitor(params) {
     $$("[data-q]", body).forEach((b) => (b.onclick = () => { st.quick = st.quick === b.dataset.q ? "" : b.dataset.q; monSave(st); render(); }));
     $$("[data-go]", body).forEach((b) => (b.onclick = () => {
       if (!b.dataset.go) { location.hash = "#/inbox"; return; }
+      if (b.dataset.go === "comments") { location.hash = "#/posts?tab=queue"; return; }
       const [t, q] = b.dataset.go.split(":"); st.quick = q; monSave(st);
       if (t !== tab) location.hash = `#/monitor?tab=${t}`; else render();
     }));
@@ -1105,6 +1108,7 @@ function rangeOf(st) {
   return [st.dt_from, st.dt_to];
 }
 async function viewReports(params) {
+  if (params.get("tab") === "comments") return viewReportComments(params);
   const today = ymd(new Date());
   const st = (viewReports.st ||= { preset: "today", mode: "day", day: today, dt_from: today + "T08:00", dt_to: today + "T17:30", monthv: today.slice(0, 7),
     hour_from: "", hour_to: "", channel: "", agent_id: "", result: "", category: "", csat: "", status: "", q: "", page: 1 });
@@ -1113,6 +1117,7 @@ async function viewReports(params) {
   const PRESETS = { today: "Hôm nay", yesterday: "Hôm qua", "7d": "7 ngày", "30d": "30 ngày", month: "Tháng này", lastmonth: "Tháng trước", all: "Tất cả", custom: "Tùy chọn" };
   v.innerHTML = `<div class="page-head"><div class="titles"><h1>Báo cáo CSKH</h1><p>Mọi case hỗ trợ trên hệ thống · đánh giá KPI và chất lượng nhân viên</p></div>
       <div class="actions"><button class="btn" id="rpCsv">${icon("download", "sm")}Xuất Excel (CSV)</button></div></div>
+    ${rpTabs("cases")}
     <form class="card rp-filter" id="rpf"><div class="card-b">
       <div class="rp-row"><span class="lbl">Thời gian</span><div class="seg" id="rpPreset">${Object.entries(PRESETS).map(([k, l]) => `<button type="button" data-p="${k}" class="${st.preset === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
       <div class="rp-row ${st.preset === "custom" ? "" : "hidden"}" id="rpCustom"><span class="lbl">Lọc theo</span>

@@ -37,7 +37,7 @@ public static class Reports
 {
     public const int MaxRows = 50000;
 
-    static DateTime? Dt(string? v, bool end = false)
+    public static DateTime? Dt(string? v, bool end = false)
     {
         if (string.IsNullOrEmpty(v)) return null;
         DateTime d;

@@ -148,6 +148,34 @@ function hmKpis(d) {
   </div>`;
 }
 
+/* bình luận Fanpage Facebook: cùng nguồn số liệu với Giám sát và Báo cáo */
+function hmCmtTrend(trend) {
+  const W = 380, H = 150, P = { l: 22, r: 6, t: 14, b: 22 };
+  const max = Math.max(4, ...trend.flatMap((d) => [d.received, d.handled]));
+  const bw = (W - P.l - P.r) / trend.length, y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
+  const wd = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+  return `<svg viewBox="0 0 ${W} ${H}" class="hm-svg"><line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" class="hm-grid"/>
+    ${trend.map((d, i) => { const x = P.l + i * bw, last = i === trend.length - 1, dt = new Date(d.day + "T00:00:00");
+      return `<g><title>${dt.toLocaleDateString("vi-VN")}: ${d.received} bình luận, ${d.handled} đã xử lý</title>
+      <rect x="${x + bw * 0.1}" y="${y(d.received)}" width="${bw * 0.38}" height="${Math.max(d.received ? 2 : 0, H - P.b - y(d.received))}" rx="3" class="hm-bar-y"/>
+      <rect x="${x + bw * 0.52}" y="${y(d.handled)}" width="${bw * 0.38}" height="${Math.max(d.handled ? 2 : 0, H - P.b - y(d.handled))}" rx="3" class="hm-bar ${last ? "now" : "soft"}"/>
+      <text x="${x + bw / 2}" y="${H - 7}" text-anchor="middle" class="hm-ax ${last ? "b" : ""}">${last ? "Nay" : wd[dt.getDay()]}</text></g>`; }).join("")}</svg>`;
+}
+function hmComments(d) {
+  const c = d.comments; if (!c) return "";
+  const k = c.today, y = c.yday, sla = d.sla_sec, who = d.role === "lead" ? "Cả Trang" : "Của tôi";
+  const frtTone = k.avg_first_response_sec == null ? "" : sla && k.avg_first_response_sec > sla ? "t-bad" : "t-ok";
+  const tiles = `<div class="hm-tiles hm-tiles4">
+    ${hmTile({ icon: "inbox", label: "Bình luận mới hôm nay", value: hmNum(k.received), foot: hmDelta(k.received, y.received, "up", hmNum), tone: "t-indigo" })}
+    ${hmTile({ icon: "check", label: "Đã xử lý", value: hmNum(k.handled), unit: k.replies ? ` · ${k.replies} lượt trả lời` : "", bar: k.received ? Math.min(100, (100 * k.handled) / k.received) : null, foot: hmDelta(k.handled, y.handled, "up", hmNum) + (k.auto ? ` <span class="muted">· ${k.auto} tự động / trực tiếp trên Facebook</span>` : ""), tone: "t-green" })}
+    ${hmTile({ icon: "clock", label: "Đang chờ xử lý", value: hmNum(k.pending), unit: k.overdue ? ` · ${k.overdue} quá hạn` : "", foot: k.pending ? `Lâu nhất ${hmSec(k.oldest_wait_sec)}${k.unassigned ? ` · ${k.unassigned} chưa giao` : ""}` : "Không còn bình luận tồn", tone: k.overdue ? "t-bad" : "" })}
+    ${hmTile({ icon: "shield", label: "Phản hồi đầu", value: hmSec(k.avg_first_response_sec), hint: "Trung bình từ lúc khách bình luận đến lúc nhân viên trả lời", foot: k.sla_met_rate != null ? `Đạt hạn ${hmPct(k.sla_met_rate)}` : "Chưa có dữ liệu hôm nay", tone: frtTone })}
+  </div>`;
+  const body = `<div class="hm-cmt">${tiles}<div class="hm-cmt-ch"><div class="hm-legend"><span><i class="c2"></i>Bình luận mới</span><span><i class="c1"></i>Đã xử lý</span></div>${hmCmtTrend(c.trend)}</div></div>`;
+  return hmCard(`Bình luận Fanpage · ${who}`, "Hôm nay · số liệu chung với Giám sát và Báo cáo", body, "hm-cmtcard",
+    `<a class="sub" href="#/posts?tab=queue">Xử lý ngay →</a><a class="sub" href="#/reports?tab=comments">Báo cáo →</a>`);
+}
+
 function hmHero(d) {
   const now = new Date(), h = now.getHours();
   const greet = h < 11 ? "Chào buổi sáng" : h < 14 ? "Chào buổi trưa" : h < 18 ? "Chào buổi chiều" : "Chào buổi tối";
@@ -190,14 +218,15 @@ function hmTeam(team, sla) {
   const order = { online: 0, busy: 1, offline: 2 };
   const rows = [...team].sort((a, b) => order[a.presence] - order[b.presence] || b.closed - a.closed);
   const best = Math.max(...team.map((t) => t.closed));
-  return `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Đang xử lý</th><th class="r">Case</th><th class="r">Đã đóng</th><th class="r">Phản hồi đầu</th><th class="r">Đạt SLA</th><th class="r">CSAT</th></tr></thead><tbody>
+  return `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Nhân viên</th><th>Trạng thái</th><th>Đang xử lý</th><th class="r">Case</th><th class="r">Đã đóng</th><th class="r">Phản hồi đầu</th><th class="r">Đạt SLA</th><th class="r">CSAT</th><th class="r" title="Bình luận Fanpage đã xử lý / đang chờ">Bình luận</th></tr></thead><tbody>
     ${rows.map((t) => { const load = t.max_chats ? t.open / t.max_chats : 0;
       return `<tr><td><div class="hm-ag"><div class="av-wrap">${avatar(t.name, null, "sm")}<span class="pdot ${t.presence}"></span></div><b>${esc(t.name)}</b>${best && t.closed === best ? '<span class="hm-top" title="Đóng nhiều case nhất hôm nay">TOP</span>' : ""}</div></td>
       <td><span class="hm-pst ${t.presence}">${esc(presLabel(t.presence, t.reason))}</span>${t.since && t.presence !== "offline" ? `<small class="muted"> ${ago(t.since)}</small>` : ""}</td>
       <td><div class="hm-load ${load >= 1 ? "bad" : load >= 0.8 ? "warn" : ""}"><div><i style="width:${Math.min(100, load * 100)}%"></i></div><span>${t.open}/${t.max_chats || "∞"}</span></div></td>
       <td class="r">${t.cases}</td><td class="r"><b>${t.closed}</b></td>
       <td class="r ${sla && t.avg_first_response_sec > sla ? "t-bad" : ""}">${hmSec(t.avg_first_response_sec)}</td>
-      <td class="r">${hmPct(t.sla_met_rate)}</td><td class="r">${t.csat_avg == null ? "—" : String(t.csat_avg).replace(".", ",") + "★"}</td></tr>`; }).join("")}
+      <td class="r">${hmPct(t.sla_met_rate)}</td><td class="r">${t.csat_avg == null ? "—" : String(t.csat_avg).replace(".", ",") + "★"}</td>
+      <td class="r"><b>${t.comments_handled || 0}</b>${t.comments_pending ? ` <span class="t-bad" title="đang chờ xử lý">· ${t.comments_pending} chờ</span>` : ""}</td></tr>`; }).join("")}
     </tbody></table></div>`;
 }
 
@@ -225,6 +254,7 @@ async function viewHome(params) {
       ${hmCard("Khách đang chờ phản hồi", `${d.live.waiting} khách · ${d.live.open} hội thoại mở`, d.live.at_risk.length ? d.live.at_risk.map((c) => hmConvRow(c)).join("") : `<div class="hm-empty">${icon("check", "lg")}<div>Không có khách nào đang chờ</div></div>`, "hm-span2", '<a class="sub" href="#/routing">Điều phối →</a>')}
     </div>
     ${hmKpis(d)}
+    ${hmComments(d)}
     <div class="hm-row b">
       ${hmCard("Hiệu suất nhân viên hôm nay", `${d.team.length} nhân viên`, hmTeam(d.team, d.sla_sec), "hm-span2", '<a class="sub" href="#/monitor">Giám sát →</a>')}
       ${hmCard("Hài lòng khách hàng", "Hôm nay", hmCsatDist(d.csat_dist, d.kpi.csat_avg, d.kpi.surveys_answered), "hm-span1")}
@@ -242,6 +272,7 @@ async function viewHome(params) {
     const m = d.mine;
     body = `
     ${hmKpis(d)}
+    ${hmComments(d)}
     <div class="hm-row b">
       ${hmCard("Khách của tôi", `${m.count} hội thoại mở · ${m.waiting} đang chờ trả lời${m.overdue ? ` · <b class="t-bad">${m.overdue} quá SLA</b>` : ""}`,
         `<div class="hm-mine">${hmRing(m.count, d.me.max_chats, "đang xử lý", d.me.accept_chats ? "" : "Đang tắt nhận tương tác")}<div class="hm-list">${m.items.length ? m.items.map((c) => hmConvRow(c)).join("") : `<div class="hm-empty">${icon("inbox", "lg")}<div>Bạn chưa có hội thoại nào đang mở</div></div>`}</div></div>`, "hm-span2", '<a class="sub" href="#/inbox">Mở hộp thư →</a>')}

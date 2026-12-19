@@ -90,6 +90,8 @@ api.MapGet("/reports/cases.csv", async (HttpContext ctx, AppDb db) =>
     return Results.Text(sb.ToString(), "text/csv; charset=utf-8", Encoding.UTF8);
 });
 
+CommentReports.Map(api);
+
 api.MapGet("/home", async (HttpContext ctx, AppDb db) => Results.Json(await Home.Build(await ctx.CurrentUser(db), db), J.Opts));
 
 app.Run();

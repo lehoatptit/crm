@@ -96,6 +96,7 @@ public static class AdminApi
                 .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var outBy = await db.Messages.Where(m => m.Direction == "out" && m.CreatedAt >= day && m.SenderUserId != null).GroupBy(m => m.SenderUserId!.Value)
                 .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+            var cm = await CommentStats.Compute(db, day, day.AddDays(1), RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
             var sess = await db.Sessions.AsNoTracking().Where(s => s.OpenedAt >= day || s.ClosedAt >= day || s.ClosedAt == null).ToListAsync();
             var logs = await db.PresenceLogs.AsNoTracking().Where(p => p.EndedAt == null || p.EndedAt >= day).ToListAsync();
             var agents = new List<object>();
@@ -121,6 +122,9 @@ public static class AdminApi
                     presence = u.Presence.NullIfEmpty() ?? "offline", reason = u.PresenceReason, since = u.PresenceSince, last_seen = u.PresenceAt,
                     open = openBy.GetValueOrDefault(u.Id), max_chats = u.MaxChats, waiting = waitBy.GetValueOrDefault(u.Id),
                     msgs_out_today = outBy.GetValueOrDefault(u.Id),
+                    comments_handled_today = cm.Agents.GetValueOrDefault(u.Id)?.Handled ?? 0, comments_replies_today = cm.Agents.GetValueOrDefault(u.Id)?.Replies ?? 0,
+                    comments_pending = cm.Agents.GetValueOrDefault(u.Id)?.Pending ?? 0, comments_overdue = cm.Agents.GetValueOrDefault(u.Id)?.Overdue ?? 0,
+                    comments_oldest_sec = cm.Agents.GetValueOrDefault(u.Id)?.OldestSec, comments_frt_sec = cm.Agents.GetValueOrDefault(u.Id)?.FrtSec,
                     sessions_today = mine.Where(x => x.OpenedAt >= day || x.ClaimedAt >= day).Select(x => x.Id).Distinct().Count(),
                     handled_today = handled, avg_first_response_sec = frts.Count > 0 ? (int?)Math.Round(frts.Average()) : null,
                     online_sec_today = (int)t["online"], busy_sec_today = (int)t["busy"], busy_reasons_today = reasons, current,
@@ -129,7 +133,7 @@ public static class AdminApi
             var queueQ = db.Conversations.Where(c => c.Status == "open" && c.OwnerId == null);
             var queue = await queueQ.CountAsync();
             var oldest = await queueQ.MinAsync(c => c.WaitingSince);
-            return new { agents, queue, oldest_wait_sec = oldest is { } o ? (int?)(now - o).TotalSeconds : null, now, busy_reasons = Labels.BusyReasons };
+            return new { agents, queue, comments = cm.Dict(), oldest_wait_sec = oldest is { } o ? (int?)(now - o).TotalSeconds : null, now, busy_reasons = Labels.BusyReasons };
         });
 
         api.MapPost("/monitor/agents/{uid:int}/presence", async (int uid, SetPresenceIn data, HttpContext ctx, AppDb db, OmniCore core) =>

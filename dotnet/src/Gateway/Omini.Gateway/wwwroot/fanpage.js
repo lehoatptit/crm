@@ -833,3 +833,76 @@ async function fbcDetail(id) {
   try { stats = await api("GET", `/fanpage/campaigns/${id}/stats`); } catch { stats = { posts: [], engagement: 0, reactions: 0, comments: 0, shares: 0, error: "chưa lấy được số liệu" }; }
   if ($("#view")) load();
 }
+
+/* ---------------- Báo cáo CSKH → tab "Bình luận Facebook" (cùng số liệu với Tổng quan và Giám sát) */
+function rpTabs(active) {
+  return `<div class="seg" style="margin-bottom:14px"><button onclick="location.hash='#/reports'" class="${active === "cases" ? "on" : ""}">${icon("inbox", "sm")}Case hỗ trợ</button><button onclick="location.hash='#/reports?tab=comments'" class="${active === "comments" ? "on" : ""}">${icon("post", "sm")}Bình luận Facebook</button></div>`;
+}
+async function viewReportComments(params) {
+  const today = ymd(new Date());
+  const st = (viewReportComments.st ||= { preset: "7d", mode: "day", day: today, dt_from: today, dt_to: today, monthv: today.slice(0, 7), agent_id: "", status: "", q: "", page: 1 });
+  if (params?.get("agent")) st.agent_id = params.get("agent");
+  const PRESETS = { today: "Hôm nay", yesterday: "Hôm qua", "7d": "7 ngày", "30d": "30 ngày", month: "Tháng này", lastmonth: "Tháng trước", custom: "Tùy chọn" };
+  const v = $("#view");
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Báo cáo CSKH</h1><p>Xử lý bình luận Fanpage Facebook · hiệu suất từng nhân viên, thời gian phản hồi, bình luận còn tồn</p></div>
+      <div class="actions"><button class="btn" id="rcCsv">${icon("download", "sm")}Xuất Excel (CSV)</button></div></div>
+    ${rpTabs("comments")}
+    <form class="card rp-filter" id="rcf"><div class="card-b">
+      <div class="rp-row"><span class="lbl">Thời gian</span><div class="seg" id="rcPreset">${Object.entries(PRESETS).map(([k, l]) => `<button type="button" data-p="${k}" class="${st.preset === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <span class="${st.preset === "custom" ? "" : "hidden"}" id="rcCustom">Từ <input type="date" name="dt_from" value="${st.dt_from}"> đến <input type="date" name="dt_to" value="${st.dt_to}"></span></div>
+      <div class="rp-grid"><label>Nhân viên<select name="agent_id" id="rcAgent"><option value="">Tất cả nhân viên</option></select></label>
+        <label>Trạng thái<select name="status">${opts({ "": "Tất cả", pending: "Chờ xử lý", replied: "Đã trả lời", done: "Đã xử lý (không trả lời)", auto: "Tự động / trực tiếp trên Facebook" }, st.status)}</select></label>
+        <label>Tìm<input name="q" value="${esc(st.q)}" placeholder="Nội dung bình luận, tên khách…"></label></div>
+      <div class="rp-row" style="justify-content:flex-end;margin:0"><button class="btn primary">${icon("search", "sm")}Xem báo cáo</button></div></div></form>
+    <div id="rcOut"><div class="empty"><span class="spin"></span></div></div>`;
+  const f = $("#rcf");
+  const query = () => { const [a, b] = rangeOf(st); const q = { date_from: a, date_to: b }; for (const k of ["agent_id", "status", "q"]) if (st[k]) q[k] = st[k]; return q; };
+  const read = () => { for (const k of ["agent_id", "status", "q"]) st[k] = f[k].value; if (st.preset === "custom") { st.mode = "range"; st.dt_from = f.dt_from.value; st.dt_to = f.dt_to.value; } };
+  $$("#rcPreset button").forEach((b) => (b.onclick = () => { st.preset = b.dataset.p; $$("#rcPreset button").forEach((x) => x.classList.toggle("on", x === b)); $("#rcCustom").classList.toggle("hidden", st.preset !== "custom"); if (st.preset !== "custom") { read(); st.page = 1; load(); } }));
+  f.onsubmit = (e) => { e.preventDefault(); read(); st.page = 1; load(); };
+  $("#rcCsv").onclick = (e) => busy(e.currentTarget, async () => {
+    read();
+    const r = await fetch("/api/reports/comments.csv?" + new URLSearchParams(query()), { headers: { Authorization: "Bearer " + S.token } });
+    if (!r.ok) throw new Error("Không xuất được báo cáo");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "bao-cao-binh-luan.csv"; a.click();
+  });
+  let filled = false;
+  async function load() {
+    const d = await api("GET", "/reports/comments?" + new URLSearchParams({ ...query(), page: st.page })).catch(fail);
+    if (!d) return;
+    if (!filled) { filled = true; $("#rcAgent").innerHTML = (d.all_agents ? '<option value="">Tất cả nhân viên</option>' : "") + d.agents.map((a) => `<option value="${a.id}" ${String(a.id) === String(st.agent_id) ? "selected" : ""}>${esc(a.name)}</option>`).join(""); }
+    const k = d.kpi, sla = k.sla_sec;
+    const tiles = `<div class="hm-tiles">
+      ${hmTile({ icon: "inbox", label: "Bình luận của khách", value: hmNum(k.received), foot: "Trong kỳ báo cáo", tone: "t-indigo" })}
+      ${hmTile({ icon: "check", label: "Nhân viên đã xử lý", value: hmNum(k.handled), unit: ` · ${k.replies} lượt trả lời`, foot: k.done ? `${k.done} đánh dấu xong, không trả lời` : "Tính theo lúc xử lý", tone: "t-green" })}
+      ${hmTile({ icon: "clock", label: "Đang chờ xử lý", value: hmNum(k.pending), unit: k.overdue ? ` · ${k.overdue} quá hạn` : "", foot: k.pending ? `Lâu nhất ${hmSec(k.oldest_wait_sec)}${k.unassigned ? ` · ${k.unassigned} chưa giao` : ""}` : "Không còn tồn", tone: k.overdue ? "t-bad" : "" })}
+      ${hmTile({ icon: "shield", label: "Phản hồi đầu", value: hmSec(k.avg_first_response_sec), foot: k.sla_met_rate != null ? `Đạt hạn ${hmPct(k.sla_met_rate)} (hạn ${hmSec(sla)})` : "Chưa có dữ liệu", tone: k.avg_first_response_sec != null && sla && k.avg_first_response_sec > sla ? "t-bad" : "t-ok" })}
+      ${hmTile({ icon: "sparkles", label: "Tự động / trực tiếp", value: hmNum(k.auto), foot: "Trang trả lời tự động hoặc trực tiếp trên Facebook, không qua nhân viên" })}
+    </div>`;
+    const agents = d.by_agent.length ? `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Nhân viên</th><th class="r">Đã xử lý</th><th class="r">Lượt trả lời</th><th class="r">Đánh dấu xong</th><th class="r">Phản hồi đầu</th><th class="r">Đang chờ</th><th class="r">Quá hạn</th></tr></thead><tbody>
+      ${d.by_agent.map((a) => `<tr><td><div class="hm-ag">${avatar(a.agent_name, null, "sm")}<b>${esc(a.agent_name)}</b></div></td><td class="r"><b>${a.handled}</b></td><td class="r">${a.replies}</td><td class="r">${a.done}</td>
+        <td class="r ${sla && a.avg_first_response_sec > sla ? "t-bad" : ""}">${hmSec(a.avg_first_response_sec)}</td><td class="r">${a.pending}</td><td class="r ${a.overdue ? "t-bad" : ""}">${a.overdue}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="hm-empty">${icon("users", "lg")}<div>Chưa có nhân viên nào xử lý bình luận trong kỳ</div></div>`;
+    const posts = d.by_post.length ? `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Bài viết</th><th class="r">Bình luận</th><th class="r">Đã xử lý</th><th class="r">Chờ</th></tr></thead><tbody>
+      ${d.by_post.map((p) => `<tr><td>${p.permalink ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">${esc(p.text || "(bài không có chữ)")}</a>` : esc(p.text || "(bài không có chữ)")}</td><td class="r"><b>${p.comments}</b></td><td class="r">${p.handled}</td><td class="r ${p.pending ? "t-bad" : ""}">${p.pending}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="hm-empty">${icon("inbox", "lg")}<div>Không có bình luận trong kỳ</div></div>`;
+    const dayData = d.by_day.length > 31 ? d.by_day.slice(-31) : d.by_day;
+    const pages = Math.max(1, Math.ceil(d.total / d.size));
+    const stl = { new: ["qualified", "Chờ xử lý"], replied: ["won", "Đã trả lời"], done: ["contacted", "Đã xử lý"], hidden: ["low", "Đã ẩn"] };
+    const items = d.items.length ? `<div class="tbl-wrap"><table class="hm-tbl"><thead><tr><th>Lúc bình luận</th><th>Khách</th><th>Nội dung</th><th>Bài viết</th><th>Trạng thái</th><th>Phụ trách / xử lý</th><th class="r">Phản hồi</th></tr></thead><tbody>
+      ${d.items.map((c) => `<tr><td style="white-space:nowrap">${fmtTime(c.created_time)}</td><td>${esc(c.from_name || "Khách")}</td>
+        <td style="max-width:360px"><div class="ell2">${esc(c.message || (c.attachment_type ? "[" + c.attachment_type + "]" : ""))}</div>${c.reply_text ? `<div class="muted ell2" style="font-size:12px">↳ ${esc(c.reply_text)}</div>` : ""}</td>
+        <td style="max-width:200px"><span class="muted ell2" style="font-size:12px">${esc(c.post_text || "")}</span></td>
+        <td>${pill(stl[c.status]?.[0] || "low", c.status === "replied" && !c.handled_by ? "Tự động / trên FB" : stl[c.status]?.[1] || c.status)}${c.overdue ? ' <span class="t-bad" style="font-size:12px">quá hạn</span>' : ""}</td>
+        <td>${esc(c.handled_by || c.assignee_name || "—")}</td><td class="r">${c.response_sec != null ? hmSec(c.response_sec) : c.wait_sec != null ? `<span class="t-bad">chờ ${hmSec(c.wait_sec)}</span>` : "—"}</td></tr>`).join("")}</tbody></table></div>
+      <div class="rp-pager"><button class="btn sm" id="rcPrev" ${st.page <= 1 ? "disabled" : ""}>‹ Trước</button><span class="muted">Trang ${d.page}/${pages} · ${hmNum(d.total)} bình luận</span><button class="btn sm" id="rcNext" ${st.page >= pages ? "disabled" : ""}>Sau ›</button></div>`
+      : `<div class="hm-empty">${icon("inbox", "lg")}<div>Không có bình luận phù hợp bộ lọc</div></div>`;
+    $("#rcOut").innerHTML = `${tiles}
+      <div class="hm-row b" style="margin-top:16px">${hmCard("Hiệu suất nhân viên", "Theo lúc xử lý bình luận", agents, "hm-span2")}${hmCard("Bình luận theo ngày", "Mới và đã xử lý", `<div class="hm-legend"><span><i class="c2"></i>Bình luận mới</span><span><i class="c1"></i>Đã xử lý</span></div>${hmCmtTrend(dayData)}`, "hm-span1")}</div>
+      <div class="hm-row b" style="margin-top:16px">${hmCard("Bài viết nhiều bình luận", "Top 15", posts, "hm-span2")}${hmCard("Theo giờ trong ngày", "Giờ khách bình luận", hmHourChart(d.by_hour, d.by_hour.map(() => 0)), "hm-span1")}</div>
+      ${hmCard("Chi tiết bình luận", `${hmNum(d.total)} bình luận`, items, "", "")}`;
+    $("#rcPrev")?.addEventListener("click", () => { st.page--; load(); });
+    $("#rcNext")?.addEventListener("click", () => { st.page++; load(); });
+  }
+  load();
+}

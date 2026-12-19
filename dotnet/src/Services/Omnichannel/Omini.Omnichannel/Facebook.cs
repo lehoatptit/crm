@@ -231,6 +231,7 @@ public static class FacebookApi
                 await CanHandle(c, user, db);
                 var st = data.Str("status");
                 if (st is not ("new" or "done")) throw ApiError.Bad("Trạng thái không hợp lệ");
+                if (st == "done" && c.Status != "done" && c.RepliedBy is null) { c.RepliedBy = user.Id; c.RepliedAt = Clock.Now; } // ghi nhận ai đã xử lý
                 c.Status = st;
             }
             await db.SaveChangesAsync();
@@ -336,7 +337,8 @@ public static class FacebookApi
             if (res.Str("recipient_id") is { Length: > 0 } psid)
             {
                 var existed = await db.Conversations.AnyAsync(x => x.Channel == "messenger" && x.ExternalUserId == psid);
-                await core.Ingest("messenger", psid, data.Text, [], res.Str("message_id"), null, direction: "out");
+                var pm = await core.Ingest("messenger", psid, data.Text, [], res.Str("message_id"), null, direction: "out");
+                if (pm is not null) pm.SenderUserId = user.Id; // tính vào số tin nhân viên đã gửi trong giám sát / tổng quan
                 var conv = await db.Conversations.FirstOrDefaultAsync(x => x.Channel == "messenger" && x.ExternalUserId == psid);
                 if (conv is not null)
                 {

@@ -1124,7 +1124,7 @@ body:has(#phoneDock) .toast{right:92px}
 .mon-tabs button .pdot{width:8px;height:8px;box-shadow:none}
 .mon-tabs button .n:not(:empty){background:var(--surface-2);border:1px solid var(--line);border-radius:999px;font-size:11px;padding:0 7px;margin-left:2px;font-weight:600}
 .mon-tabs button.on .n:not(:empty){background:var(--primary);color:#fff;border-color:transparent}
-.mon-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
+.mon-kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
 .mon-kpi{font:inherit;color:inherit;text-align:left;cursor:pointer;transition:transform .12s,box-shadow .12s}
 .mon-kpi:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
 .mon-filter{padding:12px 14px;margin-bottom:14px;display:grid;gap:12px;min-width:0}
@@ -1667,3 +1667,14 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .fbs-tool{display:flex;gap:6px;align-items:center}.fbs-tool .t{font:inherit;font-size:12.5px;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-2);cursor:pointer}.fbs-tool .t:hover{border-color:var(--primary);color:var(--primary)}
 .fbs-tool .cnt{margin-left:auto;font-size:12px;color:var(--muted)}
 @media (max-width:700px){.fbs-when{margin-left:0}.fbpop-list{grid-template-columns:1fr}}
+
+.hm-cmt{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:stretch}
+.hm-tiles4{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.hm-cmt-ch{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2)}
+.hm-cmtcard .card-h{display:flex;align-items:center;gap:12px}.hm-cmtcard .card-h .sub+.sub{margin-left:4px}
+@media (max-width:1000px){.hm-cmt{grid-template-columns:1fr}}
+
+.ell2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.rp-pager{display:flex;gap:12px;align-items:center;justify-content:center;padding:12px}
+.ag-cmt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:12px;color:var(--text-2);text-decoration:none}
+.ag-cmt .i{color:var(--primary)}.ag-cmt b{color:var(--text)}.ag-cmt.warn{border-color:var(--warn)}.ag-cmt.bad{border-color:var(--bad);background:rgba(239,68,68,.07)}.ag-cmt.bad b{color:var(--bad)}

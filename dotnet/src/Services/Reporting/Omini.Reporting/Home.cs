@@ -23,6 +23,8 @@ public static class Home
     static readonly string[] BriefKeys = ["cases", "closed", "open", "resolution_rate", "avg_wait_sec", "avg_first_response_sec", "avg_handle_sec",
         "sla_met_rate", "csat_avg", "csat_rate", "surveys_answered", "msgs_in", "msgs_out", "transfer_rate", "no_response"];
 
+    static string Wait(int sec) => sec < 3600 ? $"{Math.Max(1, sec / 60)} phút" : sec < 86400 ? $"{sec / 3600} giờ" : $"{sec / 86400} ngày";
+
     static Dictionary<string, object?> Brief(Dictionary<string, object?> k) => BriefKeys.ToDictionary(x => x, x => k.GetValueOrDefault(x));
 
     static async Task<Dictionary<string, int>> PresenceToday(AppDb db, int uid, DateTime day, DateTime now)
@@ -62,6 +64,20 @@ public static class Home
         var byChannel = Reports.Group(today, r => r.Channel).Select(g => new { channel = g.Key, label = Labels.Of(g.Key), cases = g.Rows.Count })
             .OrderByDescending(x => x.cases).ToList();
         var feedback = rows7.Where(r => r.Csat is not null).OrderByDescending(r => r.ClosedAt ?? r.OpenedAt).Take(6).ToList();
+
+        // --- bình luận Fanpage (cùng bộ đếm với báo cáo và giám sát)
+        var cm = await CommentStats.Compute(db, day, day.AddDays(1), sla, lead ? null : user.Id);
+        var cmY = await CommentStats.Compute(db, yday, sameTimeYday, sla, lead ? null : user.Id);
+        var d7 = Clock.VnMidnightUtc(6);
+        var rq = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.RepliedBy != null && x.RepliedAt >= d7);
+        if (!lead) rq = rq.Where(x => x.RepliedBy == user.Id);
+        var handledAt = await rq.Select(x => x.RepliedAt!.Value).ToListAsync();
+        var gq = db.FbComments.AsNoTracking().Where(x => !x.IsPage && x.Status != "removed" && x.CreatedTime >= d7);
+        if (!lead) gq = gq.Where(x => x.AssigneeId == user.Id || x.RepliedBy == user.Id);
+        var gotAt = await gq.Select(x => x.CreatedTime).ToListAsync();
+        string VD(DateTime t) => (t + Clock.Vn).ToString("yyyy-MM-dd");
+        var cTrend = Enumerable.Range(0, 7).Select(i => todayD.AddDays(i - 6).ToString("yyyy-MM-dd"))
+            .Select(d => new { day = d, received = gotAt.Count(t => VD(t) == d), handled = handledAt.Count(t => VD(t) == d) }).ToList();
 
         // --- hội thoại đang mở / hàng chờ
         var openQ = db.Conversations.AsNoTracking().Where(x => x.Status == "open");
@@ -111,6 +127,7 @@ public static class Home
                 conversation_id = r.ConversationId, at = r.ClosedAt ?? r.OpenedAt,
             }).ToList(),
             ["queue"] = queue, ["tasks"] = tasksOut, ["sales"] = sales,
+            ["comments"] = new { today = cm.Dict(), yday = cmY.Dict(), trend = cTrend },
         };
 
         if (!lead)
@@ -127,6 +144,7 @@ public static class Home
                 max_chats = user.MaxChats, accept_chats = user.AcceptChats, time = await PresenceToday(db, user.Id, day, now),
                 rank = myClosed != 0 ? 1 + closedBy.Values.Count(v => v > myClosed) : (int?)null, ranked = closedBy.Count,
                 msgs_out_today = await db.Messages.CountAsync(m => m.Direction == "out" && m.SenderUserId == user.Id && m.CreatedAt >= day),
+                comments_handled_today = cm.Handled, comments_replies_today = cm.Replies, comments_pending = cm.Pending, comments_overdue = cm.Overdue,
             };
             outp["mine"] = new
             {
@@ -153,6 +171,8 @@ public static class Home
                 ["cases"] = k.GetValueOrDefault("cases") ?? 0, ["closed"] = k.GetValueOrDefault("closed") ?? 0,
                 ["avg_first_response_sec"] = k.GetValueOrDefault("avg_first_response_sec"), ["sla_met_rate"] = k.GetValueOrDefault("sla_met_rate"),
                 ["csat_avg"] = k.GetValueOrDefault("csat_avg"), ["resolution_rate"] = k.GetValueOrDefault("resolution_rate"),
+                ["comments_handled"] = cm.Agents.GetValueOrDefault(u.Id)?.Handled ?? 0, ["comments_replies"] = cm.Agents.GetValueOrDefault(u.Id)?.Replies ?? 0,
+                ["comments_pending"] = cm.Agents.GetValueOrDefault(u.Id)?.Pending ?? 0, ["comments_frt"] = cm.Agents.GetValueOrDefault(u.Id)?.FrtSec,
             };
         }).ToList();
         var pres = new[] { "online", "busy", "offline" }.ToDictionary(p => p, p => team.Count(t => (string)t["presence"]! == p));
@@ -180,6 +200,10 @@ public static class Home
         if (low.Count > 0)
             alerts.Add(Alert("bad", "star", $"{low.Count} đánh giá không hài lòng hôm nay",
                 string.Join("; ", low.Take(3).Select(r => $"{r.Code} · {r.Csat}★" + (string.IsNullOrEmpty(r.AgentName) ? "" : $" — {r.AgentName}"))), "#/reports"));
+        if (cm.Overdue > 0)
+            alerts.Add(Alert("warn", "inbox", $"{cm.Overdue} bình luận Fanpage quá hạn phản hồi", $"Chờ lâu nhất {Wait(cm.OldestSec ?? 0)}" + (cm.Unassigned > 0 ? $" · {cm.Unassigned} chưa giao" : ""), "#/posts?tab=queue"));
+        else if (cm.Unassigned > 0)
+            alerts.Add(Alert("warn", "inbox", $"{cm.Unassigned} bình luận Fanpage chưa giao nhân viên", "Vào Bình luận cần xử lý → Chia đều tự động", "#/posts?tab=queue"));
         var failed = await db.Messages.CountAsync(m => m.Direction == "out" && m.Status == "failed" && m.CreatedAt >= day);
         if (failed > 0) alerts.Add(Alert("warn", "send", $"{failed} tin nhắn gửi lỗi hôm nay", "Kiểm tra kết nối kênh / token", "#/channels"));
         var failedSurveys = await db.Surveys.CountAsync(s => s.SentAt >= day && s.SendStatus == "failed");
