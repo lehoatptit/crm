@@ -11,7 +11,7 @@ public static class Dashboard
     public static async Task<JsonObject> Build(User user, AppDb db)
     {
         var today = Clock.VnToday;
-        var monthStart = new DateTime(today.Year, today.Month, 1);
+        var monthStart = new DateTime(today.Year, today.Month, 1) - Clock.Vn; // mốc đầu tháng giờ VN, quy về UTC để so với cột thời gian trong CSDL
         var deals = await Crud.Scoped(db.Deals.AsNoTracking(), user).OrderBy(d => d.Id).ToListAsync();
         var leads = await Crud.Scoped(db.Leads.AsNoTracking(), user).OrderBy(d => d.Id).ToListAsync();
 
@@ -42,7 +42,7 @@ public static class Dashboard
             revenue.Add(new JsonObject
             {
                 ["month"] = $"{m.Month:00}/{m.Year}",
-                ["value"] = deals.Where(d => d.Stage == "won" && d.UpdatedAt.Year == m.Year && d.UpdatedAt.Month == m.Month).Sum(d => d.Value),
+                ["value"] = deals.Where(d => d.Stage == "won" && (d.UpdatedAt + Clock.Vn).Year == m.Year && (d.UpdatedAt + Clock.Vn).Month == m.Month).Sum(d => d.Value),
             });
         }
 

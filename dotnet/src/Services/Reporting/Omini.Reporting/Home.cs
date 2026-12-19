@@ -161,15 +161,17 @@ public static class Home
             .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
         var board = Reports.Group(today, r => r.AgentId).Where(g => g.Key is not null)
             .ToDictionary(g => g.Key!.Value, g => Brief(Reports.Kpi(g.Rows, sla)));
+        var sessBy = await SessionStats.Today(db, day, sla);
         var team = agents.Select(u =>
         {
             var k = board.GetValueOrDefault(u.Id) ?? [];
+            var ss = sessBy.GetValueOrDefault(u.Id); // cùng nguồn với Giám sát nhân viên
             return new Dictionary<string, object?>
             {
                 ["id"] = u.Id, ["name"] = u.Name, ["role"] = u.Role, ["presence"] = u.Presence.NullIfEmpty() ?? "offline", ["reason"] = u.PresenceReason,
                 ["since"] = u.PresenceSince, ["open"] = openBy.GetValueOrDefault(u.Id), ["max_chats"] = u.MaxChats,
-                ["cases"] = k.GetValueOrDefault("cases") ?? 0, ["closed"] = k.GetValueOrDefault("closed") ?? 0,
-                ["avg_first_response_sec"] = k.GetValueOrDefault("avg_first_response_sec"), ["sla_met_rate"] = k.GetValueOrDefault("sla_met_rate"),
+                ["cases"] = ss?.Sessions ?? 0, ["closed"] = ss?.Closed ?? 0,
+                ["avg_first_response_sec"] = ss?.FrtSec, ["sla_met_rate"] = ss?.SlaMetRate,
                 ["csat_avg"] = k.GetValueOrDefault("csat_avg"), ["resolution_rate"] = k.GetValueOrDefault("resolution_rate"),
                 ["comments_handled"] = cm.Agents.GetValueOrDefault(u.Id)?.Handled ?? 0, ["comments_replies"] = cm.Agents.GetValueOrDefault(u.Id)?.Replies ?? 0,
                 ["comments_pending"] = cm.Agents.GetValueOrDefault(u.Id)?.Pending ?? 0, ["comments_frt"] = cm.Agents.GetValueOrDefault(u.Id)?.FrtSec,

@@ -97,7 +97,7 @@ public static class AdminApi
             var outBy = await db.Messages.Where(m => m.Direction == "out" && m.CreatedAt >= day && m.SenderUserId != null).GroupBy(m => m.SenderUserId!.Value)
                 .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var cm = await CommentStats.Compute(db, day, day.AddDays(1), RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
-            var sess = await db.Sessions.AsNoTracking().Where(s => s.OpenedAt >= day || s.ClosedAt >= day || s.ClosedAt == null).ToListAsync();
+            var sessBy = await SessionStats.Today(db, day, RoutingCfg.Int(await RoutingCfg.Load(db), "sla_minutes") * 60);
             var logs = await db.PresenceLogs.AsNoTracking().Where(p => p.EndedAt == null || p.EndedAt >= day).ToListAsync();
             var agents = new List<object>();
             foreach (var u in users)
@@ -110,9 +110,7 @@ public static class AdminApi
                     t[r.Status] = t.GetValueOrDefault(r.Status) + sec;
                     if (r.Status == "busy") reasons[r.Reason ?? "Khác"] = reasons.GetValueOrDefault(r.Reason ?? "Khác") + (int)sec;
                 }
-                var mine = sess.Where(x => x.AgentId == u.Id).ToList();
-                var handled = mine.Count(x => x.ClosedAt >= day);
-                var frts = mine.Where(x => x.FirstResponseAt >= day).Select(x => (x.FirstResponseAt!.Value - x.OpenedAt).TotalSeconds).ToList();
+                var ss = sessBy.GetValueOrDefault(u.Id);
                 var current = await db.Conversations.AsNoTracking().Where(c => c.OwnerId == u.Id && c.Status == "open")
                     .OrderBy(c => c.WaitingSince == null).ThenBy(c => c.WaitingSince).Take(8)
                     .Select(c => new { id = c.Id, name = c.Name, channel = c.Channel, waiting_since = c.WaitingSince, last_text = c.LastText }).ToListAsync();
@@ -125,8 +123,8 @@ public static class AdminApi
                     comments_handled_today = cm.Agents.GetValueOrDefault(u.Id)?.Handled ?? 0, comments_replies_today = cm.Agents.GetValueOrDefault(u.Id)?.Replies ?? 0,
                     comments_pending = cm.Agents.GetValueOrDefault(u.Id)?.Pending ?? 0, comments_overdue = cm.Agents.GetValueOrDefault(u.Id)?.Overdue ?? 0,
                     comments_oldest_sec = cm.Agents.GetValueOrDefault(u.Id)?.OldestSec, comments_frt_sec = cm.Agents.GetValueOrDefault(u.Id)?.FrtSec,
-                    sessions_today = mine.Where(x => x.OpenedAt >= day || x.ClaimedAt >= day).Select(x => x.Id).Distinct().Count(),
-                    handled_today = handled, avg_first_response_sec = frts.Count > 0 ? (int?)Math.Round(frts.Average()) : null,
+                    sessions_today = ss?.Sessions ?? 0,
+                    handled_today = ss?.Closed ?? 0, avg_first_response_sec = ss?.FrtSec, sla_met_rate = ss?.SlaMetRate,
                     online_sec_today = (int)t["online"], busy_sec_today = (int)t["busy"], busy_reasons_today = reasons, current,
                 });
             }
