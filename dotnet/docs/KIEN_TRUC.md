@@ -109,7 +109,7 @@ Một CSDL PostgreSQL, **mỗi nhóm nghiệp vụ một schema** (sau này tác
 | `settings` (`key`, `value`) | Cấu hình hệ thống dạng khóa–giá trị | **Kênh**: token / secret Zalo, Messenger, WhatsApp, SMS, SMTP/IMAP, khóa khung chat web · **Điều phối**: `routing_enabled`, `routing_mode` (claim/auto), `routing_strategy` (round_robin/least_active/longest_idle), `routing_require_online`, `routing_vip`, `routing_skills`, `sla_minutes`, `sla_vip_minutes`, `reassign_minutes`, `reassign_offline`, `presence_timeout`, `auto_close_hours` · **Giờ làm việc**: `bh_enabled`, `bh_days`, `bh_start`, `bh_end`, `bh_message`, `bh_offhours_route` · **Khảo sát & phiếu**: `survey_enabled`, `survey_hours`, `survey_on_auto_close`, `survey_text`, `survey_thanks`, `ticket_categories`, `ticket_note_required` · **AI**: khóa API, mô hình |
 | `__ef_migrations` | Lịch sử nâng cấp schema (EF Core) | — |
 
-**Tổng: 27 bảng nghiệp vụ** trong 8 schema (identity 3 · crm 5 · omni 9 · social 2 · files 1 · voice 2 · sales 4 · system 1).
+**Tổng: 28 bảng nghiệp vụ** trong 8 schema (identity 3 · crm 5 · omni 9 · social 2 · files 1 · voice 2 · sales 5 · system 1).
 
 ### 3.6c `sales` — Telesale (service: telephony)
 
@@ -117,7 +117,8 @@ Một CSDL PostgreSQL, **mỗi nhóm nghiệp vụ một schema** (sau này tác
 |---|---|
 | `campaigns` | Chiến dịch gọi ra: trạng thái, thời gian, nhân viên (`members`), khung giờ gọi, quy tắc gọi lại (`max_attempts`, `retry_minutes`), tự thu hồi (`reclaim_days`), giới hạn nhận/ngày, kịch bản |
 | `contacts` | Data gọi của chiến dịch (duy nhất theo `campaign_id + phone_tail`): người giữ, trạng thái `new/retry/callback/done/dnc`, lần gọi, giờ gọi lại, khóa đang mở trên màn Gọi tiếp, nối `lead_id`/`customer_id` |
-| `attempts` | Kết quả từng lần gọi (nối `voice.calls` qua `call_id`, thời lượng đàm thoại) |
+| `attempts` | Kết quả từng lần gọi: nối `voice.calls` qua `call_id`, thời lượng, `attempt_no`, `connected`, `amount`/`product` (khi chốt), `day_vn`/`hour_vn` (giờ Việt Nam, tính sẵn để lọc). Chỉ mục: `(day_vn, campaign_id)`, `(campaign_id, day_vn)`, `(agent_id, day_vn)`, `contact_id`, `callback_at` (lọc phần NOT NULL) |
+| `daily_stats` | Tổng hợp **ngày × chiến dịch × nhân viên** (khóa chính 3 cột): số cuộc, nghe máy, lần gọi đầu, đếm từng kết quả, thời gian đàm thoại, doanh số. Cập nhật bằng một lệnh `INSERT … ON CONFLICT DO UPDATE` trong cùng giao dịch lưu kết quả → báo cáo tổng hợp đọc vài trăm dòng thay vì quét `attempts` |
 | `dnc` | Danh sách không gọi (theo 9 số cuối) |
 
 ### 3.6b `voice` — Kênh gọi điện (service: telephony)

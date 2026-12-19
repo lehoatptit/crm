@@ -169,7 +169,16 @@ Menu **Telesale** hiện với quản lý / trưởng nhóm và nhân viên thu�
 4. Kết quả *Quan tâm / Hẹn gọi lại / Chốt đơn* tự tạo **khách tiềm năng** (nếu chưa có) và ghi hoạt động vào hồ sơ CRM; *Không gọi lại nữa* đưa số vào danh sách không gọi cho mọi chiến dịch.
 5. **Lịch gọi lại**: các cuộc hẹn quá giờ / hôm nay / sắp tới (quản lý xem được cả đội), *Gọi ngay* hoặc *Đổi giờ*. Số trên menu *Gọi tiếp* = cuộc gọi lại đã đến giờ của bạn.
 
-Dữ liệu nằm ở schema `sales` (campaigns, contacts, attempts, dnc), API `/api/telesale/*` thuộc service `telephony`.
+6. **Báo cáo telesale** (quản lý xem cả đội, nhân viên xem của mình), lọc theo kỳ (hôm nay / 7 ngày / 30 ngày / tháng / tùy chọn), chiến dịch, nhóm, nhân viên; mọi chỉ số so với kỳ trước:
+   - **Tổng quan**: cuộc gọi, khách đã liên hệ, tỷ lệ nghe máy (contact rate), tỷ lệ chốt (conversion), chốt đơn, doanh số, thời lượng TB (AHT), cuộc gọi/nhân viên/ngày; xu hướng theo ngày, phễu chuyển đổi, cơ cấu kết quả, bản đồ tỷ lệ nghe máy theo giờ × thứ.
+   - **Theo chiến dịch**: độ phủ data (penetration), tỷ lệ hoàn tất (list exhaustion), hiệu quả, doanh số, hẹn quá giờ.
+   - **Theo nhân viên**: bảng xếp hạng, thời gian làm việc, tỷ lệ sử dụng (thời gian đàm thoại / thời gian làm việc), cuộc/giờ, data đang giữ.
+   - **Nguồn data & sản phẩm**: chất lượng từng nguồn (sai số, không gọi lại, chốt/khách), doanh số theo sản phẩm.
+   - **Chất lượng gọi & lịch hẹn**: hiệu quả theo lần gọi (gợi ý số lần gọi tối đa), tỷ lệ gọi lại đúng giờ hẹn (±15 phút), trễ, bỏ lỡ.
+   - **Chi tiết cuộc gọi** (call detail record): lọc theo kết quả, tìm khách, nghe ghi âm, **xuất CSV** (mở bằng Excel).
+   Khi chọn kết quả *Chốt đơn*, nhân viên nhập **sản phẩm** và **doanh số** để tính báo cáo.
+
+Dữ liệu nằm ở schema `sales`: `campaigns`, `contacts`, `attempts` (mỗi lần gọi một dòng — có sẵn `day_vn`, `hour_vn`, `attempt_no`, `connected`, `amount` để lọc nhanh), `daily_stats` (tổng hợp ngày × chiến dịch × nhân viên, cập nhật cùng giao dịch khi lưu kết quả — báo cáo tổng hợp đọc bảng này, không quét lịch sử gọi), `dnc`. API `/api/telesale/*` thuộc service `telephony`.
 
 ## 9. Dữ liệu mẫu (xem thử dashboard)
 

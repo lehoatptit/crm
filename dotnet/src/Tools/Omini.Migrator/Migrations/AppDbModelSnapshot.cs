@@ -1481,6 +1481,15 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("agent_id");
 
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<int>("AttemptNo")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt_no");
+
                     b.Property<int?>("CallId")
                         .HasColumnType("integer")
                         .HasColumnName("call_id");
@@ -1493,6 +1502,10 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("campaign_id");
 
+                    b.Property<bool>("Connected")
+                        .HasColumnType("boolean")
+                        .HasColumnName("connected");
+
                     b.Property<int>("ContactId")
                         .HasColumnType("integer")
                         .HasColumnName("contact_id");
@@ -1501,10 +1514,23 @@ namespace Omini.Migrator.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<DateOnly>("DayVn")
+                        .HasColumnType("date")
+                        .HasColumnName("day_vn");
+
+                    b.Property<short>("HourVn")
+                        .HasColumnType("smallint")
+                        .HasColumnName("hour_vn");
+
                     b.Property<string>("Note")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)")
                         .HasColumnName("note");
+
+                    b.Property<string>("Product")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("product");
 
                     b.Property<string>("Result")
                         .IsRequired()
@@ -1519,17 +1545,24 @@ namespace Omini.Migrator.Migrations
                     b.HasKey("Id")
                         .HasName("pk_attempts");
 
-                    b.HasIndex("AgentId")
-                        .HasDatabaseName("ix_attempts_agent_id");
-
-                    b.HasIndex("CampaignId")
-                        .HasDatabaseName("ix_attempts_campaign_id");
+                    b.HasIndex("CallbackAt")
+                        .HasDatabaseName("ix_attempts_callback_at")
+                        .HasFilter("callback_at IS NOT NULL");
 
                     b.HasIndex("ContactId")
                         .HasDatabaseName("ix_attempts_contact_id");
 
                     b.HasIndex("CreatedAt")
                         .HasDatabaseName("ix_attempts_created_at");
+
+                    b.HasIndex("AgentId", "DayVn")
+                        .HasDatabaseName("ix_attempts_agent_id_day_vn");
+
+                    b.HasIndex("CampaignId", "DayVn")
+                        .HasDatabaseName("ix_attempts_campaign_id_day_vn");
+
+                    b.HasIndex("DayVn", "CampaignId")
+                        .HasDatabaseName("ix_attempts_day_vn_campaign_id");
 
                     b.ToTable("attempts", "sales");
                 });
@@ -1763,14 +1796,12 @@ namespace Omini.Migrator.Migrations
                     b.HasKey("Id")
                         .HasName("pk_contacts");
 
-                    b.HasIndex("AgentId")
-                        .HasDatabaseName("ix_contacts_agent_id");
-
                     b.HasIndex("ExternalId")
                         .HasDatabaseName("ix_contacts_external_id");
 
                     b.HasIndex("LockedBy")
-                        .HasDatabaseName("ix_contacts_locked_by");
+                        .HasDatabaseName("ix_contacts_locked_by")
+                        .HasFilter("locked_by IS NOT NULL");
 
                     b.HasIndex("NextCallAt")
                         .HasDatabaseName("ix_contacts_next_call_at");
@@ -1782,7 +1813,96 @@ namespace Omini.Migrator.Migrations
                     b.HasIndex("CampaignId", "State")
                         .HasDatabaseName("ix_contacts_campaign_id_state");
 
+                    b.HasIndex("AgentId", "State", "NextCallAt")
+                        .HasDatabaseName("ix_contacts_agent_id_state_next_call_at");
+
+                    b.HasIndex("CampaignId", "AgentId", "State")
+                        .HasDatabaseName("ix_contacts_campaign_id_agent_id_state");
+
                     b.ToTable("contacts", "sales");
+                });
+
+            modelBuilder.Entity("Omini.Shared.Data.TsDailyStat", b =>
+                {
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<int>("CampaignId")
+                        .HasColumnType("integer")
+                        .HasColumnName("campaign_id");
+
+                    b.Property<int>("AgentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("agent_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<int>("Busy")
+                        .HasColumnType("integer")
+                        .HasColumnName("busy");
+
+                    b.Property<int>("Callback")
+                        .HasColumnType("integer")
+                        .HasColumnName("callback");
+
+                    b.Property<int>("Connected")
+                        .HasColumnType("integer")
+                        .HasColumnName("connected");
+
+                    b.Property<int>("Dnc")
+                        .HasColumnType("integer")
+                        .HasColumnName("dnc");
+
+                    b.Property<int>("FirstTouch")
+                        .HasColumnType("integer")
+                        .HasColumnName("first_touch");
+
+                    b.Property<int>("Interested")
+                        .HasColumnType("integer")
+                        .HasColumnName("interested");
+
+                    b.Property<int>("Noanswer")
+                        .HasColumnType("integer")
+                        .HasColumnName("noanswer");
+
+                    b.Property<int>("Rejected")
+                        .HasColumnType("integer")
+                        .HasColumnName("rejected");
+
+                    b.Property<long>("TalkSec")
+                        .HasColumnType("bigint")
+                        .HasColumnName("talk_sec");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Won")
+                        .HasColumnType("integer")
+                        .HasColumnName("won");
+
+                    b.Property<int>("Wrong")
+                        .HasColumnType("integer")
+                        .HasColumnName("wrong");
+
+                    b.HasKey("Day", "CampaignId", "AgentId")
+                        .HasName("pk_daily_stats");
+
+                    b.HasIndex("AgentId", "Day")
+                        .HasDatabaseName("ix_daily_stats_agent_id_day");
+
+                    b.HasIndex("CampaignId", "Day")
+                        .HasDatabaseName("ix_daily_stats_campaign_id_day");
+
+                    b.ToTable("daily_stats", "sales");
                 });
 
             modelBuilder.Entity("Omini.Shared.Data.TsDnc", b =>

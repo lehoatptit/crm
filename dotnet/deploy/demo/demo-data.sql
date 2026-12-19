@@ -6,6 +6,7 @@
 --   45 khách hàng, 70 khách tiềm năng, 55 cơ hội (6 tháng), 36 công việc, ~110 hoạt động
 --   ~150 hội thoại đa kênh 14 ngày (case, tin nhắn, phiếu hỗ trợ, khảo sát CSAT), vài khách đang chờ
 --   ~280 cuộc gọi 30 ngày (gọi đến / gọi đi / gọi nhỡ)
+--   Telesale: 3 chiến dịch (mã DEMO-01..03), ~900 khách, ~2.000 lần gọi 14 ngày (báo cáo telesale)
 \set ON_ERROR_STOP on
 BEGIN;
 
@@ -333,6 +334,82 @@ BEGIN
   RAISE NOTICE 'Đã tạo dữ liệu mẫu: 6 nhân viên, % khách hàng, % khách tiềm năng, % hội thoại, % cuộc gọi',
     array_length(cust, 1), array_length(lead, 1),
     (SELECT count(*) FROM omni.conversations WHERE external_user_id LIKE 'demo-%'), (SELECT count(*) FROM voice.calls WHERE linkedid LIKE 'demo-%');
+END $$;
+
+-- ---------------------------------------------------------------- TELESALE: 3 chiến dịch mẫu (mã DEMO-xx), ~900 khách, ~2.000 lần gọi 14 ngày
+DO $$
+DECLARE
+  ag int[] := ARRAY(SELECT id FROM identity.users WHERE email LIKE '%@demo.omini.vn' ORDER BY id);
+  camp int; cname text; ccode text; cstatus text; ncont int; ci int; k int; nmax int;
+  cid int; agent int; t timestamp; res text; r float; cb timestamp; amt numeric; prod text; src text; hr int;
+  srcs text[] := ARRAY['Data KH tiết kiệm đáo hạn','Data đối tác bảo hiểm','Đăng ký trên website','Khách cũ 2025'];
+  prods text[] := ARRAY['Thẻ tín dụng Platinum','Thẻ tín dụng Classic','Vay tiêu dùng','Bảo hiểm nhân thọ'];
+  vn_today date := (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date; now_u timestamp := pg_temp.utc_now();
+  last_res text; n_att int; next_at timestamp;
+BEGIN
+  IF array_length(ag, 1) IS NULL THEN RETURN; END IF;
+  FOR ci IN 1..3 LOOP
+    cname := (ARRAY['Bán chéo thẻ tín dụng – KH tiết kiệm (mẫu)','Gia hạn hợp đồng bảo hiểm Q1 (mẫu)','Khảo sát hài lòng sau giao dịch (mẫu)'])[ci];
+    ccode := 'DEMO-0' || ci; cstatus := (ARRAY['running','running','ended'])[ci]; ncont := (ARRAY[420, 300, 180])[ci];
+    INSERT INTO sales.campaigns(code, name, description, status, start_date, end_date, members, script, fields, max_attempts, retry_minutes, reclaim_days, daily_cap, call_from, call_to, skip_sunday, created_at, updated_at)
+    VALUES (ccode, cname, 'Chiến dịch mẫu để xem báo cáo telesale', cstatus, vn_today - 20, CASE WHEN ci = 3 THEN vn_today - 1 END, array_to_string(ag, ','),
+      E'Chào anh/chị, em gọi từ ...\n\nXác minh thông tin khách hàng\n\nGiới thiệu ưu đãi\n\nChốt và hẹn bước tiếp theo',
+      '["Sản phẩm hiện có","Hạn mức đề xuất","Ngày đáo hạn"]', 3, 180, 3, 0, '08:00', '20:00', true, now_u - interval '20 days', now_u)
+    RETURNING id INTO camp;
+    FOR k IN 1..ncont LOOP
+      agent := ag[1 + (k % array_length(ag, 1))];
+      src := srcs[1 + floor(random() * 4)::int];
+      INSERT INTO sales.contacts(campaign_id, name, phone, phone_tail, external_id, source, data, agent_id, assigned_at, state, attempts, created_at, updated_at)
+      VALUES (camp, pg_temp.person(), '09' || lpad(((ci * 10000000 + k * 7919) % 100000000)::text, 8, '0'), right('09' || lpad(((ci * 10000000 + k * 7919) % 100000000)::text, 8, '0'), 9),
+        'CIF' || (200000 + ci * 1000 + k), src,
+        json_build_object('Sản phẩm hiện có', pg_temp.pick(ARRAY['Tiết kiệm 12 tháng','Tài khoản thanh toán','Thẻ ghi nợ']), 'Hạn mức đề xuất', (pg_temp.rnd(2, 20) * 10000000)::text,
+          'Ngày đáo hạn', to_char(vn_today + pg_temp.rnd(5, 90), 'DD/MM/YYYY'))::text,
+        agent, now_u - interval '15 days', 'new', 0, now_u - interval '20 days', now_u)
+      RETURNING id INTO cid;
+      IF random() < (CASE WHEN ci = 3 THEN 0.95 ELSE 0.72 END) THEN
+        -- chuỗi cuộc gọi tới số này
+        t := pg_temp.at_day(pg_temp.rnd(1, 13)); n_att := 0; last_res := NULL; next_at := NULL; cb := NULL;
+        LOOP
+          n_att := n_att + 1;
+          hr := extract(hour FROM t + interval '7 hours')::int;
+          r := random() + CASE WHEN hr IN (11, 12, 13) THEN 0.12 ELSE 0 END + CASE WHEN src = 'Data đối tác bảo hiểm' THEN 0.08 WHEN src = 'Đăng ký trên website' THEN -0.1 ELSE 0 END;
+          res := CASE WHEN r < 0.30 THEN 'noanswer' WHEN r < 0.38 THEN 'busy' WHEN r < (CASE WHEN src = 'Data đối tác bảo hiểm' THEN 0.50 ELSE 0.43 END) THEN 'wrong'
+                      WHEN r < 0.56 THEN 'callback' WHEN r < 0.70 THEN 'interested' WHEN r < 0.80 THEN 'won' WHEN r < 0.96 THEN 'rejected' ELSE 'dnc' END;
+          IF ci = 3 AND res = 'won' THEN res := 'interested'; END IF;
+          cb := CASE WHEN res = 'callback' THEN t + make_interval(hours => pg_temp.rnd(2, 48)) END;
+          amt := CASE WHEN res = 'won' THEN pg_temp.rnd(5, 120) * 1000000 END;
+          prod := CASE WHEN res = 'won' THEN prods[1 + floor(random() * 4)::int] END;
+          INSERT INTO sales.attempts(campaign_id, contact_id, agent_id, result, note, callback_at, talk_sec, attempt_no, connected, amount, product, day_vn, hour_vn, created_at)
+          VALUES (camp, cid, agent, res, CASE WHEN res IN ('callback','interested','won') THEN pg_temp.pick(ARRAY['Khách quan tâm, cần trao đổi thêm','Hỏi lãi suất / phí thường niên','Đồng ý mở thẻ','Hẹn gọi lại khi rảnh']) END,
+            cb, CASE WHEN res IN ('noanswer','busy','wrong') THEN 0 ELSE pg_temp.rnd(45, 420) END, n_att, res NOT IN ('noanswer','busy','wrong'), amt, prod,
+            (t + interval '7 hours')::date, extract(hour FROM t + interval '7 hours')::smallint, t);
+          last_res := res;
+          EXIT WHEN res NOT IN ('noanswer','busy','callback') OR n_att >= 4;
+          next_at := CASE WHEN res = 'callback' THEN cb + make_interval(mins => CASE WHEN random() < 0.7 THEN pg_temp.rnd(-10, 12) ELSE pg_temp.rnd(20, 240) END)
+                          ELSE t + make_interval(hours => pg_temp.rnd(3, 30)) END;
+          IF next_at > now_u - interval '10 minutes' OR random() < 0.12 THEN
+            IF res = 'callback' THEN cb := cb; END IF;
+            EXIT;
+          END IF;
+          t := next_at;
+        END LOOP;
+        UPDATE sales.contacts SET attempts = n_att, last_result = last_res, last_call_at = t,
+          state = CASE WHEN last_res = 'dnc' THEN 'dnc' WHEN last_res = 'callback' THEN 'callback' WHEN last_res IN ('noanswer','busy') AND n_att < 3 THEN 'retry' ELSE 'done' END,
+          next_call_at = CASE WHEN last_res = 'callback' THEN cb WHEN last_res IN ('noanswer','busy') AND n_att < 3 THEN t + interval '3 hours' END, updated_at = t
+        WHERE id = cid;
+      END IF;
+    END LOOP;
+    INSERT INTO sales.daily_stats(day, campaign_id, agent_id, attempts, connected, first_touch, noanswer, busy, wrong, callback, interested, won, rejected, dnc, talk_sec, amount, updated_at)
+    SELECT day_vn, campaign_id, coalesce(agent_id, 0), count(*), count(*) FILTER (WHERE connected), count(*) FILTER (WHERE attempt_no = 1),
+      count(*) FILTER (WHERE result = 'noanswer'), count(*) FILTER (WHERE result = 'busy'), count(*) FILTER (WHERE result = 'wrong'), count(*) FILTER (WHERE result = 'callback'),
+      count(*) FILTER (WHERE result = 'interested'), count(*) FILTER (WHERE result = 'won'), count(*) FILTER (WHERE result = 'rejected'), count(*) FILTER (WHERE result = 'dnc'),
+      coalesce(sum(talk_sec), 0), coalesce(sum(amount), 0), now_u
+    FROM sales.attempts WHERE campaign_id = camp GROUP BY day_vn, campaign_id, coalesce(agent_id, 0);
+  END LOOP;
+  RAISE NOTICE 'Telesale mẫu: % chiến dịch, % khách, % lần gọi',
+    (SELECT count(*) FROM sales.campaigns WHERE code LIKE 'DEMO-%'),
+    (SELECT count(*) FROM sales.contacts WHERE campaign_id IN (SELECT id FROM sales.campaigns WHERE code LIKE 'DEMO-%')),
+    (SELECT count(*) FROM sales.attempts WHERE campaign_id IN (SELECT id FROM sales.campaigns WHERE code LIKE 'DEMO-%'));
 END $$;
 
 COMMIT;

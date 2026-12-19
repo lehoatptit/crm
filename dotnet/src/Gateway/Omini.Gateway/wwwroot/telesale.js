@@ -6,7 +6,7 @@
    - Lịch gọi lại: các cuộc hẹn quá hạn / hôm nay / sắp tới
    Nạp sau calls.js, trước app.js; dùng các hàm chung ($, api, icon, avatar, dial...) lúc chạy. */
 
-const TS = { outcomes: [], badgeTimer: null, auto: null };
+const TS = { outcomes: [], badgeTimer: null, auto: null, products: null };
 const TS_KEY = "sf_telesale";
 const tsSt = () => { try { return JSON.parse(localStorage.getItem(TS_KEY) || "{}"); } catch { return {}; } };
 const tsSave = (o) => { try { localStorage.setItem(TS_KEY, JSON.stringify({ ...tsSt(), ...o })); } catch { /* bỏ qua */ } };
@@ -53,6 +53,7 @@ async function viewDial(params) {
   let my;
   try { my = await api("GET", "/telesale/my"); } catch (e) { v.innerHTML = `<div class="card"><div class="empty">${esc(e.message)}</div></div>`; return; }
   TS.outcomes = my.outcomes;
+  TS.products ||= tsSt().products || [];
   const camps = my.campaigns;
   if (!camps.length) {
     v.innerHTML = `<div class="page-head"><div class="titles"><h1>Gọi tiếp</h1><p>Màn hình gọi ra theo chiến dịch</p></div></div>
@@ -164,23 +165,27 @@ async function viewDial(params) {
         <input type="datetime-local" id="tsCb" value="${esc(st.cb || "")}"></label>
         <div class="ts-quick">${quick().map(([l, d]) => `<button type="button" data-q="${vnLocal(d)}" class="${st.cb === vnLocal(d) ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}
       ${o && ["positive", "callback", "won"].includes(o.kind) ? `<label class="ts-fld">Nhu cầu của khách<input id="tsNeed" value="${esc(st.need || "")}" placeholder="VD: nâng cấp gói VIP, ngân sách 3–4 triệu"></label>` : ""}
+      ${o?.kind === "won" ? `<div class="ts-won"><label class="ts-fld">Sản phẩm chốt<input id="tsProd" list="tsProdL" value="${esc(st.prod || "")}" placeholder="VD: Thẻ tín dụng Platinum"><datalist id="tsProdL">${(TS.products || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
+        <label class="ts-fld">Doanh số / giá trị (VNĐ)<input id="tsAmt" inputmode="numeric" value="${esc(st.amt || "")}" placeholder="VD: 50.000.000"></label></div>` : ""}
       <label class="ts-fld">Ghi chú<textarea id="tsNote" rows="3" placeholder="Nội dung trao đổi, lưu ý cho lần gọi sau...">${esc(st.note || "")}</textarea></label>
       <button class="btn primary big" id="tsSave" ${st.outcome ? "" : "disabled"}>${icon("check", "sm")}Lưu &amp; sang số kế tiếp</button>
       <p class="muted ts-hint">${o?.kind === "positive" || o?.kind === "won" || o?.kind === "callback" ? (c.crm ? "Ghi hoạt động vào hồ sơ CRM của khách." : "Tự tạo khách tiềm năng trong CRM.") : o?.kind === "dnc" ? "Số này sẽ vào danh sách không gọi cho mọi chiến dịch." : o?.kind === "retry" ? "Tự lên lịch gọi lại theo quy tắc của chiến dịch." : "Phím tắt: 1–8 chọn kết quả · Ctrl + Enter lưu."}</p>`;
     $$("[data-out]", r).forEach((b) => (b.onclick = () => { keep(); st.outcome = b.dataset.out; drawRes(); }));
     $$("[data-q]", r).forEach((b) => (b.onclick = () => { keep(); st.cb = b.dataset.q; drawRes(); }));
     $("#tsSave").onclick = (e) => busy(e.currentTarget, save);
+    $("#tsAmt", r)?.addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, ""); e.target.value = d ? Number(d).toLocaleString("vi-VN") : ""; });
   };
-  const keep = () => { st.note = $("#tsNote")?.value ?? st.note; st.need = $("#tsNeed")?.value ?? st.need; st.cb = $("#tsCb")?.value ?? st.cb; };
-  const reset = () => { st.outcome = null; st.note = st.need = st.cb = ""; st.steps = 0; };
+  const keep = () => { st.note = $("#tsNote")?.value ?? st.note; st.need = $("#tsNeed")?.value ?? st.need; st.cb = $("#tsCb")?.value ?? st.cb; st.prod = $("#tsProd")?.value ?? st.prod; st.amt = $("#tsAmt")?.value ?? st.amt; };
+  const reset = () => { st.outcome = null; st.note = st.need = st.cb = st.prod = st.amt = ""; st.steps = 0; };
 
   const save = async () => {
     if (!st.contact || st.saving) return;
     keep();
     st.saving = true;
     try {
-      await api("POST", `/telesale/contacts/${st.contact.id}/result`, { result: st.outcome, note: st.note || null, need: st.need || null, callback_at: st.cb || null });
+      await api("POST", `/telesale/contacts/${st.contact.id}/result`, { result: st.outcome, note: st.note || null, need: st.need || null, callback_at: st.cb || null, product: st.prod || null, amount: st.amt || null });
       const o = TS.outcomes.find((x) => x.code === st.outcome);
+      if (st.prod) { TS.products = [...new Set([st.prod, ...(TS.products || [])])].slice(0, 30); tsSave({ products: TS.products }); }
       toast(`Đã lưu: ${o?.label || st.outcome}`);
       st.contact = null; reset();
       await refreshMy();
@@ -920,4 +925,217 @@ async function viewCallbacks(params) {
   $("#cbAgent")?.addEventListener("change", (e) => { st.agent = e.target.value; load(); });
   await load();
   S.timers.push(setInterval(load, 60000));
+}
+
+/* ================================================================== BÁO CÁO TELESALE */
+const tsMoney = (v) => {
+  v = Number(v || 0);
+  if (Math.abs(v) >= 1e9) return (v / 1e9).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " tỷ";
+  if (Math.abs(v) >= 1e6) return (v / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + " tr";
+  return v.toLocaleString("vi-VN") + " ₫";
+};
+const tsDur = (s) => { s = Math.round(s || 0); if (s < 60) return s + " giây"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} giờ ${m} phút` : `${m} phút ${s % 60 ? (s % 60) + " giây" : ""}`.trim(); };
+const tsMmss = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const tsP = (v) => (v == null ? "—" : `${Number(v).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`);
+async function tsDownload(path, fallback) {
+  const r = await fetch("/api" + path, { headers: { Authorization: "Bearer " + S.token } });
+  if (!r.ok) throw new Error("Không xuất được báo cáo");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await r.blob());
+  a.download = (r.headers.get("content-disposition") || "").match(/filename="?([^";]+)"?/)?.[1] || fallback;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+/* biểu đồ xu hướng: cột = cuộc gọi (nhạt) + nghe máy (đậm), đường = chốt đơn (trục phải) */
+function tsTrendSvg(trend) {
+  const W = 760, H = 230, L = 40, R = 40, T = 14, B = 30;
+  const n = trend.length || 1, max = Math.max(1, ...trend.map((d) => d.attempts)), maxW = Math.max(1, ...trend.map((d) => d.won));
+  const step = (W - L - R) / n, bw = Math.max(4, Math.min(34, step * 0.62));
+  const y = (v) => T + (H - T - B) * (1 - v / max), yw = (v) => T + (H - T - B) * (1 - v / maxW);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max * f));
+  const lbl = (d, i) => (n <= 16 || i % Math.ceil(n / 12) === 0 ? `<text x="${L + step * i + step / 2}" y="${H - 10}" class="ax" text-anchor="middle">${d.day.slice(8)}/${d.day.slice(5, 7)}</text>` : "");
+  const pts = trend.map((d, i) => `${L + step * i + step / 2},${yw(d.won)}`).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" class="ts-svg" role="img" aria-label="Xu hướng cuộc gọi theo ngày">
+    ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${L - 6}" y="${y(t) + 4}" class="ax" text-anchor="end">${t}</text>`).join("")}
+    ${trend.map((d, i) => { const x = L + step * i + (step - bw) / 2; return `<g><title>${d.day.split("-").reverse().join("/")}: ${d.attempts} cuộc gọi · ${d.connected} nghe máy · ${d.won} chốt đơn · ${tsMoney(d.amount)}</title>
+      <rect x="${x}" y="${y(d.attempts)}" width="${bw}" height="${H - B - y(d.attempts)}" rx="3" class="b1"/><rect x="${x}" y="${y(d.connected)}" width="${bw}" height="${H - B - y(d.connected)}" rx="3" class="b2"/></g>`; }).join("")}
+    <polyline points="${pts}" class="ln"/>${trend.map((d, i) => `<circle cx="${L + step * i + step / 2}" cy="${yw(d.won)}" r="3.5" class="dot"><title>${d.won} chốt đơn</title></circle>`).join("")}
+    <text x="${W - R + 6}" y="${yw(maxW) + 4}" class="ax">${maxW}</text><text x="${W - R + 6}" y="${yw(0) + 4}" class="ax">0</text>
+    ${trend.map(lbl).join("")}</svg>
+    <div class="ts-legend"><span><i class="b1"></i>Cuộc gọi</span><span><i class="b2"></i>Khách nghe máy</span><span><i class="ln"></i>Chốt đơn (trục phải)</span></div>`;
+}
+
+async function viewTsReport(params) {
+  const v = $("#view");
+  const saved = tsSt().rep || {};
+  const today = vnLocal(new Date()).slice(0, 10);
+  const shift = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const PRESETS = {
+    today: ["Hôm nay", () => [today, today]], d7: ["7 ngày", () => [shift(today, -6), today]], d30: ["30 ngày", () => [shift(today, -29), today]],
+    month: ["Tháng này", () => [today.slice(0, 8) + "01", today]],
+    last: ["Tháng trước", () => { const f = shift(today.slice(0, 8) + "01", -1).slice(0, 8) + "01"; return [f, shift(today.slice(0, 8) + "01", -1)]; }],
+    custom: ["Tùy chọn", null],
+  };
+  const st = { preset: saved.preset || "d7", from: saved.from || shift(today, -6), to: saved.to || today, campaign: params.get("c") || "", team: "", agent: "", tab: params.get("tab") || saved.tab || "overview", d: null, cdr: { page: 1, result: "", q: "" } };
+  if (st.preset !== "custom") [st.from, st.to] = PRESETS[st.preset][1]();
+  if (!S.teams && isManager()) S.teams = await api("GET", "/teams").catch(() => []);
+  const TABS = [["overview", "Tổng quan"], ["campaigns", "Theo chiến dịch"], ["agents", isManager() ? "Theo nhân viên" : "Hiệu suất của tôi"], ["sources", "Nguồn data & sản phẩm"], ["quality", "Chất lượng gọi & lịch hẹn"], ["calls", "Chi tiết cuộc gọi"]];
+  v.innerHTML = `<div class="page-head"><div class="titles"><h1>Báo cáo telesale</h1><p>Hiệu quả gọi ra theo chiến dịch, nhân viên và nguồn data — số liệu cập nhật ngay khi nhân viên lưu kết quả cuộc gọi</p></div></div>
+    <div class="card ts-rfilter"><div class="seg" id="rPre">${Object.entries(PRESETS).map(([k, [l]]) => `<button data-p="${k}" class="${st.preset === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="ts-rdates ${st.preset === "custom" ? "" : "hidden"}" id="rDates"><input type="date" id="rFrom" value="${st.from}"><span>→</span><input type="date" id="rTo" value="${st.to}"></div>
+      <select id="rCamp"><option value="">Tất cả chiến dịch</option></select>
+      ${isManager() ? `<select id="rTeam"><option value="">Mọi nhóm</option>${(S.teams || []).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
+      <select id="rAgent"><option value="">Mọi nhân viên</option>${tsUsers().map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select>` : ""}
+      <span class="grow"></span><span class="muted ts-rrange" id="rRange"></span><button class="btn sm" id="rReload" title="Làm mới">${icon("refresh", "sm")}</button></div>
+    <div class="seg ts-rtabs" id="rTabs">${TABS.map(([k, l]) => `<button data-t="${k}" class="${st.tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div id="rBody"><div class="card"><div class="empty">Đang tải báo cáo...</div></div></div>`;
+
+  const qs = (extra = {}) => { const p = new URLSearchParams({ from: st.from, to: st.to, ...extra }); if (st.campaign) p.set("campaign_id", st.campaign); if (st.agent) p.set("agent_id", st.agent); else if (st.team) p.set("team_id", st.team); return p.toString(); };
+  const save = () => tsSave({ rep: { preset: st.preset, from: st.from, to: st.to, tab: st.tab } });
+  const load = async () => {
+    save();
+    $("#rBody").classList.add("ts-loading");
+    try { st.d = await api("GET", "/telesale/reports?" + qs()); } catch (e) { fail(e); return; } finally { $("#rBody")?.classList.remove("ts-loading"); }
+    const sel = $("#rCamp");
+    if (sel && sel.options.length <= 1) sel.innerHTML = `<option value="">Tất cả chiến dịch</option>${st.d.campaign_list.map((c) => `<option value="${c.id}" ${String(c.id) === st.campaign ? "selected" : ""}>${esc(c.code ? c.code + " · " : "")}${esc(c.name)}${c.status === "ended" ? " (đã kết thúc)" : ""}</option>`).join("")}`;
+    const r = st.d.range;
+    $("#rRange").textContent = `${fmtDate(r.from)} – ${fmtDate(r.to)} · so với ${fmtDate(r.prev_from)} – ${fmtDate(r.prev_to)}`;
+    draw();
+  };
+
+  const delta = (cur, prev, inverse) => {
+    if (!prev) return "";
+    const p = ((cur - prev) / Math.abs(prev)) * 100;
+    if (Math.abs(p) < 0.5) return '<span class="ts-dl">≈ kỳ trước</span>';
+    const good = inverse ? p < 0 : p > 0;
+    return `<span class="ts-dl ${good ? "up" : "down"}">${p > 0 ? "▲" : "▼"} ${Math.abs(p).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%</span>`;
+  };
+  const kcard = (l, val, sub, dl, tip) => `<div class="card ts-k" title="${esc(tip || "")}"><div class="l">${l}</div><div class="v">${val}</div><div class="s">${dl || ""}${sub ? `<span>${sub}</span>` : ""}</div></div>`;
+  const pctBar = (p, cls = "") => `<div class="ts-pb ${cls}"><i style="width:${Math.min(100, p || 0)}%"></i></div>`;
+  const expBtn = (kind, label = "Xuất CSV") => `<button class="btn sm" data-exp="${kind}">${icon("download", "sm")}${label}</button>`;
+
+  const draw = () => {
+    const d = st.d, o = d.overview, p = d.prev, b = $("#rBody");
+    $$("#rTabs button").forEach((x) => x.classList.toggle("on", x.dataset.t === st.tab));
+    if (st.tab === "overview") {
+      const RES = TS.outcomes.length ? TS.outcomes : [["noanswer", "Không nghe máy", "retry"], ["busy", "Máy bận", "retry"], ["wrong", "Sai số / thuê bao", "fail"], ["callback", "Hẹn gọi lại", "callback"], ["interested", "Quan tâm", "positive"], ["won", "Chốt đơn", "won"], ["rejected", "Từ chối", "fail"], ["dnc", "Không gọi lại nữa", "dnc"]].map(([code, label, kind]) => ({ code, label, kind }));
+      const maxR = Math.max(1, ...RES.map((x) => o[x.code] || 0));
+      const interested = o.interested + o.callback + o.won;
+      const funnel = [["Cuộc gọi", o.attempts], ["Khách nghe máy", o.connected], ["Quan tâm / hẹn lại / chốt", interested], ["Chốt đơn", o.won]];
+      const hours = Array.from({ length: 14 }, (_, i) => i + 8), DOW = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+      const cell = (dw, h) => d.heatmap.find((x) => x.dow === dw && x.hour === h);
+      const minN = Math.max(10, Math.round(o.attempts * 0.01));
+      const best = [...d.heatmap].filter((x) => x.attempts >= minN).sort((a, b2) => b2.connected / b2.attempts - a.connected / a.attempts)[0];
+      b.innerHTML = `<div class="ts-kgrid">
+          ${kcard("Cuộc gọi", tsNum(o.attempts), `${tsNum(o.first_touch)} lần gọi đầu`, delta(o.attempts, p.attempts))}
+          ${kcard("Khách đã liên hệ", tsNum(o.unique_contacts), "số khách khác nhau", "", "Số khách hàng (số điện thoại) khác nhau đã được gọi trong kỳ")}
+          ${kcard("Tỷ lệ nghe máy", tsP(o.contact_rate), `${tsNum(o.connected)} cuộc nghe máy`, delta(o.contact_rate, p.contact_rate), "Contact rate = cuộc khách nghe máy / tổng cuộc gọi")}
+          ${kcard("Tỷ lệ chốt", tsP(o.conversion), "trên cuộc nghe máy", delta(o.conversion, p.conversion), "Conversion = chốt đơn / cuộc khách nghe máy")}
+          ${kcard("Chốt đơn", tsNum(o.won), `${tsNum(o.interested + o.callback)} quan tâm / hẹn lại`, delta(o.won, p.won))}
+          ${kcard("Doanh số", tsMoney(o.amount), o.won ? `TB ${tsMoney(o.avg_deal)}/đơn` : "", delta(o.amount, p.amount))}
+          ${kcard("Thời lượng TB (AHT)", tsMmss(o.aht), `tổng ${tsDur(o.talk_sec)}`, delta(o.aht, p.aht, true), "Average handle time = tổng thời gian đàm thoại / số cuộc nghe máy")}
+          ${kcard("Cuộc gọi / nhân viên / ngày", (o.calls_per_agent_day || 0).toLocaleString("vi-VN"), `${o.agents_active} nhân viên có gọi`, delta(o.calls_per_agent_day, p.calls_per_agent_day))}
+        </div>
+        <div class="ts-rgrid">
+          <div class="card ts-pad span2"><div class="ts-ch"><h3>Xu hướng theo ngày</h3></div>${tsTrendSvg(d.trend)}</div>
+          <div class="card ts-pad"><div class="ts-ch"><h3>Phễu chuyển đổi</h3></div><div class="ts-fun">${funnel.map(([l, n], i) => `<div><span>${l}</span><div class="bar"><i style="width:${Math.max(2, (100 * n) / Math.max(1, o.attempts))}%"></i></div><b>${tsNum(n)}</b><small>${i ? tsP((100 * n) / Math.max(1, funnel[i - 1][1])) : ""}</small></div>`).join("")}</div>
+            <p class="muted ts-note">Tỷ lệ bên phải = so với bước trước.</p></div>
+          <div class="card ts-pad"><div class="ts-ch"><h3>Kết quả cuộc gọi</h3><span class="muted">${tsNum(o.attempts)} cuộc</span></div>
+            <div class="ts-funnel">${RES.map((x) => `<div><span>${esc(x.label)}</span><i class="k-${x.kind}" style="width:${o[x.code] ? Math.max(2, (100 * o[x.code]) / maxR) : 0}%"></i><b>${tsNum(o[x.code])}</b><small class="muted">${tsP(o.attempts ? (100 * (o[x.code] || 0)) / o.attempts : 0)}</small></div>`).join("")}</div></div>
+          <div class="card ts-pad span2"><div class="ts-ch"><h3>Tỷ lệ nghe máy theo khung giờ</h3><span class="muted">${best ? `Khung giờ tốt nhất: <b>${DOW[best.dow]} ${best.hour}h</b> (${tsP((100 * best.connected) / best.attempts)})` : ""}</span></div>
+            <div class="ts-heat"><span></span>${hours.map((h) => `<span class="hh">${h}h</span>`).join("")}
+              ${DOW.map((dn, dw) => `<span class="hd">${dn}</span>${hours.map((h) => { const c = cell(dw, h); const rate = c && c.attempts ? c.connected / c.attempts : null; const a = rate == null ? 0 : 0.12 + rate * 0.88; return `<span class="hc ${a < 0.5 ? "lt" : ""} ${c && c.attempts < 5 ? "few" : ""}" style="${rate == null ? "" : `--a:${a.toFixed(2)}`}" data-e="${rate == null ? 1 : 0}" title="${dn} ${h}h: ${c ? `${c.attempts} cuộc · ${c.connected} nghe máy (${Math.round(rate * 100)}%) · ${c.won} chốt` : "chưa có cuộc gọi"}">${rate == null ? "" : Math.round(rate * 100)}</span>`; }).join("")}`).join("")}</div>
+            <p class="muted ts-note">Số trong ô = % khách nghe máy; ô càng đậm tỷ lệ càng cao, ô mờ là khung giờ có dưới 5 cuộc gọi. Dùng để xếp lịch gọi và đặt khung giờ cho chiến dịch.</p></div>
+        </div>`;
+    } else if (st.tab === "campaigns") {
+      b.innerHTML = `<div class="card table-card"><div class="card-h ts-th"><h2>Hiệu quả theo chiến dịch</h2>${expBtn("campaigns")}</div><div class="table-wrap"><table class="tbl ts-rt"><thead><tr>
+        <th>Chiến dịch</th><th>Data</th><th title="Tỷ lệ số đã được gọi ít nhất một lần">Độ phủ</th><th title="Tỷ lệ số đã kết thúc (xong / không gọi)">Hoàn tất</th><th>Cuộc gọi</th><th>Nghe máy</th><th>Quan tâm</th><th>Chốt</th><th>Tỷ lệ chốt</th><th>Doanh số</th><th>AHT</th><th>Hẹn quá giờ</th></tr></thead><tbody>
+        ${d.campaigns.map((c) => `<tr class="click" data-cid="${c.campaign_id}"><td>${c.code ? `<span class="ts-code">${esc(c.code)}</span>` : ""}<b>${esc(c.name)}</b>${c.status ? ` ${pill(TS_STATUS_PILL[c.status], TS_STATUS[c.status])}` : ""}</td>
+          <td>${tsNum(c.data_total)}<div class="muted ts-sub">${tsNum(c.data_fresh)} chưa gọi · ${tsNum(c.data_pending)} đang theo dõi</div></td>
+          <td style="min-width:110px">${pctBar(c.penetration)}<small>${tsP(c.penetration)}</small></td><td style="min-width:110px">${pctBar(c.exhaustion, "ok")}<small>${tsP(c.exhaustion)}</small></td>
+          <td><b>${tsNum(c.attempts)}</b></td><td>${tsP(c.contact_rate)}</td><td>${tsNum(c.interested + c.callback)}</td><td><b style="color:var(--ok)">${tsNum(c.won)}</b></td><td>${tsP(c.conversion)}</td>
+          <td><b>${tsMoney(c.amount)}</b></td><td>${tsMmss(c.aht)}</td><td>${c.overdue_callbacks ? `<b style="color:var(--bad)">${c.overdue_callbacks}</b>` : "0"}</td></tr>`).join("") || '<tr><td colspan="12" class="muted">Không có dữ liệu trong kỳ.</td></tr>'}</tbody></table></div></div>
+        <p class="muted ts-note">Data, độ phủ, hoàn tất, hẹn quá giờ là tình trạng hiện tại; các cột còn lại tính trong kỳ đã chọn. Bấm một dòng để mở chiến dịch.</p>`;
+      $$("tr[data-cid]", b).forEach((tr) => (tr.onclick = () => { location.hash = `#/campaigns?id=${tr.dataset.cid}`; }));
+    } else if (st.tab === "agents") {
+      const max = Math.max(1, ...d.agents.map((a) => Number(a.amount) || a.won));
+      b.innerHTML = `<div class="card table-card"><div class="card-h ts-th"><h2>${isManager() ? "Bảng xếp hạng nhân viên" : "Hiệu suất của tôi"}</h2>${expBtn("agents")}</div><div class="table-wrap"><table class="tbl ts-rt"><thead><tr>
+        <th>#</th><th>Nhân viên</th><th>Cuộc gọi</th><th>Nghe máy</th><th>Chốt</th><th>Tỷ lệ chốt</th><th>Doanh số</th><th>Đàm thoại</th><th>AHT</th><th title="Thời gian ở trạng thái Sẵn sàng + Bận trong kỳ">Thời gian làm việc</th><th title="Thời gian đàm thoại / thời gian làm việc">Tỷ lệ sử dụng</th><th>Cuộc/giờ</th><th>Đang giữ</th><th>Hẹn quá giờ</th></tr></thead><tbody>
+        ${d.agents.map((a, i) => `<tr><td><span class="ts-rank r${i + 1}">${i + 1}</span></td><td><div class="cell-main">${avatar(a.agent_name, null, "sm")}<span>${esc(a.agent_name)}</span></div></td>
+          <td><b>${tsNum(a.attempts)}</b><div class="muted ts-sub">${(a.calls_per_agent_day || 0).toLocaleString("vi-VN")}/ngày</div></td><td>${tsP(a.contact_rate)}</td>
+          <td><b style="color:var(--ok)">${tsNum(a.won)}</b></td><td>${tsP(a.conversion)}</td>
+          <td style="min-width:130px"><b>${tsMoney(a.amount)}</b>${pctBar(((Number(a.amount) || a.won) / max) * 100)}</td>
+          <td>${tsDur(a.talk_sec)}</td><td>${tsMmss(a.aht)}</td><td>${a.online_sec + a.busy_sec ? tsDur(a.online_sec + a.busy_sec) : "—"}</td><td>${a.online_sec + a.busy_sec ? tsP(a.utilization) : "—"}</td><td>${a.calls_per_hour ? a.calls_per_hour.toLocaleString("vi-VN") : "—"}</td>
+          <td>${tsNum(a.held_fresh)}<div class="muted ts-sub">${tsNum(a.held_pending)} theo dõi</div></td><td>${a.overdue_callbacks ? `<b style="color:var(--bad)">${a.overdue_callbacks}</b>` : "0"}</td></tr>`).join("") || '<tr><td colspan="14" class="muted">Không có dữ liệu trong kỳ.</td></tr>'}</tbody></table></div></div>`;
+    } else if (st.tab === "sources") {
+      b.innerHTML = `<div class="card table-card"><div class="card-h ts-th"><h2>Chất lượng nguồn data</h2></div><div class="table-wrap"><table class="tbl ts-rt"><thead><tr>
+        <th>Nguồn data</th><th>Khách đã gọi</th><th>Cuộc gọi</th><th>Nghe máy</th><th title="Tỷ lệ cuộc gọi kết quả Sai số / thuê bao">Sai số</th><th title="Tỷ lệ khách yêu cầu không gọi lại">Không gọi lại</th><th>Quan tâm</th><th>Chốt</th><th title="Chốt đơn / số khách đã gọi">Chốt / khách</th><th>Doanh số</th></tr></thead><tbody>
+        ${d.sources.map((s) => `<tr><td><b>${esc(s.source || "(không ghi nguồn)")}</b></td><td>${tsNum(s.contacts)}</td><td>${tsNum(s.attempts)}</td><td>${tsP(s.attempts ? (100 * s.connected) / s.attempts : 0)}</td>
+          <td style="${s.attempts && s.wrong / s.attempts > 0.1 ? "color:var(--bad);font-weight:600" : ""}">${tsP(s.attempts ? (100 * s.wrong) / s.attempts : 0)}</td><td>${tsP(s.attempts ? (100 * s.dnc) / s.attempts : 0)}</td>
+          <td>${tsNum(s.interested)}</td><td><b style="color:var(--ok)">${tsNum(s.won)}</b></td><td>${tsP(s.contacts ? (100 * s.won) / s.contacts : 0)}</td><td><b>${tsMoney(s.amount)}</b></td></tr>`).join("") || '<tr><td colspan="10" class="muted">Không có dữ liệu.</td></tr>'}</tbody></table></div></div>
+        <p class="muted ts-note">Nguồn có tỷ lệ sai số &gt; 10% được tô đỏ — nên làm sạch hoặc thay nguồn data.</p>
+        <div class="card table-card" style="margin-top:14px"><div class="card-h"><h2>Sản phẩm đã chốt</h2></div><div class="table-wrap"><table class="tbl ts-rt"><thead><tr><th>Sản phẩm</th><th>Số đơn</th><th>Doanh số</th><th>Giá trị TB</th><th>Tỷ trọng doanh số</th></tr></thead><tbody>
+        ${d.products.map((x) => `<tr><td><b>${esc(x.product || "(chưa ghi sản phẩm)")}</b></td><td>${tsNum(x.won)}</td><td><b>${tsMoney(x.amount)}</b></td><td>${tsMoney(x.won ? x.amount / x.won : 0)}</td><td style="min-width:160px">${pctBar(o.amount ? (100 * x.amount) / o.amount : 0, "ok")}<small>${tsP(o.amount ? (100 * x.amount) / o.amount : 0)}</small></td></tr>`).join("") || '<tr><td colspan="5" class="muted">Chưa có đơn nào trong kỳ.</td></tr>'}</tbody></table></div></div>`;
+    } else if (st.tab === "quality") {
+      const cb = d.callbacks, cur = d.attempts_curve, maxA = Math.max(1, ...cur.map((x) => x.attempts));
+      const drop = cur.find((x, i) => i > 0 && x.attempts >= 5 && x.connected / x.attempts < 0.3);
+      b.innerHTML = `<div class="ts-rgrid">
+        <div class="card ts-pad span2"><div class="ts-ch"><h3>Hiệu quả theo lần gọi</h3><span class="muted">gọi lại có còn đáng không?</span></div>
+          <table class="tbl ts-rt"><thead><tr><th>Lần gọi</th><th>Số cuộc</th><th>Nghe máy</th><th>Tỷ lệ nghe máy</th><th>Chốt</th><th>Tỷ lệ chốt / cuộc</th></tr></thead><tbody>
+          ${cur.map((x) => `<tr><td><b>${x.attempt_no >= 7 ? "7+" : "Lần " + x.attempt_no}</b></td><td style="min-width:160px">${pctBar((100 * x.attempts) / maxA)}<small>${tsNum(x.attempts)}</small></td><td>${tsNum(x.connected)}</td><td><b>${tsP(x.attempts ? (100 * x.connected) / x.attempts : 0)}</b></td><td>${tsNum(x.won)}</td><td>${tsP(x.attempts ? (100 * x.won) / x.attempts : 0)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">Không có dữ liệu.</td></tr>'}</tbody></table>
+          <p class="muted ts-note">${drop ? `Từ <b>lần gọi thứ ${drop.attempt_no}</b> tỷ lệ nghe máy xuống dưới 30% — cân nhắc đặt "Số lần gọi tối đa" của chiến dịch là ${drop.attempt_no - 1}.` : "Dùng bảng này để chọn số lần gọi tối đa hợp lý cho chiến dịch."}</p></div>
+        <div class="card ts-pad"><div class="ts-ch"><h3>Tuân thủ lịch hẹn gọi lại</h3></div>
+          <div class="ts-sla"><div class="big"><b>${tsP(cb.on_time_rate)}</b><span>gọi lại đúng giờ (±15 phút)</span></div>
+          <dl class="kv" style="margin:0"><dt>Lịch hẹn đến hạn</dt><dd><b>${tsNum(cb.due)}</b></dd><dt>Đúng giờ</dt><dd style="color:var(--ok)">${tsNum(cb.on_time)}</dd><dt>Gọi sớm</dt><dd>${tsNum(cb.early)}</dd>
+            <dt>Gọi trễ</dt><dd style="color:var(--warn)">${tsNum(cb.late)}${cb.late ? ` · trễ TB ${tsDur(cb.avg_late_sec)}` : ""}</dd><dt>Bỏ lỡ (chưa gọi)</dt><dd style="color:var(--bad)">${tsNum(cb.missed)}</dd><dt>Sắp đến hạn</dt><dd>${tsNum(cb.upcoming)}</dd></dl></div>
+          <p class="muted ts-note">Khách hẹn giờ mà không được gọi đúng hẹn là nguyên nhân mất đơn hàng đầu.</p></div>
+        <div class="card ts-pad"><div class="ts-ch"><h3>Chỉ số chất lượng</h3></div><dl class="kv" style="margin:0">
+          <dt>Tỷ lệ sai số / thuê bao</dt><dd>${tsP(o.wrong_rate)}</dd><dt>Tỷ lệ quan tâm</dt><dd>${tsP(o.interest_rate)} <small class="muted">/ cuộc nghe máy</small></dd>
+          <dt>Yêu cầu không gọi lại</dt><dd>${tsNum(o.dnc)}</dd><dt>Từ chối</dt><dd>${tsNum(o.rejected)}</dd><dt>Thời lượng TB</dt><dd>${tsMmss(o.aht)}</dd><dt>Tổng đàm thoại</dt><dd>${tsDur(o.talk_sec)}</dd></dl></div>
+      </div>`;
+    } else drawCdr();
+    $$("[data-exp]", b).forEach((x) => (x.onclick = () => busy(x, () => tsDownload("/telesale/reports/export?" + qs({ kind: x.dataset.exp }), `bao-cao-telesale-${x.dataset.exp}.csv`))));
+  };
+
+  const drawCdr = async () => {
+    const b = $("#rBody"), c = st.cdr;
+    const res = TS.outcomes.length ? TS.outcomes : await api("GET", "/telesale/outcomes").catch(() => []);
+    TS.outcomes = res;
+    if (!$("#cdrT")) {
+      b.innerHTML = `<div class="card table-card"><div class="card-h ts-th"><div class="ts-cdrf"><select id="cdrR"><option value="">Mọi kết quả</option><option value="connected">Chỉ cuộc nghe máy</option>${res.map((o2) => `<option value="${o2.code}">${esc(o2.label)}</option>`).join("")}</select>
+        <div class="mon-search" style="width:260px">${icon("search", "sm")}<input id="cdrQ" placeholder="Tên, số điện thoại, mã KH…"></div></div>${expBtn("calls", "Xuất toàn bộ CSV")}</div><div id="cdrT"></div></div>`;
+      $("#cdrR").value = c.result; $("#cdrQ").value = c.q;
+      $("#cdrR").onchange = (e) => { c.result = e.target.value; c.page = 1; drawCdr(); };
+      $("#cdrQ").oninput = (e) => { clearTimeout(c.t); c.t = setTimeout(() => { c.q = e.target.value; c.page = 1; drawCdr(); }, 300); };
+      $("[data-exp]", b).onclick = (e) => busy(e.currentTarget, () => tsDownload("/telesale/reports/export?" + qs({ kind: "calls", result: c.result, q: c.q }), "chi-tiet-cuoc-goi.csv"));
+    }
+    const r = await api("GET", "/telesale/reports/calls?" + qs({ page: c.page, size: 50, result: c.result, q: c.q })).catch(fail);
+    if (!r || !$("#cdrT")) return;
+    const pages = Math.max(1, Math.ceil(r.total / 50));
+    $("#cdrT").innerHTML = `<div class="table-wrap"><table class="tbl ts-rt"><thead><tr><th>Thời gian</th><th>Chiến dịch</th><th>Nhân viên</th><th>Khách hàng</th><th>Lần</th><th>Kết quả</th><th>Đàm thoại</th><th>Hẹn / Doanh số</th><th>Ghi chú</th></tr></thead><tbody>
+      ${r.items.map((x) => `<tr><td style="white-space:nowrap">${esc(x.at_vn)}</td><td>${x.campaign_code ? `<span class="ts-code">${esc(x.campaign_code)}</span>` : esc(x.campaign_name || "")}</td><td>${esc(x.agent_name || "—")}</td>
+        <td><b>${esc(x.customer_name)}</b><div class="muted ts-sub">${esc(x.phone)}${x.external_id ? " · " + esc(x.external_id) : ""}</div></td><td>${x.attempt_no}</td>
+        <td>${pill(TS_RES_PILL[x.result] || "low", x.result_label)}</td><td>${x.talk_sec ? tsMmss(x.talk_sec) : "—"}${x.call_id ? ` <button class="icon-btn sm" data-rec="${x.call_id}" title="Nghe ghi âm">${icon("play", "sm")}</button>` : ""}</td>
+        <td>${x.result === "won" ? `<b style="color:var(--ok)">${tsMoney(x.amount)}</b><div class="muted ts-sub">${esc(x.product || "")}</div>` : x.callback_vn ? esc(x.callback_vn) : "—"}</td>
+        <td class="t2"><div class="ell" style="max-width:240px" title="${esc(x.note || "")}">${esc(x.note || "")}</div></td></tr>`).join("") || '<tr><td colspan="9" class="muted">Không có cuộc gọi nào khớp bộ lọc.</td></tr>'}</tbody></table></div>
+      <div class="ts-pager"><span class="muted">${tsNum(r.total)} cuộc gọi · trang ${c.page}/${pages}</span><button class="btn sm" id="cdrP" ${c.page <= 1 ? "disabled" : ""}>‹ Trước</button><button class="btn sm" id="cdrN" ${c.page >= pages ? "disabled" : ""}>Sau ›</button></div>`;
+    $("#cdrP").onclick = () => { c.page--; drawCdr(); };
+    $("#cdrN").onclick = () => { c.page++; drawCdr(); };
+    $$("[data-rec]", $("#cdrT")).forEach((x) => (x.onclick = () => (typeof playRecording === "function" ? playRecording(x, +x.dataset.rec) : null)));
+  };
+
+  $$("#rPre button").forEach((x) => (x.onclick = () => {
+    st.preset = x.dataset.p;
+    $$("#rPre button").forEach((y) => y.classList.toggle("on", y === x));
+    $("#rDates").classList.toggle("hidden", st.preset !== "custom");
+    if (st.preset !== "custom") { [st.from, st.to] = PRESETS[st.preset][1](); $("#rFrom").value = st.from; $("#rTo").value = st.to; load(); }
+  }));
+  $("#rFrom").onchange = (e) => { st.from = e.target.value; load(); };
+  $("#rTo").onchange = (e) => { st.to = e.target.value; load(); };
+  $("#rCamp").onchange = (e) => { st.campaign = e.target.value; load(); };
+  $("#rTeam")?.addEventListener("change", (e) => { st.team = e.target.value; load(); });
+  $("#rAgent")?.addEventListener("change", (e) => { st.agent = e.target.value; load(); });
+  $("#rReload").onclick = (e) => busy(e.currentTarget, load);
+  $$("#rTabs button").forEach((x) => (x.onclick = () => { st.tab = x.dataset.t; save(); if (st.d) draw(); }));
+  await load();
 }

@@ -268,7 +268,7 @@ const ROUTES = {
   home: ["Bảng điều khiển", viewHome], dashboard: ["Tổng quan kinh doanh", viewDashboard], inbox: ["Hộp thư đa kênh", (p) => viewInbox(p)], posts: ["Bình luận Facebook", viewPosts], leads: ["Khách tiềm năng", () => viewList("lead")],
   customers: ["Khách hàng", () => viewList("customer")], deals: ["Cơ hội bán hàng", viewDeals], tasks: ["Công việc", () => viewList("task")],
   routing: ["Điều phối tương tác", (p) => viewRouting(p)], monitor: ["Giám sát nhân viên", (p) => viewMonitor(p)], reports: ["Báo cáo CSKH", (p) => viewReports(p)], calls: ["Cuộc gọi", (p) => viewCalls(p)], internal: ["Chat nội bộ", (p) => viewInternal(p)], quick: ["Mẫu trả lời nhanh", () => viewQuick()],
-  dial: ["Gọi tiếp", (p) => viewDial(p)], campaigns: ["Chiến dịch gọi", (p) => viewCampaigns(p)], tsdata: ["Kho data & phân bổ", (p) => viewTsData(p)], callbacks: ["Lịch gọi lại", (p) => viewCallbacks(p)],
+  dial: ["Gọi tiếp", (p) => viewDial(p)], campaigns: ["Chiến dịch gọi", (p) => viewCampaigns(p)], tsdata: ["Kho data & phân bổ", (p) => viewTsData(p)], callbacks: ["Lịch gọi lại", (p) => viewCallbacks(p)], tsreport: ["Báo cáo telesale", (p) => viewTsReport(p)],
   assistant: ["Trợ lý AI", viewAssistant], channels: ["Kênh kết nối", () => viewChannels()], users: ["Người dùng", viewUsers], settings: ["Cài đặt", viewSettings],
 };
 const clearTimers = () => { S.timers.forEach(clearInterval); S.timers = []; S.onRt = null; };

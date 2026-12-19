@@ -425,7 +425,35 @@ public class TsAttempt
     public string? Note { get; set; }
     public DateTime? CallbackAt { get; set; }
     public int TalkSec { get; set; }
+    public int AttemptNo { get; set; } = 1;           // lần gọi thứ mấy tới số này
+    public bool Connected { get; set; }               // khách đã nghe máy (khác không nghe / bận / sai số)
+    public decimal? Amount { get; set; }              // doanh số / giá trị hợp đồng khi chốt
+    public string? Product { get; set; }              // sản phẩm chốt
+    public DateOnly DayVn { get; set; }               // ngày theo giờ Việt Nam (lọc báo cáo, dùng chỉ mục)
+    public short HourVn { get; set; }                 // giờ theo giờ Việt Nam (0–23)
     public DateTime CreatedAt { get; set; } = Clock.Now;
+}
+
+/// <summary>Bảng tổng hợp theo ngày × chiến dịch × nhân viên — cập nhật ngay khi lưu kết quả, báo cáo đọc từ đây (không quét bảng attempts).</summary>
+public class TsDailyStat
+{
+    public DateOnly Day { get; set; }
+    public int CampaignId { get; set; }
+    public int AgentId { get; set; }                  // 0 = không rõ
+    public int Attempts { get; set; }
+    public int Connected { get; set; }
+    public int FirstTouch { get; set; }               // lần gọi đầu tiên tới một số (độ phủ data)
+    public int Noanswer { get; set; }
+    public int Busy { get; set; }
+    public int Wrong { get; set; }
+    public int Callback { get; set; }
+    public int Interested { get; set; }
+    public int Won { get; set; }
+    public int Rejected { get; set; }
+    public int Dnc { get; set; }
+    public long TalkSec { get; set; }
+    public decimal Amount { get; set; }
+    public DateTime UpdatedAt { get; set; } = Clock.Now;
 }
 
 /// <summary>Danh sách không gọi (khách từ chối, sai số...).</summary>

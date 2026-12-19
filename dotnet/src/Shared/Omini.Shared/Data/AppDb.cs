@@ -48,6 +48,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<TsContact> TsContacts => Set<TsContact>();
     public DbSet<TsAttempt> TsAttempts => Set<TsAttempt>();
     public DbSet<TsDnc> TsDnc => Set<TsDnc>();
+    public DbSet<TsDailyStat> TsDailyStats => Set<TsDailyStat>();
 
     /// <summary>Bảng → (schema, tên bảng). Dùng chung cho Migrator khi chuyển dữ liệu từ bản Python.</summary>
     public static readonly (Type Type, string Schema, string Table)[] Map =
@@ -79,6 +80,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         (typeof(TsContact), "sales", "contacts"),
         (typeof(TsAttempt), "sales", "attempts"),
         (typeof(TsDnc), "sales", "dnc"),
+        (typeof(TsDailyStat), "sales", "daily_stats"),
     ];
 
     public static string Snake(string name)
@@ -244,12 +246,23 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.Email).HasMaxLength(200); e.Property(x => x.Info).HasMaxLength(1000); e.Property(x => x.Source).HasMaxLength(100);
             e.Property(x => x.State).HasMaxLength(10); e.Property(x => x.LastResult).HasMaxLength(20); e.Property(x => x.Note).HasMaxLength(1000);
             e.HasIndex(x => new { x.CampaignId, x.PhoneTail }).IsUnique();
-            e.HasIndex(x => new { x.CampaignId, x.State }); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.NextCallAt); e.HasIndex(x => x.LockedBy);
+            e.HasIndex(x => new { x.CampaignId, x.State }); e.HasIndex(x => new { x.CampaignId, x.AgentId, x.State }); e.HasIndex(x => new { x.AgentId, x.State, x.NextCallAt });
+            e.HasIndex(x => x.NextCallAt); e.HasIndex(x => x.LockedBy).HasFilter("locked_by IS NOT NULL");
         });
         b.Entity<TsAttempt>(e =>
         {
             e.Property(x => x.Result).HasMaxLength(20); e.Property(x => x.Note).HasMaxLength(1000);
-            e.HasIndex(x => x.ContactId); e.HasIndex(x => x.CampaignId); e.HasIndex(x => x.AgentId); e.HasIndex(x => x.CreatedAt);
+            e.Property(x => x.Amount).HasPrecision(18, 2); e.Property(x => x.Product).HasMaxLength(200);
+            e.HasIndex(x => x.ContactId); e.HasIndex(x => x.CreatedAt);
+            // báo cáo lọc theo ngày rồi chiến dịch / nhân viên
+            e.HasIndex(x => new { x.DayVn, x.CampaignId }); e.HasIndex(x => new { x.AgentId, x.DayVn }); e.HasIndex(x => new { x.CampaignId, x.DayVn });
+            e.HasIndex(x => x.CallbackAt).HasFilter("callback_at IS NOT NULL");
+        });
+        b.Entity<TsDailyStat>(e =>
+        {
+            e.HasKey(x => new { x.Day, x.CampaignId, x.AgentId });
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.HasIndex(x => new { x.CampaignId, x.Day }); e.HasIndex(x => new { x.AgentId, x.Day });
         });
         b.Entity<TsDnc>(e =>
         {

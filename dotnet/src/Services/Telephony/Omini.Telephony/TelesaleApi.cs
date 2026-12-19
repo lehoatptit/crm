@@ -482,6 +482,7 @@ public static class TelesaleApi
             u.RequireLead();
             var c = await Camp(db, id);
             await db.TsAttempts.Where(x => x.CampaignId == id).ExecuteDeleteAsync();
+            await db.TsDailyStats.Where(x => x.CampaignId == id).ExecuteDeleteAsync();
             await db.TsContacts.Where(x => x.CampaignId == id).ExecuteDeleteAsync();
             db.TsCampaigns.Remove(c);
             await db.SaveChangesAsync();
@@ -811,7 +812,25 @@ public static class TelesaleApi
             var call = c.PhoneTail.Length >= 6
                 ? await db.Calls.AsNoTracking().Where(x => x.AgentId == u.Id && x.Phone != null && (x.Phone.EndsWith(c.PhoneTail) || x.Phone.EndsWith(t2)) && x.StartedAt >= from).OrderByDescending(x => x.StartedAt).FirstOrDefaultAsync()
                 : null;
-            db.TsAttempts.Add(new TsAttempt { CampaignId = c.CampaignId, ContactId = c.Id, AgentId = u.Id, CallId = call?.Id, Result = code, Note = note, CallbackAt = cb, TalkSec = call?.TalkSec ?? 0, CreatedAt = now });
+            // một giao dịch: lần gọi + cập nhật số + khách tiềm năng + hoạt động + bảng tổng hợp
+            await using var tx = await db.Database.BeginTransactionAsync();
+            decimal? amount = null;
+            if (b.Str("amount").NullIfEmpty() is { } am)
+            {
+                var digits = new string(am.Where(ch => char.IsDigit(ch) || ch == '.').ToArray());
+                if (!decimal.TryParse(digits.Replace(".", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out var a) || a < 0 || a > 1_000_000_000_000m)
+                    throw new ApiError(422, "amount: Giá trị không hợp lệ");
+                amount = a;
+            }
+            var vn = now + Clock.Vn;
+            var att = new TsAttempt
+            {
+                CampaignId = c.CampaignId, ContactId = c.Id, AgentId = u.Id, CallId = call?.Id, Result = code, Note = note, CallbackAt = cb, TalkSec = call?.TalkSec ?? 0,
+                AttemptNo = c.Attempts + 1, Connected = !NotConnected.Contains(code), Amount = code == "won" ? amount : null,
+                Product = code == "won" ? b.Str("product")?.Trim().Trunc(200).NullIfEmpty() : null,
+                DayVn = DateOnly.FromDateTime(vn), HourVn = (short)vn.Hour, CreatedAt = now,
+            };
+            db.TsAttempts.Add(att);
 
             c.Attempts++;
             c.LastResult = code; c.LastCallAt = now; c.LockedBy = null; c.LockedAt = null; c.UpdatedAt = now;
@@ -865,6 +884,8 @@ public static class TelesaleApi
                 });
             }
             await db.SaveChangesAsync();
+            await Tally(db, att);
+            await tx.CommitAsync();
             OpsLog.Agent("telesale.result", u, kv: new { campaign = camp.Id, contact = c.Id, result = code, state = c.State, call = call?.Id });
             poke.Send("data");
             return Results.Json(new { contact = await ContactOut(db, c, await db.UserNames()), call_id = call?.Id }, J.Opts);
@@ -973,6 +994,20 @@ public static class TelesaleApi
             await db.TsDnc.Where(x => x.Id == id).ExecuteDeleteAsync();
             return Results.Json(new { ok = true }, J.Opts);
         });
+    }
+
+    /// <summary>Cộng một lần gọi vào bảng tổng hợp ngày (UPSERT một dòng — không khóa bảng, không quét).</summary>
+    static Task Tally(AppDb db, TsAttempt a)
+    {
+        int R(string code) => a.Result == code ? 1 : 0;
+        return db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO sales.daily_stats AS d (day, campaign_id, agent_id, attempts, connected, first_touch, noanswer, busy, wrong, callback, interested, won, rejected, dnc, talk_sec, amount, updated_at)
+VALUES ({a.DayVn}, {a.CampaignId}, {a.AgentId ?? 0}, 1, {(a.Connected ? 1 : 0)}, {(a.AttemptNo == 1 ? 1 : 0)}, {R("noanswer")}, {R("busy")}, {R("wrong")}, {R("callback")}, {R("interested")}, {R("won")}, {R("rejected")}, {R("dnc")}, {(long)a.TalkSec}, {a.Amount ?? 0m}, now() AT TIME ZONE 'UTC')
+ON CONFLICT (day, campaign_id, agent_id) DO UPDATE SET
+  attempts = d.attempts + 1, connected = d.connected + EXCLUDED.connected, first_touch = d.first_touch + EXCLUDED.first_touch,
+  noanswer = d.noanswer + EXCLUDED.noanswer, busy = d.busy + EXCLUDED.busy, wrong = d.wrong + EXCLUDED.wrong, callback = d.callback + EXCLUDED.callback,
+  interested = d.interested + EXCLUDED.interested, won = d.won + EXCLUDED.won, rejected = d.rejected + EXCLUDED.rejected, dnc = d.dnc + EXCLUDED.dnc,
+  talk_sec = d.talk_sec + EXCLUDED.talk_sec, amount = d.amount + EXCLUDED.amount, updated_at = EXCLUDED.updated_at");
     }
 
     static async Task<int> DeleteContacts(AppDb db, List<int> ids)
