@@ -65,6 +65,7 @@ services:
     environment: *env
     volumes:
       - ${IMPORT_DIR:-./data/import}:/import:ro
+      - ${UPLOAD_PATH:-./data/uploads}:/data/uploads
     depends_on:
       postgres:
         condition: service_healthy

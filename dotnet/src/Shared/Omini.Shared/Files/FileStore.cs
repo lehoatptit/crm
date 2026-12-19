@@ -64,8 +64,29 @@ public static partial class FileStore
         return Types.Mappings.FirstOrDefault(kv => kv.Value == mime).Key;
     }
 
+    /// <summary>
+    /// Thư mục con theo nguồn & kênh (dưới UPLOAD_DIR), rồi tới YYYY/MM/DD:
+    ///   customer/&lt;kênh&gt;  — tệp khách gửi (zalo, messenger, whatsapp, email, web, app...)
+    ///   agent/&lt;kênh&gt;     — tệp nhân viên gửi trong hội thoại · agent/other — tệp tải lên khác
+    ///   facebook/comments — ảnh / sticker / GIF khách bình luận · facebook/replies — ảnh / GIF / video Trang trả lời
+    /// </summary>
+    public static string Folder(string source, string? channel = null)
+    {
+        var ch = new string((channel ?? "").ToLowerInvariant().Where(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_').ToArray());
+        if (ch.Length is 0 or > 20) ch = "other";
+        return source switch
+        {
+            "customer" => $"customer/{ch}",
+            "facebook-comment" => "facebook/comments",
+            "facebook-reply" => "facebook/replies",
+            _ => $"agent/{ch}",
+        };
+    }
+
+    public static string DatedPath(string folder, DateTime at, string fileName) => $"{folder}/{at:yyyy}/{at:MM}/{at:dd}/{fileName}";
+
     public static async Task<Upload> Save(AppDb db, byte[] data, string? name, string? mime = null, string source = "agent",
-        int? userId = null, int? conversationId = null)
+        int? userId = null, int? conversationId = null, string? folder = null)
     {
         var n = SafeName(name);
         var ext = Path.GetExtension(n).ToLowerInvariant();
@@ -74,7 +95,7 @@ public static partial class FileStore
         if (data.Length > MaxMb * 1024L * 1024) throw new FileError($"Tệp vượt quá {MaxMb} MB");
         var m = GuessMime(n, mime);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        var rel = Path.Combine(Clock.Now.ToString("yyyy/MM"), token + ext);
+        var rel = DatedPath(folder ?? Folder(source), Clock.Now + Clock.Vn, token + ext);
         var full = Path.Combine(UploadDir, rel);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         await File.WriteAllBytesAsync(full, data);
@@ -121,7 +142,7 @@ public static partial class FileStore
 
     /// <summary>Tải tệp khách gửi từ nền tảng về máy chủ để không hết hạn (best effort).</summary>
     public static async Task<Upload?> FetchRemote(AppDb db, HttpClient http, ILogger log, string url, string? name = null,
-        Dictionary<string, string>? headers = null, int? conversationId = null, string? kindHint = null)
+        Dictionary<string, string>? headers = null, int? conversationId = null, string? kindHint = null, string? folder = null)
     {
         try
         {
@@ -150,7 +171,7 @@ public static partial class FileStore
                 if (string.IsNullOrEmpty(name)) name = kindHint ?? "tep";
             }
             if (!name.Contains('.')) name += ExtFor(mime) ?? "";
-            return await Save(db, ms.ToArray(), name, mime, "customer", conversationId: conversationId);
+            return await Save(db, ms.ToArray(), name, mime, "customer", conversationId: conversationId, folder: folder);
         }
         catch (Exception e)
         {

@@ -106,6 +106,38 @@ docker compose logs -f --tail 100 channels
 
 Mỗi dòng có `svc=` cho biết service ghi. Nội dung tin nhắn trong log: `LOG_MESSAGE_TEXT=short|full|off`.
 
+## 5b. Nơi lưu dữ liệu trên máy chủ
+
+| Dữ liệu | Biến `.env` | Mặc định | Ghi chú |
+|---|---|---|---|
+| Ảnh / tệp đính kèm | `UPLOAD_PATH` | `./data/uploads` | cấu trúc bên dưới |
+| Nhật ký (log) | `LOG_PATH` | `./data/logs` | xem mục 5 |
+| Tệp nhập dữ liệu cũ | `IMPORT_DIR` | `./data/import` | |
+| Sao lưu | `BACKUP_DIR` | `./backups` | `./deploy/backup.sh` |
+| CSDL PostgreSQL | — | volume Docker `pgdata` | sao lưu bằng `./deploy/backup.sh` |
+
+Cấu trúc `UPLOAD_PATH` (tự tạo, ngày theo giờ Việt Nam):
+
+```
+uploads/
+├── customer/<kênh>/YYYY/MM/DD/   tệp KHÁCH gửi: zalo, messenger, whatsapp, email, web (khung chat), app...
+├── agent/<kênh>/YYYY/MM/DD/      tệp NHÂN VIÊN gửi trong hội thoại kênh đó
+├── agent/other/YYYY/MM/DD/       tệp nhân viên tải lên ở chỗ khác
+├── facebook/comments/YYYY/MM/DD/ bản sao ảnh / sticker / GIF khách bình luận Fanpage (link ảnh Facebook hết hạn sau vài ngày)
+└── facebook/replies/YYYY/MM/DD/  ảnh / GIF / video Trang trả lời bình luận
+```
+
+Tên tệp là mã ngẫu nhiên (không đoán được đường dẫn); tên gốc, người gửi, hội thoại lưu ở bảng `files.uploads`. Bản cập nhật tự chuyển tệp kiểu cũ (`uploads/YYYY/MM/`) sang cấu trúc này.
+
+**Khuyến nghị**: để dữ liệu ngoài thư mục mã nguồn (vd `/srv/omini`, có thể là một ổ đĩa riêng) — `git pull` không bao giờ đụng tới, sao lưu / mở rộng ổ đĩa độc lập:
+
+```bash
+./deploy/storage.sh move /srv/omini    # dừng ~1 phút, chép uploads/logs/import/backups, sửa .env, chạy lại
+./deploy/storage.sh                    # đường dẫn đang dùng, dung lượng từng loại, ổ đĩa còn trống
+./deploy/storage.sh usage              # dung lượng theo nguồn / kênh / tháng
+./deploy/storage.sh check              # đối chiếu CSDL ↔ ổ đĩa: tệp mất, tệp thừa (chỉ báo cáo)
+```
+
 ## 6. Cấu hình `.env` chính
 
 | Biến | Ý nghĩa |

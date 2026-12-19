@@ -77,7 +77,8 @@ public partial class OmniCore
         if (c is not null)
         {   // sửa bình luận, hoặc trả lời đã lưu khi gửi từ CRM
             if (message is not null) c.Message = message;
-            if (attachment is not null) { c.Attachment = attachment.Trunc(1000); c.AttachmentType = attachmentType; }
+            if (attachment is not null && (c.Attachment is null || c.Attachment.StartsWith("http")) && !c.IsPage)
+            { c.Attachment = await LocalAttachment(attachment, attachmentType); c.AttachmentType = attachmentType; }
             return c;
         }
         var pid = await PageId();
@@ -85,6 +86,7 @@ public partial class OmniCore
         FbComment? parent = null;
         if (parentFbId == post.FbId) parentFbId = null; // bình luận gốc
         if (parentFbId is not null) parent = await db.FbComments.FirstOrDefaultAsync(x => x.FbId == parentFbId);
+        if (!isPage && attachment is not null) attachment = await LocalAttachment(attachment, attachmentType);
         c = new FbComment
         {
             FbId = fbId, PostId = post.Id, ParentFbId = parentFbId, FromId = fromId,
@@ -238,6 +240,15 @@ public partial class OmniCore
         var img = S(a["media"]?["image"]?["src"]);
         if (type is "video_inline" or "video" or "video_autoplay") return (S(a["media"]?["source"]).NullIfEmpty() ?? S(a["url"]), "video");
         return (img.NullIfEmpty() ?? S(a["url"]), type switch { "sticker" => "sticker", "animated_image_share" or "animated_image_autoplay" or "animated_image_video" => "animated_image", null => null, _ => "photo" });
+    }
+
+    /// <summary>Lưu bản sao ảnh / sticker / GIF khách bình luận vào uploads/facebook/comments (link ảnh của Facebook hết hạn sau vài ngày).
+    /// Video giữ liên kết gốc. Không tải được thì giữ liên kết gốc.</summary>
+    async Task<string> LocalAttachment(string url, string? type)
+    {
+        if (!url.StartsWith("http") || type == "video") return url.Trunc(1000);
+        var up = await Omini.Shared.Files.FileStore.FetchRemote(db, Http, log, url, null, null, null, type ?? "image", Omini.Shared.Files.FileStore.Folder("facebook-comment"));
+        return up is null ? url.Trunc(1000) : Omini.Shared.Files.FileStore.RelUrl(up);
     }
 
     public static readonly string[] ReactionTypes = ["LIKE", "LOVE", "CARE", "HAHA", "WOW", "SAD", "ANGRY"];

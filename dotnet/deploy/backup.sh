@@ -5,11 +5,11 @@
 set -euo pipefail
 trap 'echo "✗ $(basename "$0") dừng do lỗi ở dòng $LINENO: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/.."
-OUT=${BACKUP_DIR:-./backups}
+val() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+OUT=${BACKUP_DIR:-$(val BACKUP_DIR)}; OUT=${OUT:-./backups}
 KEEP=${KEEP:-14}
 mkdir -p "$OUT"
 TS=$(date +%Y%m%d-%H%M%S)
-val() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 DB=$(val POSTGRES_DB); DB=${DB:-omini}
 US=$(val POSTGRES_USER); US=${US:-omini}
 

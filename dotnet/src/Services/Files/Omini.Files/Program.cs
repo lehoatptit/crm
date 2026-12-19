@@ -28,7 +28,10 @@ app.MapPost("/api/uploads", async (HttpContext ctx, AppDb db) =>
     }
     try
     {
-        var up = await FileStore.Save(db, ms.ToArray(), file.FileName, file.ContentType, userId: user.Id);
+        // ?scope=facebook (trả lời bình luận) · ?channel=zalo (gửi trong hội thoại kênh đó)
+        var q = ctx.Request.Query;
+        var folder = q["scope"] == "facebook" ? FileStore.Folder("facebook-reply") : FileStore.Folder("agent", q["channel"].ToString());
+        var up = await FileStore.Save(db, ms.ToArray(), file.FileName, file.ContentType, userId: user.Id, folder: folder);
         var d = new Dictionary<string, object?> { ["id"] = up.Id };
         foreach (var (k, v) in FileStore.Att(up)) d[k] = v;
         return Results.Json(d, J.Opts);

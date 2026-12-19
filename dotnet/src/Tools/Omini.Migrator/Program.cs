@@ -35,6 +35,10 @@ var from = Environment.GetEnvironmentVariable("IMPORT_FROM");
 if (!string.IsNullOrWhiteSpace(from))
     await Importer.Run(db, cs, from, Environment.GetEnvironmentVariable("IMPORT_FORCE") == "1");
 
+// tệp đính kèm: sắp xếp theo nguồn / kênh / ngày (uploads/customer|agent|facebook/...)
+try { await StorageLayout.Run(db); }
+catch (Exception e) { Console.WriteLine($"[migrator] tệp: lỗi khi sắp xếp thư mục — {e.Message} (dữ liệu không đổi, sẽ thử lại lần sau)"); }
+
 // "away" (Tạm vắng) đã gộp thành "busy" (Bận)
 await db.Users.Where(u => u.Presence == "away").ExecuteUpdateAsync(s => s.SetProperty(u => u.Presence, "busy"));
 

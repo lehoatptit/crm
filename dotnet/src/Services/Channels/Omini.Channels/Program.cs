@@ -293,7 +293,7 @@ api.MapPost("/livechat/upload", async (HttpContext ctx, AppDb db, OmniCore core)
     await ChatConv(db, channel, vid, token);
     try
     {
-        var up = await FileStore.Save(db, ms.ToArray(), file.FileName, file.ContentType, source: "customer");
+        var up = await FileStore.Save(db, ms.ToArray(), file.FileName, file.ContentType, source: "customer", folder: FileStore.Folder("customer", channel));
         var att = FileStore.Att(up);
         var m = await core.Ingest(channel, vid, text.Trim().NullIfEmpty(), [new InAtt(null, null, Ready: att)], null, null, name: VisitorName(channel, vid));
         await db.SaveChangesAsync();

@@ -39,17 +39,17 @@ public partial class OmniCore
             try
             {
                 if (a.Data is { Length: > 0 })
-                    up = await FileStore.Save(db, a.Data, a.Name, a.Mime, "customer", conversationId: convId);
+                    up = await FileStore.Save(db, a.Data, a.Name, a.Mime, "customer", conversationId: convId, folder: FileStore.Folder("customer", channel));
                 else if (a.MediaId is not null && channel == "whatsapp")
                 {
                     var (_, tok) = await Wa();
                     var (st, info, _) = await Call("whatsapp", HttpMethod.Get, $"{FbGraph}/{a.MediaId}", null, new() { ["Authorization"] = $"Bearer {tok}" });
                     WaCheck(st, info);
                     if (S(info["url"]) is { Length: > 0 } u)
-                        up = await FileStore.FetchRemote(db, Http, log, u, a.Name, new() { ["Authorization"] = $"Bearer {tok}" }, convId, a.Type);
+                        up = await FileStore.FetchRemote(db, Http, log, u, a.Name, new() { ["Authorization"] = $"Bearer {tok}" }, convId, a.Type, FileStore.Folder("customer", channel));
                 }
                 else if ((a.Url ?? "").StartsWith("http") && a.Type is not ("sticker" or "location" or "fallback" or "link"))
-                    up = await FileStore.FetchRemote(db, Http, log, a.Url!, a.Name, null, convId, a.Type);
+                    up = await FileStore.FetchRemote(db, Http, log, a.Url!, a.Name, null, convId, a.Type, FileStore.Folder("customer", channel));
             }
             catch (Exception e) { log.LogWarning("attachment {Channel}: {Err}", channel, e.Message); } // không bao giờ mất tin vì tệp
             if (up is not null)

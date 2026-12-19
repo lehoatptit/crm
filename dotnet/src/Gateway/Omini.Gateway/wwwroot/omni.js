@@ -292,7 +292,7 @@ async function viewInbox(params) {
         pend.push(p); drawPend();
         try {
           const fd = new FormData(); fd.append("file", f, p.name);
-          const r = await api("POST", "/uploads", fd, true);
+          const r = await api("POST", "/uploads?channel=" + encodeURIComponent(c.channel || ""), fd, true);
           Object.assign(p, { id: r.id, url: r.url, kind: r.kind, status: "ok" });
         } catch (err) { p.status = "err"; p.error = err.message; }
         drawPend();

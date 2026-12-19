@@ -890,7 +890,7 @@ function bindComments(root, comments, refresh) {
         const f = e2.target.files[0]; e2.target.value = "";
         if (!f) return;
         upl = { name: f.name, kind: f.type.startsWith("video/") ? "video" : "image", mime: f.type, status: "up" }; drawUp();
-        try { const fd = new FormData(); fd.append("file", f, f.name); const r = await api("POST", "/uploads", fd, true); Object.assign(upl, { id: r.id, url: r.url, kind: r.kind, status: "ok" }); }
+        try { const fd = new FormData(); fd.append("file", f, f.name); const r = await api("POST", "/uploads?scope=facebook", fd, true); Object.assign(upl, { id: r.id, url: r.url, kind: r.kind, status: "ok" }); }
         catch (err) { upl.status = "err"; upl.error = err.message; }
         drawUp();
       });
