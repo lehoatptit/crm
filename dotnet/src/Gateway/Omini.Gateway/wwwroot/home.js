@@ -22,13 +22,20 @@ function hmDelta(cur, prev, better = "up", fmt = (x) => x) {
 }
 
 const HM_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#818cf8"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
-  <linearGradient id="hmgV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#6366f1"/></linearGradient>
-  <linearGradient id="hmgG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#0d9488"/></linearGradient>
-  <linearGradient id="hmgA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#f97316"/></linearGradient>
+  <linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b7bff"/><stop offset=".55" stop-color="#4f8dfd"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient>
+  <linearGradient id="hmgV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+  <linearGradient id="hmgNow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f472b6"/><stop offset=".6" stop-color="#fb7185"/><stop offset="1" stop-color="#fb923c"/></linearGradient>
+  <linearGradient id="hmgG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#059669"/></linearGradient>
+  <linearGradient id="hmgA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset="1" stop-color="#f43f5e"/></linearGradient>
   <linearGradient id="hmgR" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
   <filter id="hmGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs></svg>`;
+/* cột chỉ bo tròn phần đỉnh — nhìn "mềm" và hiện đại hơn rect bo cả 4 góc */
+const hmBar = (x, y, w, h, cls, r = 5) => {
+  if (h <= 0) return "";
+  r = Math.min(r, w / 2, h);
+  return `<path class="${cls}" d="M${x.toFixed(1)} ${(y + h).toFixed(1)}V${(y + r).toFixed(1)}Q${x.toFixed(1)} ${y.toFixed(1)} ${(x + r).toFixed(1)} ${y.toFixed(1)}H${(x + w - r).toFixed(1)}Q${(x + w).toFixed(1)} ${y.toFixed(1)} ${(x + w).toFixed(1)} ${(y + r).toFixed(1)}V${(y + h).toFixed(1)}Z"/>`;
+};
 /* đường nhỏ xu hướng 7 ngày đặt góc tile KPI */
 function hmSpark(vals) {
   const v = (vals || []).map((x) => (x == null ? 0 : +x));
@@ -68,8 +75,8 @@ function hmHourChart(today, yday) {
     const x = P.l + h * bw;
     const yd = yday[h] || 0;
     return `<g><title>${String(h).padStart(2, "0")}:00 — hôm nay ${v}, hôm qua ${yd}</title>
-      <rect x="${x + bw * 0.12}" y="${y(yd)}" width="${bw * 0.76}" height="${Math.max(0, H - P.b - y(yd))}" rx="4" class="hm-bar-y"/>
-      <rect x="${x + bw * 0.24}" y="${y(v)}" width="${bw * 0.52}" height="${Math.max(v ? 3 : 0, H - P.b - y(v))}" rx="4" class="hm-bar ${h === nowH ? "now" : ""}"/>
+      ${hmBar(x + bw * 0.12, y(yd), bw * 0.76, Math.max(0, H - P.b - y(yd)), "hm-bar-y", 5)}
+      ${hmBar(x + bw * 0.24, y(v), bw * 0.52, Math.max(v ? 3 : 0, H - P.b - y(v)), "hm-bar " + (h === nowH ? "now" : ""), 5)}
       ${v && v === Math.max(...today) ? `<text x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle" class="hm-val peak">${v}</text>` : ""}
       ${h % 3 === 0 ? `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" class="hm-ax">${String(h).padStart(2, "0")}h</text>` : ""}</g>`;
   }).join("");
@@ -91,7 +98,7 @@ function hmTrend(trend) {
     <line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" class="hm-grid"/>
     ${trend.map((d, i) => { const x = P.l + i * bw; const last = i === trend.length - 1; const dt = new Date(d.day + "T00:00:00");
       return `<g><title>${dt.toLocaleDateString("vi-VN")}: ${d.cases} case, ${d.closed} đã đóng${d.csat_avg != null ? ", CSAT " + d.csat_avg : ""}</title>
-      <rect x="${x + bw * 0.2}" y="${y(d.cases)}" width="${bw * 0.6}" height="${Math.max(d.cases ? 3 : 0, H - P.b - y(d.cases))}" rx="5" class="hm-bar ${last ? "now" : "soft"}"/>
+      ${hmBar(x + bw * 0.2, y(d.cases), bw * 0.6, Math.max(d.cases ? 3 : 0, H - P.b - y(d.cases)), "hm-bar " + (last ? "now" : "soft"), 6)}
       <text x="${x + bw / 2}" y="${y(d.cases) - 5}" text-anchor="middle" class="hm-val">${d.cases || ""}</text>
       <text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" class="hm-ax ${last ? "b" : ""}">${last ? "Nay" : wd[dt.getDay()]}</text></g>`; }).join("")}
     ${pts.length > 1 ? `<polyline points="${pts.map((p) => p[0] + "," + p[1]).join(" ")}" class="hm-line"/>` : ""}
@@ -176,8 +183,8 @@ function hmCmtTrend(trend) {
   return `<svg viewBox="0 0 ${W} ${H}" class="hm-svg"><line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" class="hm-grid"/>
     ${trend.map((d, i) => { const x = P.l + i * bw, last = i === trend.length - 1, dt = new Date(d.day + "T00:00:00");
       return `<g><title>${dt.toLocaleDateString("vi-VN")}: ${d.received} bình luận, ${d.handled} đã xử lý</title>
-      <rect x="${x + bw * 0.1}" y="${y(d.received)}" width="${bw * 0.38}" height="${Math.max(d.received ? 3 : 0, H - P.b - y(d.received))}" rx="4" class="hm-bar-a"/>
-      <rect x="${x + bw * 0.52}" y="${y(d.handled)}" width="${bw * 0.38}" height="${Math.max(d.handled ? 3 : 0, H - P.b - y(d.handled))}" rx="4" class="hm-bar-g"/>
+      ${hmBar(x + bw * 0.1, y(d.received), bw * 0.38, Math.max(d.received ? 3 : 0, H - P.b - y(d.received)), "hm-bar-a", 4)}
+      ${hmBar(x + bw * 0.52, y(d.handled), bw * 0.38, Math.max(d.handled ? 3 : 0, H - P.b - y(d.handled)), "hm-bar-g", 4)}
       <text x="${x + bw / 2}" y="${H - 7}" text-anchor="middle" class="hm-ax ${last ? "b" : ""}">${last ? "Nay" : wd[dt.getDay()]}</text></g>`; }).join("")}</svg>`;
 }
 function hmComments(d) {
