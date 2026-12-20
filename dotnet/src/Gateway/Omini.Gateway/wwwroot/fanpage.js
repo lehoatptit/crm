@@ -1037,8 +1037,8 @@ async function viewReportComments(params) {
         <td>${esc(c.handled_by || c.assignee_name || "—")}</td><td class="r">${c.response_sec != null ? hmSec(c.response_sec) : c.wait_sec != null ? `<span class="t-bad">chờ ${hmSec(c.wait_sec)}</span>` : "—"}</td></tr>`).join("")}</tbody></table></div>
       <div class="rp-pager"><button class="btn sm" id="rcPrev" ${st.page <= 1 ? "disabled" : ""}>‹ Trước</button><span class="muted">Trang ${d.page}/${pages} · ${hmNum(d.total)} bình luận</span><button class="btn sm" id="rcNext" ${st.page >= pages ? "disabled" : ""}>Sau ›</button></div>`
       : `<div class="hm-empty">${icon("inbox", "lg")}<div>Không có bình luận phù hợp bộ lọc</div></div>`;
-    $("#rcOut").innerHTML = `${tiles}
-      <div class="hm-row b" style="margin-top:16px">${hmCard("Hiệu suất nhân viên", "Theo lúc xử lý bình luận", agents, "hm-span2")}${hmCard("Bình luận theo ngày", "Mới và đã xử lý", `<div class="hm-legend"><span><i class="c2"></i>Bình luận mới</span><span><i class="c1"></i>Đã xử lý</span></div>${hmCmtTrend(dayData)}`, "hm-span1")}</div>
+    $("#rcOut").innerHTML = `${HM_DEFS}${tiles}
+      <div class="hm-row b" style="margin-top:16px">${hmCard("Hiệu suất nhân viên", "Theo lúc xử lý bình luận", agents, "hm-span2")}${hmCard("Bình luận theo ngày", "Mới và đã xử lý", `<div class="hm-legend"><span><i class="lg-a"></i>Bình luận mới</span><span><i class="lg-g"></i>Đã xử lý</span></div>${hmCmtTrend(dayData)}`, "hm-span1")}</div>
       <div class="hm-row b" style="margin-top:16px">${hmCard("Bài viết nhiều bình luận", "Top 15", posts, "hm-span2")}${hmCard("Theo giờ trong ngày", "Giờ khách bình luận", hmHourChart(d.by_hour, d.by_hour.map(() => 0)), "hm-span1")}</div>
       ${hmCard("Chi tiết bình luận", `${hmNum(d.total)} bình luận`, items, "", "")}`;
     $("#rcPrev")?.addEventListener("click", () => { st.page--; load(); });

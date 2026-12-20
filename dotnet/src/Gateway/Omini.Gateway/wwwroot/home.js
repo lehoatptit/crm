@@ -21,12 +21,30 @@ function hmDelta(cur, prev, better = "up", fmt = (x) => x) {
   return `<span class="hm-d ${up ? "up" : "down"} ${good ? "good" : "bad"}">${up ? "▲" : "▼"} ${fmt(Math.abs(diff))} <i>so với hôm qua</i></span>`;
 }
 
+const HM_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#818cf8"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+  <linearGradient id="hmgV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#6366f1"/></linearGradient>
+  <linearGradient id="hmgG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#0d9488"/></linearGradient>
+  <linearGradient id="hmgA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#f97316"/></linearGradient>
+  <linearGradient id="hmgR" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+  <filter id="hmGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs></svg>`;
+/* đường nhỏ xu hướng 7 ngày đặt góc tile KPI */
+function hmSpark(vals) {
+  const v = (vals || []).map((x) => (x == null ? 0 : +x));
+  if (v.length < 2 || Math.max(...v) <= 0) return "";
+  const W = 84, H = 30, max = Math.max(...v), min = Math.min(...v), rng = max - min || 1;
+  const pts = v.map((x, i) => [(i * W) / (v.length - 1), H - 4 - ((x - min) / rng) * (H - 10)]);
+  const line = pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+  return `<svg class="hm-spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polygon points="0,${H} ${line} ${W},${H}" fill="currentColor" opacity=".14"/><polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="2.8" fill="currentColor"/></svg>`;
+}
+
 function hmTile(o) {
   return `<div class="hm-tile ${o.tone || ""}">
     <div class="hm-tile-h"><span class="hm-ic">${icon(o.icon)}</span><span>${o.label}</span>${o.hint ? `<span class="hm-hint" title="${esc(o.hint)}">${icon("info", "sm")}</span>` : ""}</div>
     <div class="hm-tile-v">${o.value}${o.unit ? `<small>${o.unit}</small>` : ""}</div>
     ${o.bar != null ? `<div class="hm-meter"><i style="width:${Math.max(0, Math.min(100, o.bar))}%"></i>${o.target != null ? `<b style="left:${o.target}%"></b>` : ""}</div>` : ""}
-    <div class="hm-tile-f">${o.foot || ""}</div></div>`;
+    <div class="hm-tile-f">${o.foot || ""}</div>${o.spark ? hmSpark(o.spark) : ""}</div>`;
 }
 
 function hmStars(v) {
@@ -50,12 +68,13 @@ function hmHourChart(today, yday) {
     const x = P.l + h * bw;
     const yd = yday[h] || 0;
     return `<g><title>${String(h).padStart(2, "0")}:00 — hôm nay ${v}, hôm qua ${yd}</title>
-      <rect x="${x + bw * 0.14}" y="${y(yd)}" width="${bw * 0.72}" height="${Math.max(0, H - P.b - y(yd))}" rx="3" class="hm-bar-y"/>
-      <rect x="${x + bw * 0.24}" y="${y(v)}" width="${bw * 0.52}" height="${Math.max(v ? 2 : 0, H - P.b - y(v))}" rx="3" class="hm-bar ${h === nowH ? "now" : ""}"/>
+      <rect x="${x + bw * 0.12}" y="${y(yd)}" width="${bw * 0.76}" height="${Math.max(0, H - P.b - y(yd))}" rx="4" class="hm-bar-y"/>
+      <rect x="${x + bw * 0.24}" y="${y(v)}" width="${bw * 0.52}" height="${Math.max(v ? 3 : 0, H - P.b - y(v))}" rx="4" class="hm-bar ${h === nowH ? "now" : ""}"/>
+      ${v && v === Math.max(...today) ? `<text x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle" class="hm-val peak">${v}</text>` : ""}
       ${h % 3 === 0 ? `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" class="hm-ax">${String(h).padStart(2, "0")}h</text>` : ""}</g>`;
   }).join("");
   const nx = P.l + nowH * bw + bw / 2;
-  return `<svg viewBox="0 0 ${W} ${H}" class="hm-svg"><defs><linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
+  return `<svg viewBox="0 0 ${W} ${H}" class="hm-svg">
     ${g}<line x1="${nx}" x2="${nx}" y1="${P.t}" y2="${H - P.b}" class="hm-now"/>${bars}</svg>`;
 }
 
@@ -72,7 +91,7 @@ function hmTrend(trend) {
     <line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" class="hm-grid"/>
     ${trend.map((d, i) => { const x = P.l + i * bw; const last = i === trend.length - 1; const dt = new Date(d.day + "T00:00:00");
       return `<g><title>${dt.toLocaleDateString("vi-VN")}: ${d.cases} case, ${d.closed} đã đóng${d.csat_avg != null ? ", CSAT " + d.csat_avg : ""}</title>
-      <rect x="${x + bw * 0.2}" y="${y(d.cases)}" width="${bw * 0.6}" height="${H - P.b - y(d.cases)}" rx="4" class="hm-bar ${last ? "now" : "soft"}"/>
+      <rect x="${x + bw * 0.2}" y="${y(d.cases)}" width="${bw * 0.6}" height="${Math.max(d.cases ? 3 : 0, H - P.b - y(d.cases))}" rx="5" class="hm-bar ${last ? "now" : "soft"}"/>
       <text x="${x + bw / 2}" y="${y(d.cases) - 5}" text-anchor="middle" class="hm-val">${d.cases || ""}</text>
       <text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" class="hm-ax ${last ? "b" : ""}">${last ? "Nay" : wd[dt.getDay()]}</text></g>`; }).join("")}
     ${pts.length > 1 ? `<polyline points="${pts.map((p) => p[0] + "," + p[1]).join(" ")}" class="hm-line"/>` : ""}
@@ -139,12 +158,12 @@ function hmKpis(d) {
   const k = d.kpi, y = d.kpi_yday, sla = d.sla_sec;
   const frtTone = k.avg_first_response_sec == null ? "" : sla && k.avg_first_response_sec > sla ? "t-bad" : "t-ok";
   return `<div class="hm-tiles">
-    ${hmTile({ icon: "inbox", label: "Case hôm nay", value: hmNum(k.cases), foot: hmDelta(k.cases, y.cases, "up", hmNum), tone: "t-indigo" })}
-    ${hmTile({ icon: "check", label: "Đã đóng", value: hmNum(k.closed), unit: k.open ? ` · ${k.open} đang mở` : "", bar: k.cases ? (100 * k.closed) / k.cases : 0, foot: hmDelta(k.closed, y.closed, "up", hmNum), tone: "t-green" })}
+    ${hmTile({ icon: "inbox", label: "Case hôm nay", value: hmNum(k.cases), foot: hmDelta(k.cases, y.cases, "up", hmNum), tone: "t-indigo", spark: (d.trend || []).map((x) => x.cases) })}
+    ${hmTile({ icon: "check", label: "Đã đóng", value: hmNum(k.closed), unit: k.open ? ` · ${k.open} đang mở` : "", bar: k.cases ? (100 * k.closed) / k.cases : 0, foot: hmDelta(k.closed, y.closed, "up", hmNum), tone: "t-green", spark: (d.trend || []).map((x) => x.closed) })}
     ${hmTile({ icon: "clock", label: "Phản hồi đầu", value: hmSec(k.avg_first_response_sec), hint: "Trung bình — thời gian từ khi khách nhắn đến tin trả lời đầu tiên", foot: hmDelta(k.avg_first_response_sec, y.avg_first_response_sec, "down", hmSec) + (sla ? ` <span class="hm-target">Mục tiêu ≤ ${hmSec(sla)}</span>` : ""), tone: frtTone || "t-sky" })}
     ${hmTile({ icon: "shield", label: "Đạt SLA", value: hmPct(k.sla_met_rate), bar: k.sla_met_rate, target: 90, hint: "Tỷ lệ case được trả lời trong thời gian SLA", foot: hmDelta(k.sla_met_rate, y.sla_met_rate, "up", hmPct), tone: k.sla_met_rate != null && k.sla_met_rate < 80 ? "t-bad" : "t-violet" })}
     ${hmTile({ icon: "target", label: "Giải quyết", value: hmPct(k.resolution_rate), bar: k.resolution_rate, hint: "Phiếu hỗ trợ có kết quả Đã giải quyết / tổng phiếu nhân viên đóng", foot: `Xử lý TB ${hmSec(k.avg_handle_sec)}`, tone: "t-amber" })}
-    ${hmTile({ icon: "star", label: "CSAT", value: k.csat_avg == null ? "—" : String(k.csat_avg).replace(".", ","), unit: k.csat_avg == null ? "" : "/5", foot: `${hmStars(k.csat_avg)} <span class="muted">${k.surveys_answered || 0} lượt · ${hmPct(k.csat_rate)} hài lòng</span>`, tone: "t-pink" })}
+    ${hmTile({ icon: "star", label: "CSAT", value: k.csat_avg == null ? "—" : String(k.csat_avg).replace(".", ","), unit: k.csat_avg == null ? "" : "/5", foot: `${hmStars(k.csat_avg)} <span class="muted">${k.surveys_answered || 0} lượt · ${hmPct(k.csat_rate)} hài lòng</span>`, tone: "t-pink", spark: (d.trend || []).map((x) => x.csat_avg) })}
   </div>`;
 }
 
@@ -157,8 +176,8 @@ function hmCmtTrend(trend) {
   return `<svg viewBox="0 0 ${W} ${H}" class="hm-svg"><line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" class="hm-grid"/>
     ${trend.map((d, i) => { const x = P.l + i * bw, last = i === trend.length - 1, dt = new Date(d.day + "T00:00:00");
       return `<g><title>${dt.toLocaleDateString("vi-VN")}: ${d.received} bình luận, ${d.handled} đã xử lý</title>
-      <rect x="${x + bw * 0.1}" y="${y(d.received)}" width="${bw * 0.38}" height="${Math.max(d.received ? 2 : 0, H - P.b - y(d.received))}" rx="3" class="hm-bar-y"/>
-      <rect x="${x + bw * 0.52}" y="${y(d.handled)}" width="${bw * 0.38}" height="${Math.max(d.handled ? 2 : 0, H - P.b - y(d.handled))}" rx="3" class="hm-bar ${last ? "now" : "soft"}"/>
+      <rect x="${x + bw * 0.1}" y="${y(d.received)}" width="${bw * 0.38}" height="${Math.max(d.received ? 3 : 0, H - P.b - y(d.received))}" rx="4" class="hm-bar-a"/>
+      <rect x="${x + bw * 0.52}" y="${y(d.handled)}" width="${bw * 0.38}" height="${Math.max(d.handled ? 3 : 0, H - P.b - y(d.handled))}" rx="4" class="hm-bar-g"/>
       <text x="${x + bw / 2}" y="${H - 7}" text-anchor="middle" class="hm-ax ${last ? "b" : ""}">${last ? "Nay" : wd[dt.getDay()]}</text></g>`; }).join("")}</svg>`;
 }
 function hmComments(d) {
@@ -166,12 +185,12 @@ function hmComments(d) {
   const k = c.today, y = c.yday, sla = d.sla_sec, who = (fbpSel() && fbpPageOf(fbpSel())?.name) || (d.role === "lead" ? "Mọi Page" : "Của tôi");
   const frtTone = k.avg_first_response_sec == null ? "" : sla && k.avg_first_response_sec > sla ? "t-bad" : "t-ok";
   const tiles = `<div class="hm-tiles hm-tiles4">
-    ${hmTile({ icon: "inbox", label: "Bình luận mới hôm nay", value: hmNum(k.received), foot: hmDelta(k.received, y.received, "up", hmNum), tone: "t-indigo" })}
-    ${hmTile({ icon: "check", label: "Đã xử lý", value: hmNum(k.handled), unit: k.replies ? ` · ${k.replies} lượt trả lời` : "", bar: k.received ? Math.min(100, (100 * k.handled) / k.received) : null, foot: hmDelta(k.handled, y.handled, "up", hmNum) + (k.auto ? ` <span class="muted">· ${k.auto} tự động / trực tiếp trên Facebook</span>` : ""), tone: "t-green" })}
-    ${hmTile({ icon: "clock", label: "Đang chờ xử lý", value: hmNum(k.pending), unit: k.overdue ? ` · ${k.overdue} quá hạn` : "", foot: k.pending ? `Lâu nhất ${hmSec(k.oldest_wait_sec)}${k.unassigned ? ` · ${k.unassigned} chưa giao` : ""}` : "Không còn bình luận tồn", tone: k.overdue ? "t-bad" : "" })}
+    ${hmTile({ icon: "inbox", label: "Bình luận mới hôm nay", value: hmNum(k.received), foot: hmDelta(k.received, y.received, "up", hmNum), tone: "t-indigo", spark: (c.trend || []).map((x) => x.received) })}
+    ${hmTile({ icon: "check", label: "Đã xử lý", value: hmNum(k.handled), unit: k.replies ? ` · ${k.replies} lượt trả lời` : "", bar: k.received ? Math.min(100, (100 * k.handled) / k.received) : null, foot: hmDelta(k.handled, y.handled, "up", hmNum) + (k.auto ? ` <span class="muted">· ${k.auto} tự động / trực tiếp trên Facebook</span>` : ""), tone: "t-green", spark: (c.trend || []).map((x) => x.handled) })}
+    ${hmTile({ icon: "clock", label: "Đang chờ xử lý", value: hmNum(k.pending), unit: k.overdue ? ` · ${k.overdue} quá hạn` : "", foot: k.pending ? `Lâu nhất ${hmSec(k.oldest_wait_sec)}${k.unassigned ? ` · ${k.unassigned} chưa giao` : ""}` : "Không còn bình luận tồn", tone: k.overdue ? "t-bad" : "t-amber" })}
     ${hmTile({ icon: "shield", label: "Phản hồi đầu", value: hmSec(k.avg_first_response_sec), hint: "Trung bình từ lúc khách bình luận đến lúc nhân viên trả lời", foot: k.sla_met_rate != null ? `Đạt hạn ${hmPct(k.sla_met_rate)}` : "Chưa có dữ liệu hôm nay", tone: frtTone })}
   </div>`;
-  const body = `<div class="hm-cmt">${tiles}<div class="hm-cmt-ch"><div class="hm-legend"><span><i class="c2"></i>Bình luận mới</span><span><i class="c1"></i>Đã xử lý</span></div>${hmCmtTrend(c.trend)}</div></div>`;
+  const body = `<div class="hm-cmt">${tiles}<div class="hm-cmt-ch"><div class="hm-legend"><span><i class="lg-a"></i>Bình luận mới</span><span><i class="lg-g"></i>Đã xử lý</span></div>${hmCmtTrend(c.trend)}</div></div>`;
   return hmCard(`Bình luận Fanpage · ${who}`, "Hôm nay · số liệu chung với Giám sát và Báo cáo", body, "hm-cmtcard",
     `${fbpSelHtml("hmPg")}<a class="sub" href="#/posts?tab=queue">Xử lý ngay →</a><a class="sub" href="#/reports?tab=comments">Báo cáo →</a>`);
 }
@@ -292,7 +311,7 @@ async function viewHome(params) {
     </div>`;
   }
   const scroll = v.scrollTop;
-  v.innerHTML = `<div class="hm">${hmHero(d)}${body}<div class="hm-foot">${icon("refresh", "sm")}${S.rtLive ? '<span class="rt-dot on"></span>Cập nhật trực tiếp' : 'Tự cập nhật mỗi 30 giây'} · cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")}</div></div>`;
+  v.innerHTML = `<div class="hm">${HM_DEFS}${hmHero(d)}${body}<div class="hm-foot">${icon("refresh", "sm")}${S.rtLive ? '<span class="rt-dot on"></span>Cập nhật trực tiếp' : 'Tự cập nhật mỗi 30 giây'} · cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")}</div></div>`;
   v.scrollTop = scroll;
   fbpBindSel("hmPg", () => viewHome());
   $("#hmPres")?.addEventListener("click", (e) => { e.stopPropagation(); $("#presBtn")?.click(); });
