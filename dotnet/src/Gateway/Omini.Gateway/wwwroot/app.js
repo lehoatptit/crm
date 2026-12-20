@@ -104,7 +104,7 @@ const IC = {
 const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24">${IC[n] || ""}</svg>`;
 const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach((el) => { el.innerHTML = icon(el.dataset.icon); el.removeAttribute("data-icon"); });
 
-const PALETTE = ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
+const PALETTE = ["#4f46e5", "#0369a1", "#047857", "#b45309", "#dc2626", "#7c3aed", "#be185d", "#0f766e", "#475569"]; // chữ trắng trên các màu này đạt tương phản ≥ 4.5:1
 function avatar(name, img, cls = "", channel) {
   const n = String(name || "?").trim();
   const parts = n.split(/\s+/).map((p) => p.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean);
@@ -128,7 +128,7 @@ const LABELS = {
   rtype: { customer: "Khách hàng", lead: "Khách tiềm năng", deal: "Cơ hội" },
   channel: { zalo: "Zalo", messenger: "Messenger", whatsapp: "WhatsApp", email: "Email", sms: "SMS", call: "Cuộc gọi", web: "Chat website", app: "Chat ứng dụng" },
 };
-const STAGE_COLOR = { prospect: "#6366f1", proposal: "#0ea5e9", negotiation: "#f59e0b", won: "#10b981", lost: "#ef4444" };
+const STAGE_COLOR = { prospect: "#4f46e5", proposal: "#0369a1", negotiation: "#b45309", won: "#047857", lost: "#dc2626" };
 const ACT_STYLE = { note: ["note", "c-indigo"], call: ["phone", "c-green"], email: ["mail", "c-sky"], meeting: ["meeting", "c-amber"], system: ["cog", "c-violet"] };
 const SOURCES = ["Website", "Zalo", "Messenger", "Facebook", "Google Ads", "TikTok", "Giới thiệu", "Sự kiện", "Gọi điện", "Khác"];
 const pill = (cls, text) => `<span class="pill p-${cls}">${esc(text)}</span>`;
