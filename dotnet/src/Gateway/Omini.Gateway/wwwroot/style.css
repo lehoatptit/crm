@@ -1866,3 +1866,13 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 :root[data-theme="dark"] .hm-bar-y{opacity:.6}
 .hm-legend .c2{background:linear-gradient(#cbd5e1,#94a3b8)!important;border:0!important}
 :root[data-theme="dark"] .hm-legend .c2{background:linear-gradient(#94a3b8,#64748b)!important}
+
+/* hôm qua = đường vàng cam mượt + vùng mờ; hôm nay = cột gradient — tương phản rõ trên nền tối lẫn sáng */
+.hm-yarea{fill:url(#hmgYA);pointer-events:none}
+.hm-yline{fill:none;stroke:#f59e0b;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;filter:url(#hmGlow);pointer-events:none}
+.hm-ydot{fill:var(--surface,#fff);stroke:#f59e0b;stroke-width:2.2}
+:root[data-theme="dark"] .hm-yline{stroke:#fbbf24}:root[data-theme="dark"] .hm-ydot{fill:#0f1428;stroke:#fbbf24}
+.hm-legend .c2{width:16px!important;height:4px!important;border-radius:3px!important;background:#f59e0b!important;vertical-align:3px!important;box-shadow:0 0 8px rgba(251,191,36,.55)}
+:root[data-theme="dark"] .hm-legend .c2{background:#fbbf24!important}
+/* cột hôm nay rực hơn */
+#view .hm-bar:not(.now):not(.soft){filter:drop-shadow(0 4px 10px rgba(99,102,241,.28))}

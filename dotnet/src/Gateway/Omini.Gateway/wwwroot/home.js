@@ -22,12 +22,13 @@ function hmDelta(cur, prev, better = "up", fmt = (x) => x) {
 }
 
 const HM_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b7bff"/><stop offset=".55" stop-color="#4f8dfd"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient>
+  <linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset=".5" stop-color="#4f8dfd"/><stop offset="1" stop-color="#22d3c5"/></linearGradient>
   <linearGradient id="hmgV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
   <linearGradient id="hmgNow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f472b6"/><stop offset=".6" stop-color="#fb7185"/><stop offset="1" stop-color="#fb923c"/></linearGradient>
   <linearGradient id="hmgG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#059669"/></linearGradient>
   <linearGradient id="hmgA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset="1" stop-color="#f43f5e"/></linearGradient>
   <linearGradient id="hmgY" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cbd5e1"/><stop offset="1" stop-color="#94a3b8"/></linearGradient>
+  <linearGradient id="hmgYA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24" stop-opacity=".30"/><stop offset="1" stop-color="#fbbf24" stop-opacity="0"/></linearGradient>
   <linearGradient id="hmgR" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
   <filter id="hmGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs></svg>`;
@@ -62,28 +63,47 @@ function hmStars(v) {
 }
 
 /* biểu đồ theo giờ: hôm nay (cột màu) vs hôm qua (cột mờ) */
+/* đường cong mượt qua các điểm (Catmull-Rom → Bézier), giữ trong khung biểu đồ */
+function hmCurve(pts, yMin, yMax) {
+  if (pts.length < 2) return "";
+  const cl = (v) => Math.max(yMin, Math.min(yMax, v));
+  let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, cl(p1[1] + (p2[1] - p0[1]) / 6)], c2 = [p2[0] - (p3[0] - p1[0]) / 6, cl(p2[1] - (p3[1] - p1[1]) / 6)];
+    d += `C${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${c2[0].toFixed(1)} ${c2[1].toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+/* biểu đồ theo giờ: CỘT màu = hôm nay (giờ hiện tại hồng-cam), ĐƯỜNG vàng cam = hôm qua để so sánh */
 function hmHourChart(today, yday) {
-  const W = 720, H = 210, P = { l: 30, r: 8, t: 14, b: 26 };
+  const W = 720, H = 210, P = { l: 30, r: 8, t: 16, b: 26 };
   const nowH = new Date().getHours();
   const max = Math.max(4, ...today, ...yday);
   const step = Math.ceil(max / 4);
   const top = step * 4;
   const bw = (W - P.l - P.r) / 24;
   const y = (v) => P.t + (H - P.t - P.b) * (1 - v / top);
+  const base = H - P.b, peak = Math.max(...today);
   let g = "";
   for (let i = 0; i <= 4; i++) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(step * i)}" y2="${y(step * i)}" class="hm-grid"/><text x="${P.l - 6}" y="${y(step * i) + 4}" text-anchor="end" class="hm-ax">${step * i}</text>`;
   const bars = today.map((v, h) => {
     const x = P.l + h * bw;
-    const yd = yday[h] || 0;
-    return `<g><title>${String(h).padStart(2, "0")}:00 — hôm nay ${v}, hôm qua ${yd}</title>
-      ${hmBar(x + bw * 0.12, y(yd), bw * 0.76, Math.max(0, H - P.b - y(yd)), "hm-bar-y", 5)}
-      ${hmBar(x + bw * 0.24, y(v), bw * 0.52, Math.max(v ? 3 : 0, H - P.b - y(v)), "hm-bar " + (h === nowH ? "now" : ""), 5)}
-      ${v && v === Math.max(...today) ? `<text x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle" class="hm-val peak">${v}</text>` : ""}
+    return `<g><title>${String(h).padStart(2, "0")}:00 — hôm nay ${v}, hôm qua ${yday[h] || 0}</title>
+      ${hmBar(x + bw * 0.18, y(v), bw * 0.64, Math.max(v ? 4 : 0, base - y(v)), "hm-bar " + (h === nowH ? "now" : ""), 6)}
+      ${v && v === peak ? `<text x="${x + bw / 2}" y="${y(v) - 6}" text-anchor="middle" class="hm-val peak">${v}</text>` : ""}
       ${h % 3 === 0 ? `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" class="hm-ax">${String(h).padStart(2, "0")}h</text>` : ""}</g>`;
   }).join("");
+  const pts = yday.map((v, h) => [P.l + h * bw + bw / 2, y(v || 0)]);
+  const nz = yday.map((v, h) => (v > 0 ? h : -1)).filter((h) => h >= 0);
+  const seg = nz.length ? pts.slice(Math.max(0, nz[0] - 1), Math.min(23, nz[nz.length - 1] + 1) + 1) : pts;   // chỉ vẽ đường trong khoảng giờ có phát sinh, bỏ đoạn phẳng ở đáy
+  const line = hmCurve(seg, P.t, base);
+  const yl = yday.some((v) => v > 0) ? `<path d="${line}L${seg[seg.length - 1][0].toFixed(1)} ${base}L${seg[0][0].toFixed(1)} ${base}Z" class="hm-yarea"/><path d="${line}" class="hm-yline"/>
+      ${pts.map((p, h) => (yday[h] ? `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.4" class="hm-ydot"><title>Hôm qua ${String(h).padStart(2, "0")}:00 — ${yday[h]}</title></circle>` : "")).join("")}` : "";
   const nx = P.l + nowH * bw + bw / 2;
   return `<svg viewBox="0 0 ${W} ${H}" class="hm-svg">
-    ${g}<line x1="${nx}" x2="${nx}" y1="${P.t}" y2="${H - P.b}" class="hm-now"/>${bars}</svg>`;
+    ${g}<line x1="${nx}" x2="${nx}" y1="${P.t}" y2="${base}" class="hm-now"/>${bars}${yl}</svg>`;
 }
 
 /* xu hướng 7 ngày: cột số case + đường CSAT */
