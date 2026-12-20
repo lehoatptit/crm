@@ -1270,6 +1270,10 @@ namespace Omini.Migrator.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Attachments")
+                        .HasColumnType("text")
+                        .HasColumnName("attachments");
+
                     b.Property<int?>("ConversationId")
                         .HasColumnType("integer")
                         .HasColumnName("conversation_id");
@@ -1277,6 +1281,15 @@ namespace Omini.Migrator.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("ReactionAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("reaction_at");
+
+                    b.Property<string>("Reactions")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("reactions");
 
                     b.Property<string>("Room")
                         .IsRequired()
@@ -1295,6 +1308,10 @@ namespace Omini.Migrator.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_internal_messages");
+
+                    b.HasIndex("ReactionAt")
+                        .HasDatabaseName("ix_internal_messages_reaction_at")
+                        .HasFilter("reaction_at IS NOT NULL");
 
                     b.HasIndex("Room")
                         .HasDatabaseName("ix_internal_messages_room");

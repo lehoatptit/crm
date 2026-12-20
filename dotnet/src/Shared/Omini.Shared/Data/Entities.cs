@@ -259,6 +259,9 @@ public class InternalMessage
     public int UserId { get; set; }
     public string Text { get; set; } = "";
     public int? ConversationId { get; set; }
+    public string? Attachments { get; set; }          // JSON: ảnh / video / tệp / sticker đính kèm
+    public string? Reactions { get; set; }            // JSON {"❤️":[userId,...]} — cảm xúc đồng nghiệp thả vào tin
+    public DateTime? ReactionAt { get; set; }         // lần cuối đổi cảm xúc (để giao diện tự cập nhật)
     public DateTime CreatedAt { get; set; } = Clock.Now;
 }
 

@@ -686,10 +686,17 @@ async function viewInternal(params) {
   const v = $("#view");
   v.innerHTML = `<div class="ichat card"><div class="ic-rooms"><div class="head"><b>Chat nội bộ</b></div><div id="rooms"></div></div>
     <div class="ic-main"><div class="head" id="rhead"></div><div class="thread" id="ithread"></div>
-    <form class="composer" id="icomp"><textarea id="itext" placeholder="Nhắn cho đồng nghiệp... (Enter để gửi)"></textarea><div class="row"><span style="flex:1"></span><button class="btn primary">${icon("send", "sm")}Gửi</button></div></form></div></div>`;
+    <form class="composer ic-comp" id="icomp"><div class="ic-pend hidden" id="ipend"></div>
+      <div class="rpanel hidden" data-panel="emoji">${FB_EMOJI.map((e) => `<button type="button" class="remo" data-emo="${e}">${e}</button>`).join("")}</div>
+      <div class="rpanel stk hidden" data-panel="sticker">${FB_STICKERS.map((n) => `<button type="button" class="rstk" data-stk="${n}" title="Gửi sticker"><img src="/stickers/${n}.png" alt="${n}" loading="lazy"></button>`).join("")}</div>
+      <textarea id="itext" placeholder="Nhắn cho đồng nghiệp... (Enter để gửi, kéo thả hoặc Ctrl+V để gửi ảnh / video / tệp)"></textarea>
+      <div class="row"><button type="button" class="ricon" data-p="emoji" title="Biểu tượng cảm xúc">😊</button><button type="button" class="ricon" data-p="sticker" title="Sticker — bấm để gửi ngay">${icon("star", "sm")}</button>
+        <button type="button" class="ricon" id="iatt" title="Đính kèm ảnh, video, tệp">${icon("clip", "sm")}</button><input type="file" id="ifile" multiple hidden>
+        <span class="muted ic-hint">Kéo thả / Ctrl+V để gửi ảnh, video, tệp</span><span style="flex:1"></span><button class="btn primary">${icon("send", "sm")}Gửi</button></div></form></div></div>`;
   let rooms = [], last = 0;
   const drawRooms = async () => {
     rooms = await api("GET", "/internal/rooms").catch(() => rooms);
+    if (!$("#rooms")) return;   // đã chuyển sang màn khác trong lúc chờ tải
     $("#rooms").innerHTML = ["all", "team", "dm"].map((kind) => {
       const list = rooms.filter((r) => r.kind === kind);
       if (!list.length) return "";
@@ -699,23 +706,86 @@ async function viewInternal(params) {
     }).join("");
     $$(".room").forEach((el) => (el.onclick = () => { st.room = el.dataset.room; last = 0; openRoom(); drawRooms(); }));
   };
-  const msgHtml = (m) => `<div class="imsg ${m.user_id === S.me.id ? "me" : ""}">${m.user_id === S.me.id ? "" : avatar(m.user_name, null, "sm")}<div><div class="h"><b>${esc(m.user_name || "")}</b> ${fmtTime(m.created_at)}</div><div class="bubble ${m.user_id === S.me.id ? "out" : "in"}">${esc(m.text)}${m.conversation_id ? `<a href="#/inbox?c=${m.conversation_id}" class="clink">→ Mở hội thoại #${m.conversation_id}</a>` : ""}</div></div></div>`;
+  const fsz = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  const iatt = (a) => a.type === "sticker" ? `<img class="ist" src="${esc(a.url)}" alt="${esc(a.name || "sticker")}">`
+    : a.type === "image" ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img class="iimg" src="${esc(a.url)}" alt="${esc(a.name || "")}" loading="lazy"></a>`
+    : a.type === "video" ? `<video class="ivid" src="${esc(a.url)}" controls preload="metadata"></video>`
+    : a.type === "audio" ? `<audio class="iaud" src="${esc(a.url)}" controls></audio>`
+    : `<a class="ifile" href="${esc(a.url)}" target="_blank" rel="noopener" download="${esc(a.name || "")}">${icon("clip")}<span><b>${esc(a.name || "Tệp")}</b><small>${a.size ? fsz(a.size) : ""}</small></span></a>`;
+  const RX = ["👍", "❤️", "😆", "😮", "😢", "😡"];
+  const rxHtml = (m) => (m.reactions || []).map((r) => `<button type="button" class="irxc ${r.mine ? "on" : ""}" data-rx="${esc(r.emoji)}" title="${esc(r.users.join(", "))}">${r.emoji}<b>${r.count}</b></button>`).join("");
+  const msgHtml = (m) => {
+    const me = m.user_id === S.me.id, atts = m.attachments || [], bare = !m.text && atts.length > 0 && atts.every((a) => a.type === "sticker");
+    return `<div class="imsg ${me ? "me" : ""}" data-id="${m.id}">${me ? "" : avatar(m.user_name, null, "sm")}<div class="ib"><div class="h"><b>${esc(m.user_name || "")}</b> ${fmtTime(m.created_at)}</div>
+      <div class="ibw"><div class="bubble ${me ? "out" : "in"} ${bare ? "bare" : ""}">${atts.map(iatt).join("")}${m.text ? `<span class="itx">${esc(m.text)}</span>` : ""}${m.conversation_id ? `<a href="#/inbox?c=${m.conversation_id}" class="clink">→ Mở hội thoại #${m.conversation_id}</a>` : ""}</div>
+        <div class="ibar"><button type="button" class="ibtn" title="Thả cảm xúc">☺</button><div class="ipop">${RX.map((e) => `<button type="button" data-rxp="${e}">${e}</button>`).join("")}</div></div></div>
+      <div class="irx">${rxHtml(m)}</div></div></div>`;
+  };
   const openRoom = async () => {
     const r = rooms.find((x) => x.room === st.room) || { name: "Kênh chung", kind: "all" };
     $("#rhead").innerHTML = `${r.kind === "dm" ? avatar(r.name, null, "sm") : '<span class="hash">#</span>'}<b>${esc(r.name)}</b>${r.kind === "dm" ? `<span class="pres"><span class="pdot ${r.presence}"></span>${PRESENCE[r.presence] || ""}</span>` : ""}`;
     const msgs = await api("GET", `/internal/messages?room=${encodeURIComponent(st.room)}`).catch(fail) || [];
+    if (!$("#ithread")) return;
     $("#ithread").innerHTML = msgs.length ? msgs.map(msgHtml).join("") : '<div class="empty">Chưa có tin nhắn. Hãy bắt đầu trao đổi!</div>';
     last = msgs.length ? msgs[msgs.length - 1].id : 0;
     $("#ithread").scrollTop = 1e9; $("#itext").focus(); pollUnread();
   };
+  let polling = false;
   const poll = async () => {
-    const msgs = await api("GET", `/internal/messages?room=${encodeURIComponent(st.room)}&after=${last}`).catch(() => []);
-    if (msgs.length) { if (!last) $("#ithread").innerHTML = ""; $("#ithread").insertAdjacentHTML("beforeend", msgs.map(msgHtml).join("")); last = msgs[msgs.length - 1].id; $("#ithread").scrollTop = 1e9; }
+    if (polling) return; polling = true;   // tránh hai lượt nạp chạy chồng nhau làm lặp tin
+    try {
+      const msgs = await api("GET", `/internal/messages?room=${encodeURIComponent(st.room)}&after=${last}`).catch(() => []);
+      const fresh = msgs.filter((m) => !$(`#ithread .imsg[data-id="${m.id}"]`));
+      if (msgs.length) { last = msgs[msgs.length - 1].id; if (fresh.length) { if ($("#ithread .empty")) $("#ithread").innerHTML = ""; $("#ithread").insertAdjacentHTML("beforeend", fresh.map(msgHtml).join("")); $("#ithread").scrollTop = 1e9; } }
+    } finally { polling = false; }
   };
   $("#itext").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#icomp").requestSubmit(); } };
-  $("#icomp").onsubmit = async (e) => { e.preventDefault(); const t = $("#itext").value.trim(); if (!t) return; $("#itext").value = ""; await api("POST", "/internal/messages", { room: st.room, text: t }).catch(fail); poll(); drawRooms(); };
+  /* ---- đính kèm: chọn tệp / kéo thả / Ctrl+V; sticker gửi ngay; thả cảm xúc vào tin */
+  let pend = [];
+  const drawPend = () => {
+    const el = $("#ipend"); el.classList.toggle("hidden", !pend.length);
+    el.innerHTML = pend.map((f, i) => `<div class="rchip ${f.status}">${f.kind === "image" && f.url ? `<img src="${esc(f.url)}" alt="">` : `<span class="fext">${icon(f.kind === "video" ? "play" : "clip", "sm")}</span>`}<div><b>${esc(f.name)}</b><small>${f.status === "up" ? "Đang tải lên…" : f.status === "err" ? esc(f.error || "Lỗi") : fsz(f.size || 0)}</small></div><button type="button" data-prm="${i}" title="Bỏ">✕</button></div>`).join("");
+    $$("[data-prm]", el).forEach((b) => (b.onclick = () => { pend.splice(+b.dataset.prm, 1); drawPend(); }));
+  };
+  const addFiles = async (files) => {
+    for (const f of [...files].slice(0, 10 - pend.length)) {
+      const it = { name: f.name || "tệp", size: f.size, kind: (f.type || "").startsWith("image/") ? "image" : (f.type || "").startsWith("video/") ? "video" : "file", status: "up" };
+      pend.push(it); drawPend();
+      try { const fd = new FormData(); fd.append("file", f, f.name || "tệp"); const r = await api("POST", "/uploads?channel=internal", fd, true); Object.assign(it, { id: r.id, url: r.url, kind: r.kind === "image" || r.kind === "video" ? r.kind : "file", size: r.size, status: "ok" }); }
+      catch (e) { it.status = "err"; it.error = e.message; }
+      drawPend();
+    }
+  };
+  $("#iatt").onclick = () => $("#ifile").click();
+  $("#ifile").onchange = (e) => { const fs = [...e.target.files]; e.target.value = ""; addFiles(fs); };
+  dropZone($(".ic-main"), addFiles, { label: "Thả ảnh, video hoặc tệp để gửi cho đồng nghiệp" });
+  $$("#icomp [data-p]").forEach((b) => (b.onclick = () => { const n = b.dataset.p; $$("#icomp .rpanel").forEach((x) => x.classList.toggle("hidden", x.dataset.panel !== n || !x.classList.contains("hidden"))); }));
+  $$("#icomp [data-emo]").forEach((b) => (b.onclick = () => { const t = $("#itext"), i = t.selectionStart ?? t.value.length; t.value = t.value.slice(0, i) + b.dataset.emo + t.value.slice(t.selectionEnd ?? i); t.focus(); t.selectionStart = t.selectionEnd = i + b.dataset.emo.length; }));
+  const send = async (extra) => {
+    const t = $("#itext").value.trim();
+    if (pend.some((f) => f.status === "up")) return toast("Đợi tải tệp lên xong", true);
+    const ids = pend.filter((f) => f.status === "ok").map((f) => f.id);
+    if (!t && !ids.length && !extra?.sticker) return;
+    await api("POST", "/internal/messages", { room: st.room, text: t, upload_ids: ids, ...extra }).catch(fail);
+    if (!extra?.sticker) { $("#itext").value = ""; pend = []; drawPend(); }
+    $$("#icomp .rpanel").forEach((x) => x.classList.add("hidden"));
+    poll(); drawRooms();
+  };
+  $$("#icomp [data-stk]").forEach((b) => (b.onclick = () => send({ sticker: b.dataset.stk })));
+  $("#icomp").onsubmit = (e) => { e.preventDefault(); send(); };
+  $("#ithread").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-rx],[data-rxp]"); if (!b) return;
+    const row = b.closest(".imsg"); if (!row) return;
+    const r = await api("POST", `/internal/messages/${row.dataset.id}/react`, { emoji: b.dataset.rx || b.dataset.rxp }).catch(fail);
+    if (r) $(".irx", row).innerHTML = rxHtml(r);
+  });
+  // cảm xúc của người khác: nạp lại 60 tin gần nhất rồi cập nhật dòng cảm xúc (không vẽ lại cả khung chat)
+  const refreshRx = async () => {
+    const msgs = await api("GET", `/internal/messages?room=${encodeURIComponent(st.room)}&limit=60`).catch(() => []);
+    for (const m of msgs) { const row = $(`#ithread .imsg[data-id="${m.id}"] .irx`); if (row) { const h = rxHtml(m); if (row.innerHTML !== h) row.innerHTML = h; } }
+  };
   await drawRooms(); await openRoom();
-  S.onRt = (k) => { if (k.has("internal")) { poll(); drawRooms(); } };
+  S.onRt = (k) => { if (k.has("internal")) { poll(); drawRooms(); refreshRx(); } };
   S.timers.push(setInterval(() => { if (!S.rtLive) poll(); }, 3000), setInterval(drawRooms, 10000));
 }
 

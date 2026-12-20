@@ -96,7 +96,7 @@ sealed class Hub(IServiceScopeFactory sf, ILogger<Hub> log) : BackgroundService
             ["session"] = S(await db.Sessions.MaxAsync(s => (int?)s.Id)),
             ["closed"] = S(await db.Sessions.MaxAsync(s => s.ClosedAt)),
             ["presence"] = S(await db.PresenceLogs.MaxAsync(p => (int?)p.Id)),
-            ["internal"] = S(await db.InternalMessages.MaxAsync(m => (int?)m.Id)),
+            ["internal"] = S(await db.InternalMessages.MaxAsync(m => (int?)m.Id)) + ":" + S(await db.InternalMessages.MaxAsync(m => m.ReactionAt)),
             ["fb"] = S(await db.FbComments.MaxAsync(c => (int?)c.Id)) + ":" + S(await db.FbComments.MaxAsync(c => c.ReactionChangedAt)),
             ["mrx"] = S(await db.Messages.MaxAsync(m => m.ReactionAt)),
             ["survey"] = S(await db.Surveys.MaxAsync(s => s.AnsweredAt)),

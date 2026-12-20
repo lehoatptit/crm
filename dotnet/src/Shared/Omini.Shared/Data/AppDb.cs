@@ -202,7 +202,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.Keywords).HasMaxLength(500); e.Property(x => x.Skill).HasMaxLength(100);
         });
         b.Entity<QuickReply>(e => { e.Property(x => x.Shortcut).HasMaxLength(50); e.Property(x => x.Title).HasMaxLength(200); e.HasIndex(x => x.Shortcut); });
-        b.Entity<InternalMessage>(e => { e.Property(x => x.Room).HasMaxLength(50); e.HasIndex(x => x.Room); });
+        b.Entity<InternalMessage>(e => { e.Property(x => x.Room).HasMaxLength(50); e.HasIndex(x => x.Room); e.Property(x => x.Reactions).HasMaxLength(4000); e.HasIndex(x => x.ReactionAt).HasFilter("reaction_at IS NOT NULL"); });
         b.Entity<InternalRead>(e => e.Property(x => x.Room).HasMaxLength(50));
         b.Entity<FbPost>(e =>
         {

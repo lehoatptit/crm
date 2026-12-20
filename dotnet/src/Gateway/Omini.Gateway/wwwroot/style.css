@@ -1788,3 +1788,19 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .mon-teamsbar,.mon-teams,.mon-tools,.mon-quick,.tpre,.mon-right{flex-wrap:wrap;max-width:100%;min-width:0}
 .mon-teams .tchip{max-width:100%}.qchip,.tchip{white-space:normal}
 .qw-bar .seg{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.qw-bar .seg::-webkit-scrollbar{display:none}.qw-bar .seg button{white-space:nowrap;padding:6px 9px;font-size:12.5px;flex:1 1 auto}
+
+/* chat nội bộ: ảnh / video / tệp / sticker / cảm xúc */
+.ic-comp .row{flex-wrap:wrap}.ic-hint{font-size:11.5px}
+.ic-pend{display:flex;gap:8px;flex-wrap:wrap}.ic-pend .rchip{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);max-width:260px}.ic-pend .rchip img{width:36px;height:36px;border-radius:6px;object-fit:cover}.ic-pend .rchip div{display:flex;flex-direction:column;min-width:0}.ic-pend .rchip b{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ic-pend .rchip small{font-size:11px;color:var(--muted)}.ic-pend .rchip.err{border-color:var(--bad)}.ic-pend .rchip button{border:0;background:none;color:var(--muted);cursor:pointer}.ic-pend .fext{display:grid;place-items:center;width:36px;height:36px;border-radius:6px;background:var(--surface)}
+.imsg .ib{min-width:0;display:flex;flex-direction:column}.imsg.me .ib{align-items:flex-end}
+.ibw{display:flex;align-items:center;gap:6px;position:relative}.imsg.me .ibw{flex-direction:row-reverse}
+.imsg .bubble{display:flex;flex-direction:column;gap:6px;max-width:100%}.imsg .bubble.bare{background:none!important;border:0;box-shadow:none;padding:0}
+.iimg{max-width:300px;max-height:260px;border-radius:12px;display:block;object-fit:cover}.ivid{max-width:320px;max-height:260px;border-radius:12px;background:#000}.ist{width:120px;height:120px;object-fit:contain}.iaud{max-width:280px}
+.ifile{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(127,127,127,.15);color:inherit;text-decoration:none;max-width:280px}.ifile span{display:flex;flex-direction:column;min-width:0}.ifile b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ifile small{font-size:11px;opacity:.75}
+.ibar{position:relative;opacity:0;transition:opacity .12s}.ibw:hover .ibar,.ibar:focus-within{opacity:1}
+.ibtn{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:var(--surface);cursor:pointer;color:var(--muted);font-size:15px;line-height:1}
+.ipop{display:none;position:absolute;bottom:32px;left:50%;transform:translateX(-50%);gap:2px;padding:4px 6px;border-radius:999px;background:var(--surface);border:1px solid var(--line-2);box-shadow:0 8px 24px rgba(0,0,0,.3);z-index:5;white-space:nowrap}
+.ibar:hover .ipop,.ibar:focus-within .ipop{display:flex}.ipop button{border:0;background:none;font-size:20px;cursor:pointer;padding:2px 4px;border-radius:8px;transition:transform .1s}.ipop button:hover{transform:scale(1.25)}
+.irx{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}.irx:empty{display:none}.imsg.me .irx{justify-content:flex-end}
+.irxc{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--surface-2);border-radius:999px;padding:1px 8px 1px 6px;font-size:13px;cursor:pointer}.irxc b{font-size:11.5px;color:var(--text-2)}.irxc.on{border-color:var(--primary);background:rgba(99,102,241,.14)}
+.ic-comp .rpanel{margin:0}

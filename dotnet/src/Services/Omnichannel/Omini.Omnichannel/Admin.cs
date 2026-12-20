@@ -17,7 +17,7 @@ public record AgentIn(int? TeamId, string? Skills, int MaxChats = 5, bool Accept
 public record RuleIn(string? Name, int Position = 0, bool Active = true, string? Channel = null, string? Keywords = null, bool VipOnly = false,
     int? TeamId = null, string? Skill = null, int? Priority = null);
 public record QuickIn(string? Shortcut, string? Title, string? Content, bool Shared = true);
-public record InternalIn(string? Room, string? Text, int? ConversationId);
+public record InternalIn(string? Room, string? Text, int? ConversationId, List<int>? UploadIds = null, string? Sticker = null);
 public record ComposeIn(string? To, string? Name, string? Subject, string? Text, int? CustomerId, int? LeadId);
 
 /// <summary>Trạng thái nhân viên, giám sát, cấu hình phân bổ, mẫu trả lời nhanh, chat nội bộ, lịch sử tương tác, soạn email, cài đặt kênh.</summary>
@@ -371,7 +371,7 @@ public static class AdminApi
             {
                 var room = (string)r["room"]!;
                 var lm = last.GetValueOrDefault(room);
-                r["last_text"] = lm?.Text.Trunc(120);
+                r["last_text"] = lm is null ? null : !string.IsNullOrEmpty(lm.Text) ? lm.Text.Trunc(120) : AttLabel(lm.Attachments);
                 r["last_at"] = lm?.CreatedAt;
                 var seen = reads.GetValueOrDefault(room);
                 r["unread"] = lm is not null && lm.Id > seen
@@ -384,6 +384,28 @@ public static class AdminApi
         api.MapGet("/internal/unread", async (HttpContext ctx, AppDb db) =>
             new { count = (await Rooms(await ctx.CurrentUser(db), db)).Sum(r => (int)r["unread"]!) });
 
+        static string? AttLabel(string? json)
+        {
+            var a = ParseAtts(json);
+            if (a.Count == 0) return null;
+            return a[0]?["type"]?.ToString() switch { "image" => "[Hình ảnh]", "video" => "[Video]", "sticker" => "[Sticker]", "audio" => "[Âm thanh]", _ => "[Tệp] " + a[0]?["name"] };
+        }
+        static JsonArray ParseAtts(string? json)
+        {
+            if (string.IsNullOrEmpty(json)) return [];
+            try { return JsonNode.Parse(json) as JsonArray ?? []; } catch (JsonException) { return []; }
+        }
+        var ReactSet = new[] { "👍", "❤️", "😆", "😮", "😢", "😡" };
+        static Dictionary<string, List<int>> ParseRx(string? json)
+        {
+            if (string.IsNullOrEmpty(json)) return [];
+            try { return JsonSerializer.Deserialize<Dictionary<string, List<int>>>(json) ?? []; } catch (JsonException) { return []; }
+        }
+        static List<object> RxOut(InternalMessage m, Dictionary<int, string> names, int me) =>
+            ParseRx(m.Reactions).Where(kv => kv.Value.Count > 0).Select(kv => (object)new { emoji = kv.Key, count = kv.Value.Count, mine = kv.Value.Contains(me), users = kv.Value.Select(u => names.Get(u) ?? "?").ToList() }).ToList();
+        static object MsgOut(InternalMessage m, Dictionary<int, string> names, int me) =>
+            J.Merge(m, new { user_name = names.Get(m.UserId), attachments = ParseAtts(m.Attachments), reactions = RxOut(m, names, me) });
+
         static async Task MarkRead(AppDb db, int uid, string room, int id, bool max)
         {
             var rd = await db.InternalReads.FindAsync(uid, room);
@@ -391,12 +413,12 @@ public static class AdminApi
             else rd.LastId = max ? Math.Max(rd.LastId, id) : id;
         }
 
-        api.MapGet("/internal/messages", async (string room, int? after, HttpContext ctx, AppDb db) =>
+        api.MapGet("/internal/messages", async (string room, int? after, int? limit, HttpContext ctx, AppDb db) =>
         {
             var user = await ctx.CurrentUser(db);
             if (!CanRoom(room, user)) throw ApiError.Forbidden("Forbidden");
             var aft = after ?? 0;
-            var rows = await db.InternalMessages.AsNoTracking().Where(m => m.Room == room && m.Id > aft).OrderByDescending(m => m.Id).Take(300).ToListAsync();
+            var rows = await db.InternalMessages.AsNoTracking().Where(m => m.Room == room && m.Id > aft).OrderByDescending(m => m.Id).Take(Math.Clamp(limit ?? 300, 1, 300)).ToListAsync();
             rows.Reverse();
             var names = await db.UserNames();
             if (rows.Count > 0)
@@ -404,22 +426,54 @@ public static class AdminApi
                 await MarkRead(db, user.Id, room, rows[^1].Id, true);
                 await db.SaveChangesAsync();
             }
-            return rows.Select(m => J.Merge(m, new { user_name = names.Get(m.UserId) }));
+            return rows.Select(m => MsgOut(m, names, user.Id));
         });
 
         api.MapPost("/internal/messages", async (InternalIn data, HttpContext ctx, AppDb db, OmniCore core) =>
         {
             var user = await ctx.CurrentUser(db);
             V.Req(data.Room, "room", 0, 50);
-            V.Req(data.Text, "text", 1, 4000);
+            var atts = new JsonArray();
+            if (!string.IsNullOrEmpty(data.Sticker))
+            {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(data.Sticker, "^[a-z0-9-]{1,40}$")) throw ApiError.Bad("Sticker không hợp lệ");
+                atts.Add(J.Node(new Dictionary<string, object?> { ["type"] = "sticker", ["url"] = $"/stickers/{data.Sticker}.png", ["name"] = data.Sticker }));
+            }
+            foreach (var uid in (data.UploadIds ?? []).Distinct().Take(10))
+            {
+                var up = await db.Uploads.FindAsync(uid) ?? throw ApiError.NotFound("Không tìm thấy tệp đã tải lên");
+                atts.Add(J.Node(Omini.Shared.Files.FileStore.Att(up)));
+            }
+            var text = (data.Text ?? "").Trim();
+            if (text.Length > 4000) throw new ApiError(422, "text: Tối đa 4000 ký tự");
+            if (text.Length == 0 && atts.Count == 0) throw new ApiError(422, "text: Nhập nội dung hoặc đính kèm ảnh / video / tệp");
             if (!CanRoom(data.Room!, user)) throw ApiError.Forbidden("Forbidden");
-            var m = new InternalMessage { Room = data.Room!, UserId = user.Id, Text = data.Text!, ConversationId = data.ConversationId, CreatedAt = Clock.Now };
+            var m = new InternalMessage { Room = data.Room!, UserId = user.Id, Text = text, ConversationId = data.ConversationId, Attachments = atts.Count > 0 ? atts.ToJsonString() : null, CreatedAt = Clock.Now };
             db.InternalMessages.Add(m);
             await db.SaveChangesAsync();
             await MarkRead(db, user.Id, data.Room!, m.Id, false);
             await db.SaveChangesAsync();
             core.Poke.Send("internal");
-            return J.Merge(m, new { user_name = user.Name });
+            return MsgOut(m, await db.UserNames(), user.Id);
+        });
+
+        // thả / gỡ cảm xúc vào tin nhắn nội bộ: mỗi người một cảm xúc cho mỗi tin; thả lại đúng loại đang có thì gỡ
+        api.MapPost("/internal/messages/{id:int}/react", async (int id, JsonObject b, HttpContext ctx, AppDb db, OmniCore core) =>
+        {
+            var user = await ctx.CurrentUser(db);
+            var m = await db.InternalMessages.FindAsync(id) ?? throw ApiError.NotFound("Không tìm thấy tin nhắn");
+            if (!CanRoom(m.Room, user)) throw ApiError.Forbidden("Forbidden");
+            var emoji = b.Str("emoji") ?? "";
+            if (!ReactSet.Contains(emoji)) throw ApiError.Bad("Cảm xúc không hợp lệ");
+            var rx = ParseRx(m.Reactions);
+            var had = rx.GetValueOrDefault(emoji)?.Contains(user.Id) == true;
+            foreach (var k in rx.Keys.ToList()) { rx[k].Remove(user.Id); if (rx[k].Count == 0) rx.Remove(k); }
+            if (!had) { if (!rx.TryGetValue(emoji, out var l)) rx[emoji] = l = []; l.Add(user.Id); }
+            m.Reactions = rx.Count > 0 ? JsonSerializer.Serialize(rx) : null;
+            m.ReactionAt = Clock.Now;
+            await db.SaveChangesAsync();
+            core.Poke.Send("internal");
+            return new { id = m.Id, reactions = RxOut(m, await db.UserNames(), user.Id) };
         });
 
         // ============================================================ interaction history
