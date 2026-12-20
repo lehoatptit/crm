@@ -1861,3 +1861,8 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 .hm-legend .lg-a{background:linear-gradient(#fdba74,#f43f5e)}.hm-legend .lg-g{background:linear-gradient(#5eead4,#059669)}
 .hm-ring.ok .fg{stroke:url(#hmgR)}
 .hm-row.c .hm-card{display:flex;flex-direction:column}.hm-row.c .hm-card .card-b{flex:1;display:flex;flex-direction:column}.hm-row.c .card-b>svg.hm-svg{margin:auto 0}
+/* cột "hôm qua": màu xám xanh đặc, nhìn rõ nhưng không lấn cột hôm nay */
+.hm-bar-y{fill:url(#hmgY)!important;stroke:none!important;stroke-dasharray:none!important;opacity:.85}
+:root[data-theme="dark"] .hm-bar-y{opacity:.6}
+.hm-legend .c2{background:linear-gradient(#cbd5e1,#94a3b8)!important;border:0!important}
+:root[data-theme="dark"] .hm-legend .c2{background:linear-gradient(#94a3b8,#64748b)!important}
