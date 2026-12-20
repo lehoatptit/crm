@@ -1,7 +1,7 @@
 /* OMINI-CRM – design system */
 :root{
-  --bg:#f6f7fb; --surface:#fff; --surface-2:#f9fafc; --line:#e7e9f0; --line-2:#eef0f5;
-  --text:#0f172a; --text-2:#3f4b5f; --muted:#5b667a;
+  --bg:#f6f7fb; --surface:#fff; --surface-2:#f9fafc; --line:#dde1ea; --line-2:#e8ebf2;
+  --text:#060b16; --text-2:#222c3f; --muted:#445066;
   --primary-text:#4338ca;
   --primary:#4f46e5; --primary-600:#4338ca; --primary-50:#eef2ff; --primary-100:#e0e7ff;
   --ok:#047857; --ok-50:#ecfdf5; --warn:#b45309; --warn-50:#fffbeb; --bad:#b91c1c; --bad-50:#fef2f2;
@@ -1900,3 +1900,11 @@ a.fbx-todo:hover{border-color:var(--primary);transform:translateX(2px)}
 :root:not([data-theme="dark"]) .qi-time.warn{color:#9a3412}
 .calx.past b{color:var(--text-2)}
 .btn:disabled,.btn[disabled]{opacity:.6}
+
+/* giao diện sáng: chữ đậm hơn, placeholder rõ */
+:root:not([data-theme="dark"]) body{font-weight:450}
+:root:not([data-theme="dark"]) .muted,:root:not([data-theme="dark"]) small,:root:not([data-theme="dark"]) .t2{font-weight:500}
+:root:not([data-theme="dark"]) input::placeholder,:root:not([data-theme="dark"]) textarea::placeholder{color:#5b667a;opacity:1}
+:root:not([data-theme="dark"]) th{font-weight:700;color:var(--text-2)}
+:root:not([data-theme="dark"]) .side nav a{color:#1c2538;font-weight:550}
+:root:not([data-theme="dark"]) .side nav a.active{color:#312e81}
